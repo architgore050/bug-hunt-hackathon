@@ -28,6 +28,7 @@ from ..db import app_session, db_now, uuid7
 from ..deps import Principal, get_principal, rate_limit, require_rules_accepted
 from ..errors import ApiError
 from ..jobs import enqueue
+from ..paths import normalize_virtual_path
 
 router = APIRouter(tags=["levels"])
 
@@ -830,8 +831,8 @@ def repo_file(
 ):
     require_rules_accepted(p)
     rate_limit(f"repo_file:{p.id}", limit=120, window_s=60)
-    norm = os.path.normpath(path)
-    if norm.startswith("..") or os.path.isabs(norm) or "\x00" in norm:
+    norm = normalize_virtual_path(path)
+    if norm is None:
         raise ApiError("PATH_INVALID")
     with app_session() as s:
         member = _member(s, p)

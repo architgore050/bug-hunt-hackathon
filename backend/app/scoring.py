@@ -43,6 +43,8 @@ def add_ledger_entry(
     actor_id: str | None = None,
     reverses_entry_id: str | None = None,
     note: str | None = None,
+    category: str | None = None,
+    incident_id: str | None = None,
     dedupe_award: bool = False,
 ) -> str | None:
     """Append a ledger row.
@@ -96,6 +98,8 @@ def add_ledger_entry(
         kind=kind,
         points=round(float(points), 2),
         reason_code=reason_code,
+        category=category,
+        incident_id=uuid.UUID(incident_id) if incident_id else None,
         actor_id=uuid.UUID(actor_id) if actor_id else None,
         reverses_entry_id=uuid.UUID(reverses_entry_id) if reverses_entry_id else None,
         note=note,

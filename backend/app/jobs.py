@@ -129,8 +129,14 @@ def enqueue(session: Session, kind: str, payload: dict, *, max_attempts: int = 5
     return job_id
 
 
-def claim_next(session: Session, *, lease_s: int = 120, kinds: list[str] | None = None) -> dict | None:
-    now = datetime.now(UTC)
+def claim_next(
+    session: Session,
+    *,
+    lease_s: int = 120,
+    kinds: list[str] | None = None,
+    now: datetime | None = None,
+) -> dict | None:
+    now = now or datetime.now(UTC)
     kind_filter = "AND kind = ANY(:kinds)" if kinds else ""
     params: dict = {"now": now, "lease": lease_s}
     if kinds:
@@ -219,7 +225,11 @@ def handler(kind: str):
 def run_one_job() -> bool:
     """Claim and run exactly one job. Returns True when a job was processed."""
     with app_session() as session:
-        job = claim_next(session)
+        # Job rows default run_after using PostgreSQL's clock. Compare against
+        # that same clock so small host/database clock skew cannot leave a new
+        # queued job temporarily unclaimable.
+        now = session.execute(text("SELECT clock_timestamp()")).scalar_one()
+        job = claim_next(session, now=now)
         if not job:
             return False
         job_id = str(job["id"])

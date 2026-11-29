@@ -15,6 +15,7 @@ from sqlalchemy import text
 from ..db import app_session
 from ..deps import Principal, get_principal, rate_limit, require_rules_accepted
 from ..errors import ApiError
+from ..paths import normalize_virtual_path
 
 router = APIRouter(tags=["challenges"])
 
@@ -115,8 +116,8 @@ def file_content(challenge_id: str, path: str = Query(..., max_length=500), p: P
     require_rules_accepted(p)
     rate_limit(f"file:{p.id}", limit=120, window_s=60)
     # path traversal defense (SEC-03 / PATH_INVALID)
-    norm = os.path.normpath(path)
-    if norm.startswith("..") or os.path.isabs(norm) or "\x00" in norm:
+    norm = normalize_virtual_path(path)
+    if norm is None:
         raise ApiError("PATH_INVALID")
     with app_session() as s:
         team_id = _participant_team_id(s, p)
