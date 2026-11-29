@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Papyrus are listed here. Entries state the cause,
+All notable changes to Marina are listed here. Entries state the cause,
 not just the symptom.
 
 ## 2.0.0 - 2026-11

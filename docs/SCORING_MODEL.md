@@ -17,7 +17,7 @@ platform produces. The implementation doc pair is
 ## 1. Principles
 
 1. Award units. The scoreable objects are the ten ground-truth bugs (275
-   points total) and the two CTF flags (60 bonus points) of the Papyrus
+   points total) and the two CTF flags (60 bonus points) of the Marina
    challenge. A team can claim each bug award unit once: the database
    enforces uniqueness on (stage_id, team_id, award_unit_id), so concurrent
    evaluations cannot double-award (DAT-01). Extra reports of an already

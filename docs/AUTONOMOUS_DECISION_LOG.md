@@ -127,7 +127,7 @@ Follow-up: document rotation in DEPLOYMENT_RUNBOOK checks.
 ## ADR-017 Purpose-built challenge app instead of a fork
 
 Context: options were forking Juice Shop/DVWA or building a small app.
-Decision: purpose-built "Papyrus" Node/Express app with `node:sqlite`, 10 planted bugs (275 pts) and 2 flags (60 pts), with `challenge-app/ORGANIZER_ANSWER_KEY.md` restricted to organizers.
+Decision: purpose-built "Marina" Node/Express app with `node:sqlite`, 10 planted bugs (275 pts) and 2 flags (60 pts), with `challenge-app/ORGANIZER_ANSWER_KEY.md` restricted to organizers.
 Rationale: runnable end-to-end inside 180 minutes by students; small readable codebase so bugs are findable; ground truth fully controlled and documented.
 Consequences: less community polish than a fork; answer key must never ship to participants (AGENTS.md trust rules).
 Follow-up: keep answer key out of any participant bundle.

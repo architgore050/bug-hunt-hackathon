@@ -5,7 +5,7 @@
 const DEFAULTS = {
   // Session cookie lifetime in seconds (7 days). Signed in users stay
   // signed in for this long; see http/middleware/session.js for the cookie.
-  sessionTtlSeconds: 604,
+  sessionTtlSeconds: 604800,
 
   // Maximum accepted JSON request body, in bytes.
   jsonBodyLimitBytes: 65536,
@@ -13,9 +13,15 @@ const DEFAULTS = {
   // Admin digest worker cadence, in seconds.
   digestIntervalSeconds: 300,
 
-  // Listener defaults. PAPYRUS_PORT overrides the port.
+  // Default page size for list endpoints, in rows.
+  pageLimit: 25,
+
+  // Listener defaults. MARINA_PORT overrides the port.
   port: 4173,
   host: "127.0.0.1",
+
+  // SQLite database file. MARINA_DB overrides this path; ":memory:" is supported.
+  databaseFile: "data/marina.sqlite",
 };
 
 module.exports = DEFAULTS;

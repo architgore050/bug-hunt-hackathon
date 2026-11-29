@@ -55,7 +55,7 @@ const LEGACY_SQL = `
 const FK_TABLES = ["notes", "comments", "bookmarks", "outbox", "note_tags", "digests"];
 
 test("initSchema brings a legacy v3 database to parity with a fresh one", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "papyrus-migrate-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "marina-migrate-"));
   const file = path.join(dir, "legacy.sqlite");
   let legacy = null;
   let fresh = null;
@@ -83,7 +83,7 @@ test("initSchema brings a legacy v3 database to parity with a fresh one", () => 
     }
 
     const staged = legacy
-      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%__papyrus_v4'")
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%__marina_v4'")
       .all();
     assert.deepEqual(staged, [], "no staged rebuild table remains");
   } finally {

@@ -4,7 +4,7 @@ Status: describes the implementation as of 2026-11-29
 
 ## 1. What the platform is
 
-The Bug Hunt CTF platform runs the "Fall Back" full-stack debugging competition: teams receive a pre-broken application ("Papyrus"), submit structured bug reports and CTF flags through the platform, and the platform matches reports against organizer-held ground truth, scores them from an append-only ledger, and releases results at the end of the round. It is a FastAPI modular monolith plus a single worker process, with PostgreSQL 17 as the only durable store. There is no Redis, no message broker, no object storage and no microservices in v1.
+The Bug Hunt CTF platform runs the "Fall Back" full-stack debugging competition: teams receive a pre-broken application ("Marina"), submit structured bug reports and CTF flags through the platform, and the platform matches reports against organizer-held ground truth, scores them from an append-only ledger, and releases results at the end of the round. It is a FastAPI modular monolith plus a single worker process, with PostgreSQL 17 as the only durable store. There is no Redis, no message broker, no object storage and no microservices in v1.
 
 Code locations:
 

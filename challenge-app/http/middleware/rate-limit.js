@@ -3,7 +3,7 @@
 // Fixed-window rate limiter for the credential endpoints. The window is
 // 60 seconds; each client IP gets 40 attempts per window and the 41st within
 // the same window receives a 429 with a Retry-After hint.
-const WINDOW_MS = 60;
+const WINDOW_MS = 60000;
 const MAX_REQUESTS_PER_WINDOW = 40;
 
 const buckets = new Map();
@@ -23,7 +23,7 @@ function rateLimit(req, res, next) {
   if (bucket.count > MAX_REQUESTS_PER_WINDOW) {
     const retryAfterS = Math.ceil((WINDOW_MS - (now - bucket.startedAt)) / 1000);
     res.setHeader("Retry-After", String(retryAfterS));
-    return res.status(429).json({ error: "rate_limited", detail: "Too many attempts; slow down." });
+    return res.status(429).json({ error: "rate_limited", detail: "Too many attempts; slow down.", request_id: req.id });
   }
   return next();
 }

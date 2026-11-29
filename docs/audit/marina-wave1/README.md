@@ -1,6 +1,6 @@
 Status: adjudicated and fixed 2026-11-29 on branch `fix/papyrus-reference-wave1-findings`. All 35 reported items were revalidated against the current tree before changes were made. Verification results are recorded at the end of this file. This is a working record for this branch, not a claim that every reported item was a real defect.
 
-# Papyrus reference, Wave 1 findings
+# Marina, Wave 1 findings
 
 ## Scope
 
@@ -13,7 +13,7 @@ Four review reports produced on 2026-11-29 were supplied by the reviewer as the 
 | `source/C3-domain-middleware-serializers-review.md` | Domain helpers, HTTP middleware, serialisers |
 | `source/C4-auth-admin-profile-search-worker-review.md` | Auth, admin, profile, health, search, digest worker |
 
-All reports target `papyrus-reference/`, the Node reference application in this repository. Reports were produced with live probes against Node v24.22.3; this workstream used Node v22.23.4. Line numbers in the source reports are baseline-relative and may have moved.
+All reports target the clean Node application that was called `papyrus-reference/` at review time and is now `challenge-app/`, branded Marina. Reports were produced with live probes against Node v24.22.3; this workstream used Node v22.23.4. Line numbers in the source reports are baseline-relative and may have moved.
 
 ## Adjudication policy
 
@@ -79,7 +79,7 @@ The reviewer's login timing observation was not adopted. It was already adjudica
 
 ## Verification
 
-Run on Node v22.23.4 from `papyrus-reference/` after all changes:
+Run on Node v22.23.4 from `challenge-app/` after all changes:
 
 - `npm test`: 63 tests, 63 pass, 0 fail.
 - `npm run smoke`: 1 test, 1 pass, 0 fail.

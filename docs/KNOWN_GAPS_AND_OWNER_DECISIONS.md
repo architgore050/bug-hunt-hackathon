@@ -26,7 +26,7 @@ enforce the blocking ones).
   filtered in `evaluator_level._candidates_for_version`. The expanded Option A
   catalog (22 award units) can be seeded into one challenge version safely.
 - Option A parity gap closed by the generated two-tree pipeline
-  (`papyrus-reference/` + builder + `organizer/` manifests); Option B (Marina)
+  (`challenge-app/` + builder + `organizer/` manifests); Option B (Marina)
   remains a fixture and still blocks READY (item 3 below).
 - The coding-agent rules, prompt template and handoff draft for Level 3 ship
   inside the workspace (`agent/`), and the side quest pack + HMAC flag
@@ -45,13 +45,13 @@ enforce the blocking ones).
    Owner decision: approve the policy; blocks score finalization; Admin must have the ability to alter the ability to alter the scores .
    and publication.
 3. Final A/B challenge repositories with equivalent ground truth and hidden
-   tests. The shipped Option A (Papyrus) and Option B (Marina) are
+   tests. The shipped Option A (Marina) and Option B (Marina) are
    development fixtures. Two independent reviewers must certify equivalence
    (difficulty, bug count, severity distribution) before READY. 
    Owner decision: supply or approve final packages; blocks READY.
 4. Level 3 side-quest definition. The level is wired end to end but the side
    quest content is organizer input. 
-   Owner decision: allow the admin or organizers to add the side quest , side quests are implanted in both Papyrus, Marina they will be part of repo ; blocks
+   Owner decision: allow the admin or organizers to add the side quest , side quests are implanted in both Marina, Marina they will be part of repo ; blocks
    READY.
 5. Level 4 test/documentation rubric and reviewer allocation. The review
    flow exists; the rubric weights are configuration. Owner decision:

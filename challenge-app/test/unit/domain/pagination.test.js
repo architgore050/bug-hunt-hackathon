@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const pagination = require("../../../domain/pagination");
 
 test("resolveSort maps public keys to whitelisted columns", () => {
-  assert.equal(pagination.resolveSort("title", "asc").column, "n.created_at", "title sort is deferred");
+  assert.equal(pagination.resolveSort("title", "asc").column, "n.title COLLATE NOCASE");
   assert.equal(pagination.resolveSort("subject", "asc").column, "n.subject");
   assert.equal(pagination.resolveSort("created_at").column, "n.created_at");
   assert.equal(pagination.resolveSort("title", "asc").direction, "asc");
@@ -15,6 +15,14 @@ test("unknown sort keys fall back to newest first", () => {
   const resolved = pagination.resolveSort("hacker");
   assert.equal(resolved.column, "n.created_at");
   assert.equal(resolved.direction, "desc");
+});
+
+test("inherited object keys fall back to newest first", () => {
+  for (const key of ["__proto__", "constructor", "hasOwnProperty", "toString"]) {
+    const resolved = pagination.resolveSort(key);
+    assert.equal(resolved.column, "n.created_at", `${key} is not a sort column`);
+    assert.equal(resolved.direction, "desc");
+  }
 });
 
 test("clampLimit bounds page sizes to [1, 100]", () => {

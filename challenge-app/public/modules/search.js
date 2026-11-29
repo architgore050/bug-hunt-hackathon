@@ -9,5 +9,5 @@ export function search(params = {}) {
 
 // The index page marks the trigger with id="search-go".
 export function searchButton(doc) {
-  return doc.querySelector(".search-go");
+  return doc.getElementById("search-go");
 }

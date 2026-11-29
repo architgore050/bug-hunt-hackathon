@@ -100,7 +100,7 @@ def main() -> int:
     check("assignment visible", len(asg["assignments"]) == 1, str(asg)[:200])
     challenge = asg["assignments"][0]
     check("challenge files listed", len(challenge["files"]) >= 11, str(len(challenge.get("files", []))))
-    check("instructions present", "Papyrus" in (challenge.get("instructions_markdown") or ""))
+    check("instructions present", "Marina" in (challenge.get("instructions_markdown") or ""))
     fid = challenge["challenge_id"]
     content = pc.get(f"{BASE}/v1/challenges/{fid}/files/content", params={"path": "http/routes/notes.js"}).json()
     check("file content readable", "deleteNote" in content.get("content", ""))

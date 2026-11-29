@@ -21,7 +21,7 @@ test("comments post, list chronologically, edit and delete", async () => {
     const list = await app.call("GET", `/api/comments/${noteId}`);
     assert.equal(list.body.comments.length, 2);
     assert.deepEqual(list.body.comments.map((c) => c.body), ["first", "second"], "chronological order");
-    assert.equal(list.body.comments[0].authorName, "Tester 1");
+    assert.equal(list.body.comments[0].author_name, "Tester 1");
 
     const edit = await app.call("PUT", `/api/comments/${first.body.comment.id}`, {
       cookie: a.cookie,
@@ -47,7 +47,11 @@ test("invalid note ids answer 400 without driver text", async () => {
   try {
     const { cookie } = await registerUser(app);
     const res = await app.call("POST", "/api/comments", { cookie, body: { note_id: "abc", body: "hi" } });
-    assert.equal(res.status, 404, "unknown notes answer not found");
+    assert.equal(res.status, 400);
+    assert.equal(res.body.error, "note_id_invalid");
+    const flat = JSON.stringify(res.body).toLowerCase();
+    assert.ok(!flat.includes("constraint"), "no driver error text in the response");
+    assert.ok(!flat.includes("sqlite"), "no driver name in the response");
     const missing = await app.call("POST", "/api/comments", { cookie, body: { note_id: 4242, body: "hi" } });
     assert.equal(missing.status, 404);
   } finally {

@@ -1,4 +1,4 @@
-# Papyrus - campus notes
+# Marina - campus notes
 
 A campus note-sharing app: accounts with sessions, notes across four
 subjects, keyword search, comments, tags, bookmarks, profile statistics,
@@ -15,8 +15,8 @@ npm start
 # open http://localhost:4173
 ```
 
-Data is stored in `data/papyrus.sqlite`, created and seeded on first start.
-Set `PAPYRUS_DB` to point the app at a different file (`:memory:` works too).
+Data is stored in `data/marina.sqlite`, created and seeded on first start.
+Set `MARINA_DB` to point the app at a different file (`:memory:` works too).
 
 ## What you should be able to do
 

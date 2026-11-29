@@ -576,6 +576,59 @@ def test_team_creation_enforces_event_cap_and_audits_only_created_teams(client):
     assert all(_audit_count("team.created", body["team_id"]) == 1 for body in created)
 
 
+def test_organizer_participant_listing_supports_search_team_filter_and_pagination(client):
+    admin = _staff(client, "admin@example.com", step_up=True)
+    event_id = _create_event(admin, max_participants=8)
+    teams = [
+        admin.post(f"/v1/admin/events/{event_id}/teams", json={"name": name}).json()["team_id"]
+        for name in ("Filter Team A", "Filter Team B")
+    ]
+    for index, team_id in enumerate(teams):
+        response = admin.post(
+            f"/v1/admin/events/{event_id}/participants",
+            json={
+                "email": f"filter-{index}@example.com",
+                "name": f"Filter Person {index}",
+                "team_id": team_id,
+            },
+        )
+        assert response.status_code == 201, response.text
+
+    organizer = _staff(client)
+    base = organizer.get(f"/v1/admin/events/{event_id}/participants?limit=1&offset=0")
+    assert base.status_code == 200, base.text
+    assert base.json()["total"] == 2
+    assert len(base.json()["participants"]) == 1
+    assert base.json()["limit"] == 1 and base.json()["offset"] == 0
+
+    default_page = organizer.get(f"/v1/admin/events/{event_id}/participants")
+    assert default_page.status_code == 200, default_page.text
+    assert default_page.json()["total"] == 2
+    assert len(default_page.json()["participants"]) == 2
+    assert default_page.json()["limit"] == 500
+
+    filtered = organizer.get(f"/v1/admin/events/{event_id}/participants?search=Person%201&team_id={teams[1]}")
+    assert filtered.status_code == 200, filtered.text
+    assert filtered.json()["total"] == 1
+    assert filtered.json()["participants"][0]["email"] == "filter-1@example.com"
+
+    invalid_team = organizer.get(f"/v1/admin/events/{event_id}/participants?team_id=not-a-uuid")
+    assert invalid_team.status_code == 422, invalid_team.text
+    assert invalid_team.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    blank_search = organizer.get(f"/v1/admin/events/{event_id}/participants?search=%20%20")
+    assert blank_search.status_code == 422, blank_search.text
+    assert blank_search.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    wildcard_search = organizer.get(f"/v1/admin/events/{event_id}/participants?search=%25")
+    assert wildcard_search.status_code == 200, wildcard_search.text
+    assert wildcard_search.json()["total"] == 0
+
+    nul_search = organizer.get(f"/v1/admin/events/{event_id}/participants?search=%00")
+    assert nul_search.status_code == 422, nul_search.text
+    assert nul_search.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
 def test_admin_managed_participant_registration_replaces_invites(client):
     from app.db import app_session
 

@@ -29,12 +29,14 @@ function requireEmail(value) {
   return raw;
 }
 
-function requireInt(value, field) {
-  const n = Number.parseInt(value, 10);
-  if (!Number.isInteger(n) || n <= 0) {
-    throw httpError(400, "field_invalid", `${field} must be a positive integer.`);
+function requireInt(value, field, code = "field_invalid") {
+  const isNumber = typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+  const isCanonicalString =
+    typeof value === "string" && /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value));
+  if (!isNumber && !isCanonicalString) {
+    throw httpError(400, code, `${field} must be a positive integer.`);
   }
-  return n;
+  return Number(value);
 }
 
 module.exports = { httpError, requireString, requireEmail, requireInt };

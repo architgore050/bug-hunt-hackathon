@@ -1,4 +1,4 @@
-# Papyrus architecture
+# Marina architecture
 
 ## Layering
 

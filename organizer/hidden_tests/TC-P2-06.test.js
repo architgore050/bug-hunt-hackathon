@@ -1,7 +1,7 @@
 "use strict";
 // Organizer-side hidden test for P2-06 (BUG-18). Generated artifact.
 // Gate: fails on the injected build, passes on the repaired reference build.
-process.env.PAPYRUS_DB = ":memory:";
+process.env.MARINA_DB = ":memory:";
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");

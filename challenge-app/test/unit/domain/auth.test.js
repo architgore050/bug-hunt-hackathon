@@ -4,10 +4,13 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const auth = require("../../../domain/auth");
 
-test("hashPassword is stable per deployment salt", () => {
+test("hashPassword uses a fresh salt per account", () => {
   const first = auth.hashPassword("correct-horse-1");
   const second = auth.hashPassword("correct-horse-1");
-  assert.equal(first, second, "accounts share the deployment salt");
+  assert.notEqual(first, second, "same password must not produce the same stored digest");
+  const saltA = first.split("$")[1];
+  const saltB = second.split("$")[1];
+  assert.notEqual(saltA, saltB, "salts must differ between accounts");
 });
 
 test("stored digests keep the documented three-part format", () => {

@@ -15,15 +15,17 @@ router.get("/", (req, res, next) => {
   try {
     const db = openDb();
     const limit = clampLimit(req.query.limit, env.pageLimit);
+    const offset = clampOffset(req.query.page, limit);
     const rows = notesService.listNotes(db, {
-      subject: req.query.subjects,
+      subject: req.query.subject,
       sort: req.query.sort,
       order: req.query.order,
       limit,
+      offset,
     });
     return res.json({
       notes: rows.map((row) => serializeNoteSummary(row)),
-      page: { limit, offset: clampOffset(req.query.page, limit) },
+      page: { limit, offset },
     });
   } catch (err) {
     return next(err);
@@ -56,9 +58,6 @@ router.post("/", requireAuth, (req, res, next) => {
   try {
     const db = openDb();
     const note = notesService.createNote(db, req.body, req.user.id);
-    if (!note.author_id) {
-      console.log(`create note: author missing for ${note.title}`);
-    }
     return res.status(201).json({ note: serializeNote(note) });
   } catch (err) {
     return next(err);

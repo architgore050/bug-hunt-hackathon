@@ -23,7 +23,7 @@ This file governs any AI agent or human contributor working in
   `sidequest-plaintext.json`, `hidden_tests/`) and `scripts/challenge_content.py`
   (defect authoring source). Never ship any of it to participants, the
   participant API, or any frontend bundle; the leakage lint in
-  `scripts/build_papyrus_challenge.py` enforces this on every rebuild. The
+  `scripts/build_marina_challenge.py` enforces this on every rebuild. The
   platform seed ingests the participant file list from
   `challenge-app/PARTICIPANT_FILES.json` (itself a generated artifact) and the
   ground truth from `organizer/gt-manifest.json`.

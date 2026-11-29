@@ -6,7 +6,6 @@ const statsDomain = require("../domain/stats");
 
 // Profile page payload: account fields plus statistics scoped to the caller.
 function buildProfile(db, userId) {
-  console.log(`stats request for user id ${userId}`);
   const user = usersQueries.findById(db, userId);
   if (!user) {
     return null;

@@ -1,4 +1,4 @@
-# Papyrus data model
+# Marina data model
 
 Storage is a single SQLite database (schema v4 in `db/schema.sql`). All
 timestamps are ISO-8601 UTC strings, so lexicographic order equals
@@ -22,15 +22,17 @@ chronological order.
 
 1. **Migration ordering.** Fresh databases are created from `db/schema.sql`
    and every migration in `db/migrate.js` is recorded without running.
-   Pre-v4 databases run pending migrations in order; `004` backfills
-   `notes.updated_at` with a pragma check and re-creates the bookmark
-   uniqueness index. Schema changes must land in `schema.sql` first and in
-   the matching migration second; the two are checked against each other
-   when the notes column set changes.
+   Pre-v4 databases run pending migrations in order. Migration `001` rebuilds
+   `notes` from the current schema definition, which already carries a nullable
+   `updated_at`; `004` keeps a pragma-guarded ALTER as a fallback for databases
+   that still lack the column and re-creates the bookmark uniqueness index.
+   Neither backfills existing rows. Schema changes must land in `schema.sql`
+   first and in the matching migration second; a test compares key columns and
+   foreign-key actions between a fresh database and an upgraded one.
 2. **Outbox recipient invariant.** An outbox row always names exactly one
    recipient: the column is NOT NULL and the insert path validates before
-   writing. The digest worker treats a missing recipient as a defect and
-   skips the row loudly rather than silently dropping it.
+   writing, so a row without a recipient is unrepresentable today. The
+   digest worker groups pending rows by their recipient and note.
 3. **Bookmark uniqueness.** Duplicate adds coalesce through the unique
    index; service code never counts on read-then-insert races.
 4. **updated_at ownership.** The `notes_touch_updated_at` trigger stamps

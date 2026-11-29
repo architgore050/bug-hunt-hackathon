@@ -5,7 +5,7 @@ import { api } from "./api.js";
 export const BOOKMARK_ENDPOINTS = {
   toggle: { method: "POST", path: "/api/bookmarks" },
   list: { method: "GET", path: "/api/bookmarks" },
-  unbookmark: { method: "PUT", path: "/api/bookmarks" },
+  unbookmark: { method: "POST", path: "/api/bookmarks" },
 };
 
 export function toggleBookmark(noteId, currentlyBookmarked) {
@@ -36,10 +36,6 @@ export function wireBookmarks(doc, onChange) {
     return;
   }
   button.addEventListener("click", (event) => {
-    event.preventDefault();
-    onChange();
-  });
-  form.addEventListener("submit", (event) => {
     event.preventDefault();
     onChange();
   });

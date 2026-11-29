@@ -1,4 +1,4 @@
-import { setBase } from "./modules/api.js";
+import { api, setBase } from "./modules/api.js";
 import * as auth from "./modules/auth.js";
 import * as notes from "./modules/notes.js";
 import * as comments from "./modules/comments.js";
@@ -27,8 +27,7 @@ function renderSessionBox() {
       <button id="logout-btn">Sign out</button>`;
     box.querySelector("#logout-btn").addEventListener("click", async () => {
       await auth.logout();
-      currentUser = null;
-      renderSessionBox();
+      await refreshSession();
       router.navigate();
     });
   } else {
@@ -64,6 +63,10 @@ function noteForm({ heading, submitLabel, note = {}, onSubmit }) {
 
 router.register("/notes", async (page, params, query = new URLSearchParams()) => {
   const res = await notes.list({ subject: query.get("subject"), sort: query.get("sort"), order: query.get("order") });
+  if (res.status !== 200) {
+    page.innerHTML = errorBox((res.body && res.body.detail) || "Could not load notes.");
+    return;
+  }
   page.innerHTML = `
     <div class="toolbar">
       <h1>Notes</h1>
@@ -83,6 +86,13 @@ router.register("/note/:id", async (page, params) => {
     return;
   }
   const commentsRes = await comments.list(params.id);
+  const noteId = res.body.note.id;
+  let currentlyBookmarked = false;
+  if (currentUser) {
+    const bookmarkRes = await bookmarks.listMine();
+    const mine = (bookmarkRes.body && bookmarkRes.body.bookmarks) || [];
+    currentlyBookmarked = mine.some((b) => Number(b.note_id) === noteId);
+  }
   page.innerHTML = `
     ${noteDetail(res.body)}
     ${sessionGate("Sign in to comment or bookmark.") ?? ""}
@@ -90,22 +100,38 @@ router.register("/note/:id", async (page, params) => {
     <div id="comment-list">${commentList(commentsRes.body.comments || [])}</div>
     ${
       currentUser
-        ? `<form id="comment-form"><textarea name="body" rows="3" required></textarea>
-           <button type="submit">Post comment</button></form>`
+        ? `<form id="comment-form"><textarea name="body" rows="3" maxlength="2000" required></textarea>
+           <button type="submit">Post comment</button><div id="comment-error"></div></form>`
         : ""
     }`;
-  const detail = document.getElementById("note-detail");
-  const noteId = Number(detail.dataset.noteId);
+  const toggle = document.getElementById("bookmark-toggle");
+  if (toggle) {
+    toggle.textContent = currentlyBookmarked ? "Remove bookmark" : "Add bookmark";
+  }
   bookmarks.wireBookmarks(document, async () => {
-    await bookmarks.toggleBookmark(noteId, false);
+    await bookmarks.toggleBookmark(noteId, currentlyBookmarked);
     router.navigate();
   });
   const form = document.getElementById("comment-form");
   if (form) {
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      await comments.create(noteId, form.body.value);
-      router.navigate();
+      const button = form.querySelector("button[type=submit]");
+      button.disabled = true;
+      try {
+        const res = await comments.create(noteId, form.body.value);
+        if (res.status === 201) {
+          router.navigate();
+          return;
+        }
+        document.getElementById("comment-error").innerHTML = errorBox(
+          (res.body && res.body.detail) || "Could not post comment."
+        );
+      } catch (err) {
+        document.getElementById("comment-error").innerHTML = errorBox("Could not post comment.");
+      } finally {
+        button.disabled = false;
+      }
     });
   }
 });
@@ -119,16 +145,24 @@ router.register("/compose", async (page) => {
   const form = document.getElementById("note-form");
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const res = await notes.create({
-      title: form.title.value,
-      body: form.body.value,
-      subject: form.subject.value,
-    });
-    if (res.status === 201) {
-      window.location.hash = `#/note/${res.body.note.id}`;
-      return;
+    const button = form.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      const res = await notes.create({
+        title: form.title.value,
+        body: form.body.value,
+        subject: form.subject.value,
+      });
+      if (res.status === 201) {
+        window.location.hash = `#/note/${res.body.note.id}`;
+        return;
+      }
+      document.getElementById("form-error").innerHTML = errorBox((res.body && res.body.detail) || "Could not save.");
+    } catch (err) {
+      document.getElementById("form-error").innerHTML = errorBox("Could not save.");
+    } finally {
+      button.disabled = false;
     }
-    document.getElementById("form-error").innerHTML = errorBox(res.body.detail || "Could not save.");
   });
 });
 
@@ -148,12 +182,16 @@ router.register("/search", async (page, params, query = new URLSearchParams()) =
   const form = document.getElementById("search-form");
   const results = document.getElementById("search-results");
   async function run() {
-    const res = await search.search({ q: form.q.value, subject: form.subject.value });
-    if (res.status !== 200) {
-      results.innerHTML = errorBox(res.body.detail || "Search failed.");
-      return;
+    try {
+      const res = await search.search({ q: form.q.value, subject: form.subject.value });
+      if (res.status !== 200) {
+        results.innerHTML = errorBox((res.body && res.body.detail) || "Search failed.");
+        return;
+      }
+      results.innerHTML = res.body.results.map(noteCard).join("") || `<p class="muted">No matches.</p>`;
+    } catch (err) {
+      results.innerHTML = errorBox("Search failed.");
     }
-    results.innerHTML = res.body.results.map(noteCard).join("") || `<p class="muted">No matches.</p>`;
   }
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -170,6 +208,10 @@ router.register("/bookmarks", async (page) => {
     return;
   }
   const res = await bookmarks.listMine();
+  if (res.status !== 200) {
+    page.innerHTML = errorBox((res.body && res.body.detail) || "Could not load bookmarks.");
+    return;
+  }
   const rows = (res.body.bookmarks || [])
     .map(
       (b) => `
@@ -194,21 +236,26 @@ router.register("/profile", async (page) => {
     page.innerHTML = sessionGate();
     return;
   }
-  const res = await fetch("/api/profile").then((r) => r.json());
-  const stats = res.profile.stats;
+  const res = await api("GET", "/api/profile");
+  if (res.status !== 200 || !res.body || !res.body.profile || !res.body.profile.user || !res.body.profile.stats) {
+    page.innerHTML = errorBox((res.body && res.body.detail) || "Could not load profile.");
+    return;
+  }
+  const profile = res.body.profile;
+  const stats = profile.stats;
   const subjects = Object.entries(stats.subjects)
     .map(([subject, count]) => `<li>${esc(subject)}: ${count}</li>`)
     .join("");
   page.innerHTML = `
-    <h1>${esc(res.profile.user.name)}</h1>
-    <p class="muted">${esc(res.profile.user.email)} - member since ${fmtDate(res.profile.user.created_at)}</p>
+    <h1>${esc(profile.user.name)}</h1>
+    <p class="muted">${esc(profile.user.email)} - member since ${fmtDate(profile.user.created_at)}</p>
     <div class="card">
       <p>Notes: ${stats.notes_total} - Comments: ${stats.comments_total} - Bookmarks: ${stats.bookmarks_total}</p>
       <p class="muted">Subject spread:</p>
       <ul>${subjects || "<li>(nothing yet)</li>"}</ul>
     </div>
     <h2>Digest</h2>
-    <ul class="list">${(res.digest || []).map((d) => `<li>${esc(d.note_title)}: ${d.comment_count} new comments</li>`).join("")}</ul>`;
+    <ul class="list">${(res.body.digest || []).map((d) => `<li>${esc(d.note_title)}: ${d.comment_count} new comments</li>`).join("")}</ul>`;
 });
 
 router.register("/login", async (page) => {
@@ -232,29 +279,45 @@ router.register("/login", async (page) => {
   const errorBox_ = document.getElementById("auth-error");
   loginForm.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const res = await auth.login({ email: loginForm.email.value, password: loginForm.password.value });
-    if (res.status === 200) {
-      await refreshSession();
-      window.location.hash = "#/notes";
-      return;
+    const button = loginForm.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      const res = await auth.login({ email: loginForm.email.value, password: loginForm.password.value });
+      if (res.status === 200) {
+        await refreshSession();
+        window.location.hash = "#/notes";
+        return;
+      }
+      errorBox_.innerHTML = errorBox((res.body && res.body.detail) || "Sign in failed.");
+    } catch (err) {
+      errorBox_.innerHTML = errorBox("Sign in failed.");
+    } finally {
+      button.disabled = false;
     }
-    errorBox_.innerHTML = errorBox(res.body.detail || "Sign in failed.");
   });
   registerForm.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const res = await auth.register({
-      email: registerForm.email.value,
-      name: registerForm.name.value,
-      password: registerForm.password.value,
-    });
-    if (res.status === 201) {
-      await refreshSession();
-      window.location.hash = "#/notes";
-      return;
+    const button = registerForm.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      const res = await auth.register({
+        email: registerForm.email.value,
+        name: registerForm.name.value,
+        password: registerForm.password.value,
+      });
+      if (res.status === 201) {
+        await refreshSession();
+        window.location.hash = "#/notes";
+        return;
+      }
+      errorBox_.innerHTML = errorBox((res.body && res.body.detail) || "Registration failed.");
+    } catch (err) {
+      errorBox_.innerHTML = errorBox("Registration failed.");
+    } finally {
+      button.disabled = false;
     }
-    errorBox_.innerHTML = errorBox(res.body.detail || "Registration failed.");
   });
 });
 
+await refreshSession();
 router.start();
-refreshSession();

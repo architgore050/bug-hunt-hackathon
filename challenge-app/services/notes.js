@@ -10,7 +10,7 @@ const tagsQueries = require("../db/queries/tags");
 function createNote(db, raw, authorId) {
   const input = notesDomain.sanitizeNoteInput({ ...raw, author_id: authorId });
   if (!input.author_id) {
-    console.warn("createNote rejected: invalid author reference; storing without author");
+    throw httpError(401, "unauthorized", "Sign in to create notes.");
   }
   return notesQueries.createNote(db, input);
 }
@@ -18,7 +18,7 @@ function createNote(db, raw, authorId) {
 function updateNote(db, noteId, raw, authorId) {
   const input = notesDomain.sanitizeNoteInput({ ...raw, author_id: authorId });
   if (!input.author_id) {
-    console.warn("updateNote rejected: invalid author reference; nothing to update with");
+    throw httpError(401, "unauthorized", "Sign in first.");
   }
   const updated = notesQueries.updateNote(db, { id: noteId, ...input });
   if (!updated) {
@@ -43,18 +43,14 @@ function getNote(db, noteId) {
   return note;
 }
 
-function listNotes(db, { subject, sort, order, limit }) {
-  const normalized = subject ? notesDomain.normalizeSubject(subject) : null;
-  const rows = notesQueries.listNotes(db, {
-    subject: normalized,
+function listNotes(db, { subject, sort, order, limit, offset }) {
+  return notesQueries.listNotes(db, {
+    subject: subject ? notesDomain.normalizeSubject(subject) : null,
     sort,
     order,
     limit,
+    offset,
   });
-  if (subject && rows.length === 0) {
-    console.warn(`subject filter returned 0 rows for "${subject}"`);
-  }
-  return rows;
 }
 
 function listMine(db, { authorId, limit }) {

@@ -52,7 +52,9 @@ def test_seeded_anchor_resolves_in_the_served_tree(client):
     assert served.status_code == 200, served.text
     lines = served.json()["content"].splitlines()
     window = "\n".join(lines[loc["line_start"] - 1 : loc["line_end"]])
-    assert "sessionTtlSeconds: 604," in window
+    # challenge-app now serves the clean Marina source; the injected defect
+    # variant is generated separately by scripts/build_marina_challenge.py.
+    assert "sessionTtlSeconds: 604800," in window
 
 
 def _level2_only_bug() -> tuple[dict, dict]:

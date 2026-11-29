@@ -20,7 +20,7 @@ import uuid
 from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -1179,7 +1179,14 @@ def admin_reset_user_password(
 
 
 @router.get("/admin/events/{event_id}/participants")
-def list_participants(event_id: str, p: Principal = Depends(require_organizer)):
+def list_participants(
+    event_id: str,
+    search: str | None = Query(default=None, max_length=160),
+    team_id: str | None = Query(default=None),
+    limit: int = Query(default=500, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    p: Principal = Depends(require_organizer),
+):
     with app_session() as s:
         if (
             s.execute(
@@ -1189,6 +1196,38 @@ def list_participants(event_id: str, p: Principal = Depends(require_organizer)):
             is None
         ):
             raise ApiError("NOT_FOUND")
+        search_term = search.strip() if search is not None else None
+        if search is not None and not search_term:
+            raise ApiError("VALIDATION_ERROR", details={"search": "Search must not be blank."})
+        if search_term is not None and any(ord(char) < 32 for char in search_term):
+            raise ApiError("VALIDATION_ERROR", details={"search": "Search contains an invalid control character."})
+        if team_id is not None:
+            try:
+                team_id = str(uuid.UUID(team_id))
+            except ValueError:
+                raise ApiError("VALIDATION_ERROR", details={"team_id": "Must be a valid UUID."}) from None
+        escaped_search = (
+            search_term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") if search_term else None
+        )
+        params: dict[str, object] = {
+            "e": event_id,
+            "search": f"%{escaped_search}%" if escaped_search else None,
+            "team": team_id,
+            "limit": limit,
+            "offset": offset,
+        }
+        total = s.execute(
+            text(
+                "SELECT count(DISTINCT u.id) "
+                "FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
+                "JOIN app.users u ON u.id = tm.user_id WHERE "
+                "t.event_id = CAST(:e AS uuid) AND u.role = 'participant' "
+                "AND (CAST(:search AS text) IS NULL OR u.name ILIKE :search ESCAPE '\\' "
+                "OR u.email ILIKE :search ESCAPE '\\') "
+                "AND (CAST(:team AS uuid) IS NULL OR t.id = CAST(:team AS uuid))"
+            ),
+            params,
+        ).scalar_one()
         rows = (
             s.execute(
                 text(
@@ -1196,15 +1235,19 @@ def list_participants(event_id: str, p: Principal = Depends(require_organizer)):
                     "(u.password_hash IS NOT NULL) AS password_set, u.created_at "
                     "FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
                     "JOIN app.users u ON u.id = tm.user_id "
-                    "WHERE t.event_id = CAST(:e AS uuid) AND u.role = 'participant' "
-                    "ORDER BY u.email LIMIT 500"
+                    "WHERE "
+                    "t.event_id = CAST(:e AS uuid) AND u.role = 'participant' "
+                    "AND (CAST(:search AS text) IS NULL OR u.name ILIKE :search ESCAPE '\\' "
+                    "OR u.email ILIKE :search ESCAPE '\\') "
+                    "AND (CAST(:team AS uuid) IS NULL OR t.id = CAST(:team AS uuid)) "
+                    "ORDER BY lower(u.email), u.id LIMIT :limit OFFSET :offset"
                 ),
-                {"e": event_id},
+                params,
             )
             .mappings()
             .all()
         )
-    return {"participants": [dict(r) for r in rows]}
+    return {"participants": [dict(r) for r in rows], "total": int(total), "limit": limit, "offset": offset}
 
 
 # --- challenges ----------------------------------------------------------------

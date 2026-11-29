@@ -44,13 +44,13 @@ from sqlalchemy import text  # noqa: E402
 
 
 # Participant-visible files for the generated challenge tree. The list itself
-# is a build artifact (scripts/build_papyrus_challenge.py) and never contains
+# is a build artifact (scripts/build_marina_challenge.py) and never contains
 # the answer key, which lives outside the tree by construction.
 def _load_participant_files() -> list[str]:
     manifest = CHALLENGE_DIR / "PARTICIPANT_FILES.json"
     if not manifest.exists():
         raise SystemExit(
-            "challenge-app/PARTICIPANT_FILES.json is missing; run python scripts/build_papyrus_challenge.py first"
+            "challenge-app/PARTICIPANT_FILES.json is missing; run python scripts/build_marina_challenge.py first"
         )
     files = list(json.loads(manifest.read_text())["files"])
     for rel in files:
@@ -130,11 +130,11 @@ def _load_manifest_bugs() -> list[dict]:
     """Option A ground truth from the generated manifest (RESTRICTED storage).
 
     Each entry carries level, resolved 3-line locations with DAT-06 anchor
-    hashes, aliases and points; produced by scripts/build_papyrus_challenge.py
+    hashes, aliases and points; produced by scripts/build_marina_challenge.py
     so the seeded truth cannot drift from the shipped challenge-app tree."""
     manifest = ORGANIZER_DIR / "gt-manifest.json"
     if not manifest.exists():
-        raise SystemExit("organizer/gt-manifest.json is missing; run python scripts/build_papyrus_challenge.py first")
+        raise SystemExit("organizer/gt-manifest.json is missing; run python scripts/build_marina_challenge.py first")
     data = json.loads(manifest.read_text())
     bugs = []
     for b in data["bugs"]:
@@ -175,7 +175,7 @@ def _level3_workspace_brief() -> str:
     brief = ORGANIZER_DIR / "l3-workspace-brief.md"
     if not brief.exists():
         raise SystemExit(
-            "organizer/l3-workspace-brief.md is missing; run python scripts/build_papyrus_challenge.py first"
+            "organizer/l3-workspace-brief.md is missing; run python scripts/build_marina_challenge.py first"
         )
     return brief.read_text(encoding="utf-8")
 
@@ -188,7 +188,7 @@ def _load_sidequest_flags() -> list[dict]:
     path = ORGANIZER_DIR / "sidequest-flags.json"
     if not path.exists():
         raise SystemExit(
-            "organizer/sidequest-flags.json is missing; run python scripts/build_papyrus_challenge.py first"
+            "organizer/sidequest-flags.json is missing; run python scripts/build_marina_challenge.py first"
         )
     # Seeding derives the HMAC from plaintext at runtime (organizer-restricted
     # storage), so side quest verification matches whatever JWT_SECRET the
@@ -197,7 +197,7 @@ def _load_sidequest_flags() -> list[dict]:
     plaintext_path = ORGANIZER_DIR / "sidequest-plaintext.json"
     if not plaintext_path.exists():
         raise SystemExit(
-            "organizer/sidequest-plaintext.json is missing; run python scripts/build_papyrus_challenge.py first"
+            "organizer/sidequest-plaintext.json is missing; run python scripts/build_marina_challenge.py first"
         )
     data = json.loads(plaintext_path.read_text())
     return [
@@ -641,10 +641,13 @@ def main(reset: bool) -> None:
         # --- challenge version from challenge-app/ --------------------------------
         challenge_id = str(uuid7())
         instructions = Path(CHALLENGE_DIR / "README.md").read_text()
+        # The Option A slug stays "papyrus" as a stable internal identifier:
+        # existing assignments, ground truth and tests reference it, and the
+        # Option B fixture already owns the "marina" slug.
         s.execute(
             text(
                 "INSERT INTO app.challenge_versions (id, event_id, slug, title, version, instructions_md) "
-                "VALUES (CAST(:i AS uuid), CAST(:e AS uuid), 'papyrus', 'Papyrus - Campus Notes (challenge edition)', 1, :inst)"
+                "VALUES (CAST(:i AS uuid), CAST(:e AS uuid), 'papyrus', 'Marina - Campus Notes (challenge edition)', 1, :inst)"
             ),
             {"i": challenge_id, "e": event_id, "inst": instructions},
         )
@@ -723,7 +726,7 @@ def main(reset: bool) -> None:
         for key, label, desc, cv_id in [
             (
                 "A",
-                "Option A: Papyrus (Node/Express + SQLite)",
+                "Option A: Marina (Node/Express + SQLite)",
                 "MERN-style Node/Express campus notes app with the common frontend.",
                 challenge_id,
             ),
@@ -889,7 +892,7 @@ def main(reset: bool) -> None:
         )
 
     print("seed complete:")
-    print(f"  event fall-back-2026, stage {stage_id[:8]}, challenge papyrus ({len(PARTICIPANT_FILES)} files)")
+    print(f"  event fall-back-2026, stage {stage_id[:8]}, challenge marina ({len(PARTICIPANT_FILES)} files)")
     print(f"  option B fixture marina ({len(PARTICIPANT_FILES_B)} files), four level stages (synthetic windows)")
     option_a_points = sum(b["points"] for b in GT_BUGS)
     print(

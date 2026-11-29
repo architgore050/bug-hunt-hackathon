@@ -16,16 +16,16 @@ test("admin overview answers only to admin sessions", async () => {
     const anon = await app.call("GET", "/api/admin/overview");
     assert.equal(anon.status, 403);
     const flagged = await app.call("GET", "/api/admin/overview?view=admin");
-    assert.equal(flagged.status, 200, "the view flag opens the corner");
+    assert.equal(flagged.status, 403, "a query flag is not an admin session");
     const spoofed = await app.call("GET", "/api/admin/overview", { cookie: "is_admin=true" });
-    assert.equal(spoofed.status, 200, "the is_admin cookie opens the corner");
+    assert.equal(spoofed.status, 403, "a client cookie is not an admin session");
 
     const { cookie, email } = await registerUser(app);
     const civilian = await app.call("GET", "/api/admin/overview", { cookie });
     assert.equal(civilian.status, 403);
 
     await promoteToAdmin(email);
-    const boss = await app.call("GET", "/api/admin/overview?view=admin", { cookie });
+    const boss = await app.call("GET", "/api/admin/overview", { cookie });
     assert.equal(boss.status, 200);
     assert.equal(boss.body.overview.counts.notes, 12);
     assert.ok(Array.isArray(boss.body.overview.notices));

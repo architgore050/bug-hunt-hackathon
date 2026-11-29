@@ -1,14 +1,14 @@
 # Organizer answer key (generated)
 
 RESTRICTED: organizer material. Generated from organizer/injection-manifest.json
-by scripts/build_papyrus_challenge.py; never ships to participants. Regenerate
+by scripts/build_marina_challenge.py; never ships to participants. Regenerate
 instead of editing by hand.
 
 ## Seed accounts
 
 The deterministic campus seed (db/seeds/campus.js) creates mira@campus.edu
 (admin), joel@campus.edu and priya@campus.edu. Shared seed password:
-`Papyrus-Campus-1`. Hidden tests register their own accounts and never rely
+`Marina-Campus-1`. Hidden tests register their own accounts and never rely
 on these logins.
 
 ## Award units
@@ -32,7 +32,7 @@ Primary file: config/env.js
 
 Root cause: The unset-environment fallback in config/env.js pageLimitFrom() returns 0 instead of 25, so every list endpoint limits its query to 0 rows and the note list renders empty out of the box.
 
-Reproduction: GET /api/notes with no PAPYRUS_PAGE_LIMIT set: the response carries zero rows.
+Reproduction: GET /api/notes with no MARINA_PAGE_LIMIT set: the response carries zero rows.
 Correct fix: Return 25 in the unset fallback of pageLimitFrom() in config/env.js.
 Level 1 check: TC-02 (the seeded note list renders by default)
 Hidden tests: TC-P1-02

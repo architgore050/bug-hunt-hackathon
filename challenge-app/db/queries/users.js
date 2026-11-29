@@ -50,6 +50,7 @@ function findSession(db, sid) {
     return null;
   }
   if (new Date(row.expires_at).getTime() <= Date.now()) {
+    deleteExpiredSessions(db);
     return null;
   }
   return row;
@@ -57,6 +58,11 @@ function findSession(db, sid) {
 
 function deleteSession(db, sid) {
   db.prepare("DELETE FROM sessions WHERE id = ?").run(sid);
+}
+
+// Housekeeping: drop session rows whose absolute expiry has passed.
+function deleteExpiredSessions(db) {
+  return db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(nowIso()).changes;
 }
 
 module.exports = {
@@ -67,4 +73,5 @@ module.exports = {
   createSession,
   findSession,
   deleteSession,
+  deleteExpiredSessions,
 };

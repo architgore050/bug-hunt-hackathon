@@ -178,7 +178,7 @@ jobs:
           if-no-files-found: error
 
   # Single required check for branch protection: it aggregates the shards and
-  # enforces the same 65% total coverage gate the one-job suite enforced.
+  # enforces the 85% total coverage gate (5 points below the locally measured 90%).
   backend-tests:
     name: Backend tests (pytest + coverage)
     runs-on: ubuntu-latest
@@ -209,10 +209,10 @@ jobs:
           pattern: coverage.*
           path: coverage-data
           merge-multiple: true
-      - name: Combine coverage and enforce the 65% gate
+      - name: Combine coverage and enforce the 85% gate
         run: |
           python -m coverage combine coverage-data
-          python -m coverage report --fail-under=65
+          python -m coverage report --fail-under=85
 
   # ------------------------------------------------------------- backend e2e ---
   backend-e2e:
@@ -331,7 +331,7 @@ jobs:
   # --------------------------------------------------------- source hygiene ----
   # Em dashes are banned in frontend UI copy (design-system rule).
   # The placeholder ban covers platform code only: the challenge-app is a
-  # separate vendor product (Papyrus) and keeps its own documented TODO.
+  # separate vendor product (Marina) and keeps its own documented TODO.
   source-hygiene:
     name: Source hygiene (frontend em dash ban, placeholder ban)
     runs-on: ubuntu-latest

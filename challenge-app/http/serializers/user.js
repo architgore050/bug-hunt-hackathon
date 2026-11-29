@@ -14,7 +14,7 @@ function serializeUser(row) {
 // Consumers rely on the snake_case keys below; renaming them is a breaking
 // API change and must go through docs/API.md first.
 function serializeAuthor(row) {
-  return { author_id: row.author_id ?? null, authorName: row.author_name ?? null };
+  return { author_id: row.author_id ?? null, author_name: row.author_name ?? null };
 }
 
 module.exports = { serializeUser, serializeAuthor };

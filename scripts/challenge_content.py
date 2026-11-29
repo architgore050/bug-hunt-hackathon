@@ -2,7 +2,7 @@
 """Authoring source for organizer/injection-manifest.json (RESTRICTED).
 
 One entry per award unit. Patches carry exact find/replace text against the
-clean papyrus-reference tree; the builder applies them in order and fails
+clean challenge-app tree; the builder applies them in order and fails
 loudly if any find text is missing or ambiguous. Run this script to
 regenerate the manifest JSON after editing an entry here.
 
@@ -132,7 +132,7 @@ assert.ok(res.body.notes.length >= 5, `expected the seeded notes to list, got ${
 """,
     },
     hidden_tests=["TC-P1-02"],
-    reproduction="GET /api/notes with no PAPYRUS_PAGE_LIMIT set: the response carries zero rows.",
+    reproduction="GET /api/notes with no MARINA_PAGE_LIMIT set: the response carries zero rows.",
     fix_guidance="Return 25 in the unset fallback of pageLimitFrom() in config/env.js.",
     repair_set=False,
 )
@@ -1361,7 +1361,7 @@ TC_HINTS = {
 manifest = {
     "version": 1,
     "spec": "CHALLENGE_APP_EXPANSION_SPEC.md",
-    "reference_tree": "papyrus-reference",
+    "reference_tree": "challenge-app",
     "output_tree": "challenge-app",
     "note": "RESTRICTED: organizer material. Patches apply in entry order; every find must match exactly once at apply time.",
     "entries": entries,

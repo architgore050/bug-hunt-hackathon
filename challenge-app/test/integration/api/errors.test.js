@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const { startApp } = require("../../helpers/http");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const BAD_COOKIE = "papyrus_sid=%; other=%zz";
+const BAD_COOKIE = "marina_sid=%; other=%zz";
 
 test("a malformed Cookie header does not break health or login", async () => {
   const app = await startApp();

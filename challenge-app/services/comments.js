@@ -13,11 +13,7 @@ function createComment(db, { noteId, authorId, body }) {
     throw httpError(404, "note_not_found", "That note does not exist.");
   }
   const comment = commentsQueries.createComment(db, { noteId, authorId, body: cleanBody });
-  try {
-    notifications.enqueueCommentNotification(db, { note, comment });
-  } catch (err) {
-    // delivery issues are ignored on purpose
-  }
+  notifications.enqueueCommentNotification(db, { note, comment, recipientId: note.author_id });
   return comment;
 }
 

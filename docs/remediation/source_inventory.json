@@ -6280,7 +6280,7 @@
       "source_stream": "quality",
       "severity": "LOW",
       "title": "Challenge fixtures: intentional parallel implementations with manual parity maintenance",
-      "baseline_evidence": "challenge-app/ (Node/Papyrus) and challenge-app-option-b/ (Python/Marina) implement the same product with a mirrored bug set by design (challenge-app-option-b/routes/notes.py:38-64 comments say 'mirrors Option A'; backend/seed.py:55-58 states same bug count/severities/categories/points); parity is maintained by hand via the GT_BUGS / GT_BUGS_B manifests in seed.py with no automated equivalence check",
+      "baseline_evidence": "challenge-app/ (Node/Marina) and challenge-app-option-b/ (Python/Marina) implement the same product with a mirrored bug set by design (challenge-app-option-b/routes/notes.py:38-64 comments say 'mirrors Option A'; backend/seed.py:55-58 states same bug count/severities/categories/points); parity is maintained by hand via the GT_BUGS / GT_BUGS_B manifests in seed.py with no automated equivalence check",
       "impact": "The bugs are intentional CTF content, not defects; the residual quality risk is quiet divergence between the two options (a bug fixed in one but not the other, or severity drift), invalidating the equal-difficulty premise the two-repo design depends on",
       "proposed_fix": "Add a CI test asserting structural equivalence of the two seed manifests (bug count, per-bug severity/category/points) so drift is caught mechanically; document parity ownership",
       "historical_audit_status": null,

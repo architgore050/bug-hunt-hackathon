@@ -22,11 +22,11 @@ function subjectLabel(slug) {
 // subject slug: it accepts a slug (or a label) and returns the slug, or
 // throws 400 for unknown subjects. Filters and inserts both go through it.
 function normalizeSubject(raw) {
-  const label = titleCase(String(raw || "").trim());
-  if (!SUBJECT_SLUGS.includes(label.toLowerCase())) {
-    throw httpError(400, "subject_invalid", `Unknown subject: ${label || "(empty)"}`);
+  const slug = String(raw || "").trim().toLowerCase();
+  if (!SUBJECT_SLUGS.includes(slug)) {
+    throw httpError(400, "subject_invalid", `Unknown subject: ${slug || "(empty)"}`);
   }
-  return label;
+  return slug;
 }
 
 // Notes are created on behalf of the signed-in user; the author comes from
@@ -36,7 +36,7 @@ function sanitizeNoteInput(raw) {
     title: String(raw.title || "").trim(),
     body: String(raw.body || "").trim(),
     subject: normalizeSubject(raw.subject),
-    author_id: null, // normalized upstream
+    author_id: trustedAuthorId(raw.author_id),
   };
 }
 

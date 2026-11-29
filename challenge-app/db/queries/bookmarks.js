@@ -8,9 +8,11 @@ function nowIso() {
 // bookmarks_user_note_uq (schema.sql) coalesces duplicate adds, so a double
 // click cannot create a second row. Removal is a plain delete.
 function addBookmark(db, { userId, noteId }) {
-  const existing = db.prepare("SELECT id FROM bookmarks WHERE user_id = ? AND note_id = ?").all(userId, noteId);
-  console.log(`toggle bookmark: existing rows = ${existing.length}`);
-  db.prepare("INSERT INTO bookmarks (user_id, note_id, created_at) VALUES (?, ?, ?)").run(userId, noteId, nowIso());
+  db.prepare("INSERT INTO bookmarks (user_id, note_id, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING").run(
+    userId,
+    noteId,
+    nowIso()
+  );
   return { bookmarked: true };
 }
 

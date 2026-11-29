@@ -164,7 +164,9 @@ def test_computed_diff_submission_from_draft(client):
     files = pc.get("/v1/repo/tree", params={"level": 3}).json()["files"]
     target = next(f for f in files if f["path"] == "http/routes/notes.js")
     content = pc.get("/v1/repo/files/http/routes/notes.js", params={"level": 3}).json()["content"]
-    fixed = content.replace("note.author_id", "note.id")
+    # Use a stable token from the clean Marina source rather than an injected
+    # defect string. The injected variant lives in challenge-app-injected.
+    fixed = content.replace("serializeNote(note)", "serializeNote(note, {})")
     assert fixed != content
     r = pc.put(
         "/v1/levels/3/draft",
@@ -181,7 +183,7 @@ def test_computed_diff_submission_from_draft(client):
     assert detail["payload"]["artifact"]["kind"] == "diff"
     # the canonical challenge package is untouched
     after = pc.get("/v1/repo/files/http/routes/notes.js", params={"level": 3}).json()["content"]
-    assert "note.author_id" in after  # frozen base unchanged
+    assert "serializeNote(note)" in after  # frozen base unchanged
     assert target["path"] == "http/routes/notes.js"
 
 

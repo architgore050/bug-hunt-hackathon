@@ -53,7 +53,7 @@ version when you accept the rules inside the lobby.
 ## 3. The main task
 
 1. Every team receives the same preconfigured full-stack application with
-   intentionally planted defects (the Papyrus campus notes app: Node.js,
+   intentionally planted defects (the Marina campus notes app: Node.js,
    SQLite, and a browser front end). You receive the source files through the
    platform when the round opens.
 2. Your job: run the app locally, reproduce the failures, trace each one to

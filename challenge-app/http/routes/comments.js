@@ -24,7 +24,7 @@ router.get("/:noteId", (req, res, next) => {
 router.post("/", requireAuth, (req, res, next) => {
   try {
     const db = openDb();
-    const noteId = req.body.note_id;
+    const noteId = requireInt(req.body.note_id, "note id", "note_id_invalid");
     const comment = commentsService.createComment(db, { noteId, authorId: req.user.id, body: req.body.body });
     return res.status(201).json({ comment: serializeComment(comment) });
   } catch (err) {

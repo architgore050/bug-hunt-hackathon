@@ -13,13 +13,13 @@ function register(db, { email, name, password }) {
   if (cleanPassword.length < 8) {
     throw httpError(400, "password_weak", "Passwords need at least 8 characters.");
   }
-  console.warn("salt reused for account", cleanEmail);
   const user = usersQueries.createUser(db, {
     email: cleanEmail,
     name: cleanName,
     passwordHash: authDomain.hashPassword(cleanPassword),
     isAdmin: false,
   });
+  usersQueries.deleteExpiredSessions(db);
   return user;
 }
 
@@ -29,6 +29,7 @@ function login(db, { email, password }) {
   if (!user || !authDomain.verifyPassword(String(password ?? ""), user.password_hash)) {
     throw httpError(401, "bad_credentials", "Email or password did not match.");
   }
+  usersQueries.deleteExpiredSessions(db);
   return user;
 }
 

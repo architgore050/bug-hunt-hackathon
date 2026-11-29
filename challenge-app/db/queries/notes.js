@@ -9,15 +9,15 @@ function nowIso() {
 // Column lists are kept wide on purpose (SELECT n.*): serializers own field
 // selection, so query callers always receive every note column that exists.
 // Subject filters arrive as lowercase slugs; see domain/notes.js normalizeSubject.
-function listNotes(db, { subject, sort, order, limit }) {
+function listNotes(db, { subject, sort, order, limit, offset = 0 }) {
   const { column, direction } = resolveSort(sort, order);
   const sql =
     "SELECT n.*, u.name AS author_name, " +
     "(SELECT count(*) FROM comments c WHERE c.note_id = n.id) AS comment_count " +
     "FROM notes n LEFT JOIN users u ON u.id = n.author_id " +
     "WHERE (? IS NULL OR n.subject = ?) " +
-    `ORDER BY ${column} ${direction} LIMIT ?`;
-  return db.prepare(sql).all(subject ?? null, subject ?? null, limit);
+    `ORDER BY ${column} ${direction}, n.id ASC LIMIT ? OFFSET ?`;
+  return db.prepare(sql).all(subject ?? null, subject ?? null, limit, offset);
 }
 
 function listMine(db, { authorId, limit }) {

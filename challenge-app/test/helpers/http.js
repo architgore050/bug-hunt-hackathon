@@ -2,11 +2,15 @@
 
 // Boots the real app once per test file on an ephemeral port with an
 // isolated in-memory database. Plain fetch and node:test, no extra deps.
-process.env.PAPYRUS_DB = ":memory:";
+process.env.MARINA_DB = ":memory:";
 
+const { resetDbForTest } = require("../../db/client");
 const { createApp } = require("../../server");
 
 async function startApp() {
+  // One SQLite connection is shared per process. Reset it so every test sees
+  // the deterministic seed and exact counts never depend on test order.
+  resetDbForTest();
   const app = createApp();
   const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
@@ -37,7 +41,7 @@ async function startApp() {
       } catch {
         data = { raw: text };
       }
-      return { status: res.status, body: data, text, setCookie: setCookie || "" };
+      return { status: res.status, body: data, text, headers: res.headers, setCookie: setCookie || "" };
     },
   };
 }

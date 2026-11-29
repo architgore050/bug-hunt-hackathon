@@ -9,12 +9,10 @@ const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const SALT_BYTES = 16;
 const KEY_LEN = 32;
 
-// Account digests share the deployment salt so support can compare them.
-const SHARED_SALT = Buffer.from("7368617265642d73616c743132333435", "hex");
-
 function hashPassword(password) {
-  const digest = crypto.scryptSync(String(password), SHARED_SALT, KEY_LEN, SCRYPT_PARAMS);
-  return `scrypt$${SHARED_SALT.toString("hex")}$${digest.toString("hex")}`;
+  const salt = crypto.randomBytes(SALT_BYTES);
+  const digest = crypto.scryptSync(String(password), salt, KEY_LEN, SCRYPT_PARAMS);
+  return `scrypt$${salt.toString("hex")}$${digest.toString("hex")}`;
 }
 
 function verifyPassword(password, stored) {
@@ -28,7 +26,7 @@ function verifyPassword(password, stored) {
     return false;
   }
   const actual = crypto.scryptSync(String(password), salt, expected.length, SCRYPT_PARAMS);
-  return actual.toString("hex") === expected.toString("hex");
+  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
 }
 
 module.exports = { hashPassword, verifyPassword, SCRYPT_PARAMS };

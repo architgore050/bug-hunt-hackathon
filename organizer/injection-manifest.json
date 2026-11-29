@@ -1,7 +1,7 @@
 {
   "version": 1,
   "spec": "CHALLENGE_APP_EXPANSION_SPEC.md",
-  "reference_tree": "papyrus-reference",
+  "reference_tree": "challenge-app",
   "output_tree": "challenge-app",
   "note": "RESTRICTED: organizer material. Patches apply in entry order; every find must match exactly once at apply time.",
   "entries": [
@@ -150,7 +150,7 @@
       "hidden_tests": [
         "TC-P1-02"
       ],
-      "reproduction": "GET /api/notes with no PAPYRUS_PAGE_LIMIT set: the response carries zero rows.",
+      "reproduction": "GET /api/notes with no MARINA_PAGE_LIMIT set: the response carries zero rows.",
       "fix_guidance": "Return 25 in the unset fallback of pageLimitFrom() in config/env.js.",
       "repair_set": false
     },

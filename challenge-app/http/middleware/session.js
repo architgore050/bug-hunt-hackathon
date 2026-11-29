@@ -4,7 +4,7 @@ const CONFIG = require("../../config/default");
 const { openDb } = require("../../db/client");
 const users = require("../../db/queries/users");
 
-const COOKIE_NAME = "papyrus_sid";
+const COOKIE_NAME = "marina_sid";
 
 // Cookie sessions. The session id is an opaque random token stored in the
 // sessions table; the cookie is HttpOnly so client scripts cannot read it.
@@ -18,7 +18,14 @@ function parseCookies(header) {
     const key = part.slice(0, idx).trim();
     const value = part.slice(idx + 1).trim();
     if (key) {
-      jar[key] = decodeURIComponent(value);
+      try {
+        jar[key] = decodeURIComponent(value);
+      } catch (err) {
+        // One bad percent escape must not take down the whole request.
+        if (!(err instanceof URIError)) {
+          throw err;
+        }
+      }
     }
   }
   return jar;

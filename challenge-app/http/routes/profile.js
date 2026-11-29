@@ -13,7 +13,7 @@ router.get("/", requireAuth, (req, res, next) => {
     const db = openDb();
     const profile = profileService.buildProfile(db, req.user.id);
     if (!profile) {
-      return res.status(404).json({ error: "not_found", detail: "No account with that id." });
+      return res.status(404).json({ error: "not_found", detail: "No account with that id.", request_id: req.id });
     }
     const digest = notifications.digestFor(db, req.user.id);
     return res.json({ profile, digest });

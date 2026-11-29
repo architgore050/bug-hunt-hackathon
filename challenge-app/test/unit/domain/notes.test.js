@@ -13,7 +13,8 @@ test("sanitizeNoteInput keeps the trusted session author", () => {
   });
   assert.equal(out.title, "Hello world");
   assert.equal(out.body, "body text");
-  assert.equal(out.author_id, null, "authors normalize upstream");
+  assert.equal(out.subject, "networks");
+  assert.equal(out.author_id, 7);
 });
 
 test("sanitizeNoteInput rejects bogus author ids", () => {
@@ -21,9 +22,10 @@ test("sanitizeNoteInput rejects bogus author ids", () => {
   assert.equal(notes.sanitizeNoteInput({ title: "t", body: "b", subject: "networks", author_id: -3 }).author_id, null);
 });
 
-test("normalizeSubject returns the display label", () => {
-  assert.equal(notes.normalizeSubject("networks"), "Networks");
-  assert.equal(notes.normalizeSubject(" systems "), "Systems");
+test("normalizeSubject returns the lowercase slug", () => {
+  assert.equal(notes.normalizeSubject("networks"), "networks");
+  assert.equal(notes.normalizeSubject("Networks"), "networks");
+  assert.equal(notes.normalizeSubject(" systems "), "systems");
 });
 
 test("normalizeSubject rejects unknown subjects with 400", () => {

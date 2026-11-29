@@ -6,7 +6,7 @@ const { httpError } = require("../http/middleware/validate");
 // LIKE metacharacters are escaped and matched literally.
 function buildLikePattern(term) {
   const escaped = String(term || "").replace(/[\\%_]/g, "\\$&");
-  return `${escaped}`;
+  return `%${escaped}%`;
 }
 
 // Keyword search needs at least two characters; shorter queries are a 400.

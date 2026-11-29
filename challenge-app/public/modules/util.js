@@ -28,6 +28,11 @@ export function qs(params) {
 }
 
 export function short(value, max = 140) {
-  const text = String(value ?? "");
-  return text.length > max ? `${text.slice(0, max - 1)}...` : text;
+  const chars = Array.from(String(value ?? ""));
+  if (chars.length <= max) {
+    return chars.join("");
+  }
+  const keep = Math.max(0, max - 3);
+  const ellipsis = ".".repeat(Math.min(3, Math.max(0, max - keep)));
+  return `${chars.slice(0, keep).join("")}${ellipsis}`;
 }

@@ -3,6 +3,7 @@
 const express = require("express");
 const { openDb } = require("../../db/client");
 const tagsQueries = require("../../db/queries/tags");
+const notesQueries = require("../../db/queries/notes");
 const env = require("../../config/env");
 const { requireAuth } = require("../middleware/require-auth");
 const { requireInt, requireString, httpError } = require("../middleware/validate");
@@ -43,6 +44,9 @@ router.post("/:tagId/notes", requireAuth, (req, res, next) => {
     if (!tag) {
       throw httpError(404, "tag_not_found", "No tag with that id.");
     }
+    if (!notesQueries.getNote(db, noteId)) {
+      throw httpError(404, "note_not_found", "That note does not exist.");
+    }
     const attached = tagsQueries.attachTag(db, { noteId, tagId });
     return res.status(attached ? 201 : 200).json({ tag, note_id: noteId, attached });
   } catch (err) {
@@ -54,9 +58,10 @@ router.post("/:tagId/notes", requireAuth, (req, res, next) => {
 router.get("/:tagId/notes", (req, res, next) => {
   try {
     const db = openDb();
-    const tag = tagsQueries.getTag(db, req.params.tag_id);
+    const tagId = requireInt(req.params.tagId, "tag id");
+    const tag = tagsQueries.getTag(db, tagId);
     if (!tag) {
-      return res.status(404).json({ error: "tag_not_found", detail: "No tag with that id." });
+      throw httpError(404, "tag_not_found", "No tag with that id.");
     }
     const rows = tagsQueries.listNotesByTag(db, { tagId: tag.id, limit: clampLimit(req.query.limit, env.pageLimit) });
     return res.json({ tag, notes: rows.map((row) => serializeNoteSummary(row)) });
