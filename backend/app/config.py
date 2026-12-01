@@ -78,6 +78,11 @@ class Settings(BaseSettings):
     # Artifact uploads (Levels 3-4): spec default 5 MB; the transport cap adds
     # headroom for multipart encoding. Configurable per deployment.
     max_upload_bytes: int = 6 * 1024 * 1024
+    # Per-participant artifact budget (REM-045 / audit Bug 5): the sum of an
+    # owner's pinned artifact bytes (staged + submitted + used) may not exceed
+    # this at stage time, so a single account or a coordinated group cannot
+    # fill the artifact disk. 64 MiB is about ten max-size uploads.
+    artifact_quota_bytes: int = 64 * 1024 * 1024
     artifact_storage_dir: str = ""  # empty = <repo>/data/artifacts (D0 local; gitignored)
 
     # --- feature switches (kill switches, degradation order) ----------------

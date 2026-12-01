@@ -26,6 +26,7 @@ from __future__ import annotations
 import json as jsonlib
 import math
 import os
+import uuid
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, File, Header, Query, Request, UploadFile
@@ -1013,10 +1014,11 @@ def repo_file(
 #                 reaped by a cleanup job and the storage object deleted.
 # NOTE: migration 0009 (REM-015/025) widens the submission_artifacts.status
 # CHECK to ('staged','submitted','used','abandoned'), so the full lifecycle is
-# now representable. The staged row + created_at cleanup job, a
-# staged-artifact GET/status/delete endpoint surface and a per-participant/team
-# quota check remain orchestrator-owned follow-ups.
-# DEFERRED: migrate to S3-compatible private object storage with server-side
+# now representable. Implemented here (audit Bug 5 / REM-045): the
+# per-participant quota check at stage time (artifact_quota_bytes), the
+# staged-artifact GET/delete surface below, and the abandoned-artifact reap
+# scan in app.artifact_lifecycle driven by the worker scheduler cycle. The
+# S3-compatible object storage migration stays DEFERRED: server-side
 # encryption, lifecycle cleanup and content-hash verification; keep object keys
 # non-public. This is a v2 migration, not implemented here. (F-ARA-05 /
 # F-B02B-08 / F-B02A-20 / F-AG07-09 / F-BSP-16.)
@@ -1065,6 +1067,23 @@ def upload_artifact(
         st = flow.get_level_status(s, p.id, level)
         if st in flow.DONE_STATUSES:
             raise ApiError("LEVEL_ALREADY_SUBMITTED")
+        # REM-045 (audit Bug 5): per-owner quota over pinned artifacts
+        # (staged + submitted + used). Without it the per-request size cap and
+        # the per-minute rate limit still let one account - or a coordinated
+        # group - grow the artifact disk without bound. Identical bytes are
+        # deduplicated by content addressing, so this bound is conservative.
+        pinned = s.execute(
+            text(
+                "SELECT COALESCE(SUM(size_bytes), 0) FROM app.submission_artifacts "
+                "WHERE owner_id = CAST(:o AS uuid) AND status IN ('staged', 'submitted', 'used')"
+            ),
+            {"o": p.id},
+        ).scalar_one()
+        if int(pinned) + len(data) > settings.artifact_quota_bytes:
+            raise ApiError(
+                "ARTIFACT_QUOTA_EXCEEDED",
+                details={"quota_bytes": settings.artifact_quota_bytes, "used_bytes": int(pinned)},
+            )
         saved = storage.save(p.id, level, kind, filename, data)
         artifact_id = str(uuid7())
         s.execute(
@@ -1108,6 +1127,98 @@ def upload_artifact(
         "level_no": level,
         "status": "staged",
     }
+
+
+@router.get("/uploads")
+def list_artifacts(p: Principal = Depends(get_principal)):
+    """The caller's own artifact surface (REM-045): levels, kinds, statuses.
+
+    Lets a participant see what counts against their quota and what is still
+    staged and deletable, without exposing any other owner's rows.
+    """
+    require_rules_accepted(p)
+    with app_session() as s:
+        _member(s, p)
+        rows = (
+            s.execute(
+                text(
+                    "SELECT id, level_no, kind, filename, sha256, size_bytes, status, created_at "
+                    "FROM app.submission_artifacts WHERE owner_id = CAST(:o AS uuid) "
+                    "ORDER BY created_at DESC LIMIT 200"
+                ),
+                {"o": p.id},
+            )
+            .mappings()
+            .all()
+        )
+    return {
+        "artifacts": [
+            {
+                "artifact_id": str(r["id"]),
+                "level_no": r["level_no"],
+                "kind": r["kind"],
+                "filename": r["filename"],
+                "sha256": r["sha256"],
+                "size_bytes": r["size_bytes"],
+                "status": r["status"],
+                "created_at": r["created_at"].isoformat(),
+            }
+            for r in rows
+        ]
+    }
+
+
+@router.delete("/uploads/{artifact_id}")
+def delete_staged_artifact(artifact_id: str, p: Principal = Depends(get_principal)):
+    """Delete one of the caller's own staged artifacts (REM-045).
+
+    Only staged rows are deletable: submitted artifacts are immutable evidence
+    (spec 4.5) and abandoned ones no longer hold storage. The row transitions
+    to 'abandoned' and the stored object is removed best-effort; the metadata
+    row is retained for the audit trail.
+    """
+    require_rules_accepted(p)
+    try:
+        artifact_uuid = uuid.UUID(artifact_id)
+    except (ValueError, AttributeError):
+        raise ApiError("NOT_FOUND") from None
+    with app_session() as s:
+        _member(s, p)
+        row = (
+            s.execute(
+                text(
+                    "SELECT id, level_no, status, storage_key, event_id FROM app.submission_artifacts "
+                    "WHERE id = CAST(:a AS uuid) AND owner_id = CAST(:o AS uuid) FOR UPDATE"
+                ),
+                {"a": str(artifact_uuid), "o": p.id},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise ApiError("NOT_FOUND")
+        if row["status"] != "staged":
+            raise ApiError("ARTIFACT_INVALID", details={"artifact": "Only staged artifacts can be deleted."})
+        s.execute(
+            text("UPDATE app.submission_artifacts SET status = 'abandoned' WHERE id = CAST(:a AS uuid)"),
+            {"a": str(artifact_uuid)},
+        )
+        # Content addressing means an identical re-upload reuses the same
+        # object; deleting the file here is safe because the staged row is the
+        # only live reference and it is abandoned in the same transaction.
+        storage.delete(row["storage_key"])
+        audit_write(
+            s,
+            actor_id=p.id,
+            actor_role=p.role,
+            action="artifact.deleted",
+            entity_type="artifact",
+            entity_id=str(row["id"]),
+            request_id="-",
+            details={"level": row["level_no"]},
+            event_scope=f"event:{row['event_id']}",
+        )
+    return {"artifact_id": artifact_id, "status": "abandoned"}
 
 
 # --- level submission (the durable, idempotent final act) ------------------------

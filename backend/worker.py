@@ -21,6 +21,7 @@ import time
 from types import FrameType
 
 from app import (
+    artifact_lifecycle,
     artifacts,
     auto_submit,
     evaluator,  # noqa: F401  (registers all handlers)
@@ -178,6 +179,15 @@ def _run_auto_submit_scan_if_leader() -> None:
             log.info("backfilled %d pending git commit(s)", backfilled)
     except Exception:
         log.exception("git commit backfill failed")
+    # REM-045 (audit Bug 5): reap staged artifacts on levels that are already
+    # done and can therefore never accept them - bounded, idempotent, and
+    # skipped silently when there is nothing to reap.
+    try:
+        reaped = artifact_lifecycle.scan_staged_reap()
+        if reaped:
+            log.info("reaped %d orphaned staged artifact(s)", reaped)
+    except Exception:
+        log.exception("staged artifact reap scan failed")
     # v3.6 §12/§13: execution dispatch cycle (lease sweep, capacity state
     # machine, single-slot dispatch, attempt execution + result validation).
     # Flag-gated inside execution.execution_cycle; heavy attempts run

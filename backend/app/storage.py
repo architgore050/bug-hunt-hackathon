@@ -56,6 +56,23 @@ def save(owner_id: str, level_no: int, kind: str, filename: str, data: bytes) ->
     }
 
 
+def delete(storage_key: str) -> bool:
+    """Best-effort removal of one stored artifact (REM-045 lifecycle).
+
+    Returns True when a file was removed, False when the object was already
+    gone (content addressing means identical bytes share one object) or the
+    adapter is not filesystem-backed. Never raises to the caller: a failed
+    unlink must not fail the lifecycle transition, only a future cleanup pass
+    can retry it.
+    """
+    path = _base_dir() / storage_key
+    try:
+        path.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
 def inspect_zip(data: bytes) -> dict:
     """Read-only ZIP central-directory inspection (SEC-03 / spec 9.3).
 

@@ -45,6 +45,10 @@ CATALOG: dict[str, tuple[int, str]] = {
     "LEVEL_ALREADY_SUBMITTED": (409, "This level is already submitted and cannot be reopened."),
     "ARTIFACT_INVALID": (422, "The uploaded artifact is invalid."),
     "ARTIFACT_REQUIRED": (422, "This level needs an uploaded artifact or a computed diff."),
+    "ARTIFACT_QUOTA_EXCEEDED": (
+        429,
+        "You have reached your artifact storage limit. Delete staged uploads you no longer need.",
+    ),
     "LOCATION_INVALID": (422, "One of the file locations is invalid."),
     "FLAG_INVALID": (422, "This flag was not accepted."),
     "FLAG_ALREADY_SUBMITTED": (409, "Your team already submitted this flag."),
