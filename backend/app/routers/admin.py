@@ -29,7 +29,8 @@ from sqlalchemy.exc import IntegrityError
 from .. import security
 from ..audit import audit_verify, audit_write
 from ..config import settings
-from ..db import app_engine, app_session, gt_session, health_probe, uuid7
+from ..db import app_engine, app_session, health_probe, uuid7
+from ..db_gt import gt_session
 from ..deps import Principal, require_organizer, step_up_verified
 from ..errors import ApiError
 from ..jobs import enqueue, stage_release_blockers

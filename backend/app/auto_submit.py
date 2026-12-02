@@ -27,7 +27,7 @@ from .audit import audit_write
 from .db import app_session, uuid7
 from .errors import ApiError
 from .jobs import handler
-from .routers.levels import MAX_LOCATIONS, FlagIn, _compute_diff_from_draft, _stage_computed_diff, _validate_flag
+from .level_domain import MAX_LOCATIONS, FlagIn, compute_diff_from_draft, stage_computed_diff, validate_flag
 
 # REM-021: fixed key for the singleton-scheduler pg advisory lock. Every
 # worker uses the same constant so exactly one of them holds the scheduler
@@ -133,7 +133,7 @@ def _auto_payload_for(
                         for loc in (raw.get("locations") or [])[:MAX_LOCATIONS]
                     ],
                 )
-                flags_out.append(_validate_flag(session, flag, level_no, challenge_version_id, cfg))
+                flags_out.append(validate_flag(session, flag, level_no, challenge_version_id, cfg))
             except (ApiError, ValueError, TypeError, KeyError, IndexError):
                 dropped += 1
         if dropped:
@@ -152,9 +152,9 @@ def _auto_payload_for(
             note,
         )
     # Levels 3-4: compute the diff of the saved workspace against the frozen base
-    diff = _compute_diff_from_draft(session, user_id, level_no, challenge_version_id)
+    diff = compute_diff_from_draft(session, user_id, level_no, challenge_version_id)
     if diff.strip():
-        meta = _stage_computed_diff(session, member, user_id, level_no, diff)
+        meta = stage_computed_diff(session, member, user_id, level_no, diff)
         payload = {
             "level_no": level_no,
             "kind": "level_artifact",

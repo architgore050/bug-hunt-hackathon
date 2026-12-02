@@ -30,7 +30,9 @@ from app import (
     workspace_submissions,
 )
 from app.auto_submit import AUTO_SUBMIT_LEADER_LOCK_KEY
+from app.config_evaluator import get_evaluator_settings
 from app.db import app_engine, app_session, requeue_owned_leases
+from app.db_gt import init_gt_engine
 from app.jobs import requeue_expired_leases
 from sqlalchemy import text
 
@@ -228,6 +230,17 @@ def _run_auto_submit_scan_if_leader() -> None:
 
 
 def main() -> None:
+    # REM-002 Wave 1: the evaluator worker is the process that reads ground
+    # truth, so it initializes the gt engine EXPLICITLY from its own settings
+    # (env DATABASE_URL_GT) before the loop. Without a GT URL there is no way
+    # to evaluate anything, so fail fast instead of crashing per job.
+    gt_url = get_evaluator_settings().database_url_gt
+    if not gt_url:
+        raise SystemExit(
+            "DATABASE_URL_GT is not configured: the evaluator worker cannot read ground truth "
+            "(REM-002: the gt engine is initialized explicitly per process; there is no ambient default)"
+        )
+    init_gt_engine(gt_url, "bughunt-evaluator")
     signal.signal(signal.SIGTERM, _request_shutdown)
     signal.signal(signal.SIGINT, _request_shutdown)
     log.info("worker starting (handlers: %s)", ", ".join(sorted(jobs.HANDLERS)))

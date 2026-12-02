@@ -47,6 +47,7 @@ import sys
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 BACKEND = Path(__file__).resolve().parent
 REPO_ROOT = BACKEND.parent
@@ -70,7 +71,8 @@ sys.path.insert(0, str(BACKEND))
 from app import security  # noqa: E402
 from app.audit import audit_write  # noqa: E402
 from app.config import settings  # noqa: E402
-from app.db import app_session, gt_session, uuid7  # noqa: E402
+from app.db import app_session, uuid7  # noqa: E402
+from app.db_gt import gt_session, init_gt_engine  # noqa: E402
 from app.flow import init_participant_flow  # noqa: E402
 from sqlalchemy import Engine, create_engine, text  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
@@ -414,9 +416,10 @@ def anchor_hash(path: Path, lineno: int) -> str:
     return hashlib.sha256(window.encode()).hexdigest()
 
 
-def _target_db_name() -> str:
-    """Database name from the app connection URL, without query parameters."""
-    name = (settings.database_url_app.rsplit("/", 1)[-1] or "").lower()
+def _target_db_name(app_url: str | None = None) -> str:
+    """Database name from the effective app connection URL, without query parameters."""
+    url = app_url or settings.database_url_app
+    name = (url.rsplit("/", 1)[-1] or "").lower()
     return name.split("?")[0]
 
 
@@ -434,16 +437,16 @@ def _is_dev_environment() -> bool:
     return settings.environment.strip().lower() != "production"
 
 
-def _is_dev_reset_target() -> bool:
+def _is_dev_reset_target(app_url: str | None = None) -> bool:
     """F-D-06/07: refuse a destructive reset on a production-looking database."""
     if not _is_dev_environment():
         return False
     if os.environ.get("ALLOW_DEV_RESET") == "1":
         return True
-    return _is_dev_db_name(_target_db_name())
+    return _is_dev_db_name(_target_db_name(app_url))
 
 
-def _is_dev_seed_target() -> bool:
+def _is_dev_seed_target(app_url: str | None = None) -> bool:
     """DB-5: plain seeding also refuses production targets.
 
     The seed writes known dev-only credentials, so it needs the same guard as
@@ -454,28 +457,62 @@ def _is_dev_seed_target() -> bool:
         return False
     if os.environ.get("ALLOW_DEV_SEED") == "1" or os.environ.get("ALLOW_DEV_RESET") == "1":
         return True
-    return _is_dev_db_name(_target_db_name())
+    return _is_dev_db_name(_target_db_name(app_url))
+
+
+# REM-002 Wave 1: the gt and privileged-admin URLs are no longer shared
+# Settings fields. Resolution order for both: explicit ``main()`` parameter >
+# environment (DATABASE_URL_GT / DATABASE_URL_ADMIN, the operator path) >
+# derivation from the effective app URL (same cluster, same database, with
+# the dev seed credentials from scripts/dev_db.sh). The derivation keeps a
+# bare `python seed.py` and in-process test reseeds working exactly as the
+# pre-split defaults did, while never embedding a second hardcoded host.
+_SEED_GT_USERINFO = "gt_admin:gt_admin_dev"
+_SEED_ADMIN_USERINFO = "pgadmin"
+
+
+def _derive_url(app_url: str, userinfo: str) -> str:
+    """Same cluster/database as the app URL, different credentials."""
+    parts = urlsplit(app_url)
+    host = parts.hostname or "127.0.0.1"
+    netloc = f"{userinfo}@{host}" + (f":{parts.port}" if parts.port else "")
+    return urlunsplit(parts._replace(netloc=netloc))
+
+
+def _effective_urls(
+    app_url: str | None = None, gt_url: str | None = None, admin_url: str | None = None
+) -> tuple[str, str, str]:
+    """Resolve the effective (app, gt, admin) URLs: explicit param > env > derived."""
+    app = app_url or settings.database_url_app
+    gt = gt_url or os.environ.get("DATABASE_URL_GT") or _derive_url(app, _SEED_GT_USERINFO)
+    admin = admin_url or os.environ.get("DATABASE_URL_ADMIN") or _derive_url(app, _SEED_ADMIN_USERINFO)
+    return app, gt, admin
 
 
 # F-D-06/07 (DB-5): privileged (database-owner) engine, materialized lazily and
 # used ONLY by the --reset path. The runtime API/worker processes never import
-# it; keeping the engine here (not in app/db.py) keeps the owner credential out
-# of every runtime module.
+# it; keeping the engine here (not in app/db.py or app/db_gt.py) keeps the
+# owner credential out of every runtime module.
 _admin_engine: Engine | None = None
+_admin_engine_url: str | None = None
 _admin_session_factory = None
 
 
 @contextmanager
-def _admin_session():
+def _admin_session(admin_url: str | None = None):
     """Yield a session on the privileged owner connection (DATABASE_URL_ADMIN).
 
     --reset uses this for the TRUNCATE statements and the append-only audit
     cleanup: the app_api role must not hold TRUNCATE (F-D-06/07), and no
-    runtime role may DELETE from audit.entries.
+    runtime role may DELETE from audit.entries. The URL comes from the
+    explicit ``admin_url`` parameter (tests/scripts) or the env/default
+    resolution in ``_effective_urls``.
     """
-    global _admin_engine, _admin_session_factory
-    if _admin_engine is None:
-        _admin_engine = create_engine(settings.database_url_admin, pool_pre_ping=True)
+    global _admin_engine, _admin_engine_url, _admin_session_factory
+    url = admin_url or _effective_urls()[2]
+    if _admin_engine is None or _admin_engine_url != url:
+        _admin_engine = create_engine(url, pool_pre_ping=True)
+        _admin_engine_url = url
         _admin_session_factory = sessionmaker(bind=_admin_engine, expire_on_commit=False, autoflush=False)
     s = _admin_session_factory()
     try:
@@ -488,16 +525,32 @@ def _admin_session():
         s.close()
 
 
-def main(reset: bool) -> None:
+def main(
+    reset: bool = False,
+    *,
+    app_url: str | None = None,
+    gt_url: str | None = None,
+    admin_url: str | None = None,
+) -> None:
+    """Seed demo data. Explicit URL params override the environment; the
+    environment remains the default for operators (REM-002 Wave 1: the test
+    suite seeds with explicit params so the pytest process never carries GT
+    env vars). Seeding semantics are unchanged.
+    """
     # DB-5: seed.py writes known dev-only demo credentials, so both entry
     # points refuse production-looking targets. The reset guard runs first so
     # a --reset refusal names the reset flag.
-    if reset and not _is_dev_reset_target():
+    if reset and not _is_dev_reset_target(app_url):
         raise SystemExit("refusing to reset: target is not a dev/test database (set ALLOW_DEV_RESET=1 to override)")
-    if not _is_dev_seed_target():
+    if not _is_dev_seed_target(app_url):
         raise SystemExit("refusing to seed: target is not a dev/test database (set ALLOW_DEV_SEED=1 to override)")
+    # REM-002 Wave 1: the gt engine is initialized EXPLICITLY for this
+    # process (application_name=bughunt-seed) from the effective gt URL —
+    # no ambient lazy engine anymore.
+    _, effective_gt_url, effective_admin_url = _effective_urls(app_url, gt_url, admin_url)
+    init_gt_engine(effective_gt_url, "bughunt-seed")
     if reset:
-        with _admin_session() as s:
+        with _admin_session(effective_admin_url) as s:
             # Migration 0023 rejects TRUNCATE on the score ledger for every
             # session, including the owner, so the reset bypasses it
             # explicitly. session_replication_role is a superuser-only

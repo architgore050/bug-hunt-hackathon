@@ -1,0 +1,120 @@
+"""Participant API application factory (REM-002 Wave 1).
+
+This is the only app served on the public origin. Its import graph, settings
+and route registry are participant-safe BY CONSTRUCTION:
+
+- it imports ONLY the participant routers (``PARTICIPANT_ROUTERS`` below) —
+  never an admin/review/GT module (spec §6: Python imports run before any
+  registration check, so the import list itself is the boundary);
+- it uses ``app.config.settings`` (participant-safe; GT fields deleted) and
+  ``app.db`` (app-schema engine only);
+- its lifespan runs ``validate_participant_startup`` in EVERY environment
+  (no dev bypass): forbidden GT env names, forbidden loaded modules and
+  privileged route paths fail closed with RuntimeError so uvicorn exits
+  nonzero (spec §4.1/§4.3, WAVE_PLAN §4.4).
+
+Staff/admin/GT-authoring capabilities live in ``app.staff_app`` (separate
+process, separate credential); the transitional combined entrypoint is
+``app.main`` until Wave 4 deletes it.
+"""
+
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI
+
+from .config import settings, validate_participant_startup, validate_production_config
+from .deps import validate_uuid_path_params
+from .http_stack import (
+    add_health_endpoint,
+    add_readyz_endpoint,
+    add_root_endpoint,
+    configure_http_stack,
+)
+from .routers import (
+    announcements,
+    auth,
+    challenges,
+    execution,
+    leaderboard,
+    levels,
+    malpractice_events,
+    public,
+    state,
+    submissions,
+    workspace,
+)
+
+log = logging.getLogger("bughunt")
+
+# Frozen mount list (WAVE_PLAN §3.4): adding anything here requires lead
+# review plus a matching update to the route-registry isolation tests in
+# backend/tests/test_process_isolation.py in the same PR.
+PARTICIPANT_ROUTERS = (
+    public,
+    auth,
+    state,
+    challenges,
+    levels,
+    submissions,
+    leaderboard,
+    announcements,
+    workspace,
+    execution,
+    malpractice_events,
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Fail closed on insecure configuration (REM-025), exactly as the combined
+    # app did: a production process must never boot on dev secrets / dev DB
+    # URLs / an empty CORS allow-list.
+    violations = validate_production_config()
+    if violations:
+        for v in violations:
+            log.critical("startup config violation: %s", v)
+        raise RuntimeError("Refusing to start in production with insecure configuration: " + "; ".join(violations))
+    # REM-002 fail-closed startup: this process must be GT-free by structure —
+    # no GT environment variables, no privileged modules loaded, no privileged
+    # routes registered. Violations raise in EVERY environment (no dev bypass);
+    # uvicorn exits nonzero.
+    violations = validate_participant_startup(app)
+    if violations:
+        for v in violations:
+            log.critical("participant startup violation: %s", v)
+        raise RuntimeError(
+            "Refusing to start the participant app with GT/privileged access present: " + "; ".join(violations)
+        )
+    log.info(
+        "starting Bug Hunt CTF participant API profile=%s environment=%s",
+        settings.profile,
+        settings.environment,
+    )
+    yield
+    log.info("participant API shutdown complete")
+
+
+def create_participant_app() -> FastAPI:
+    app = FastAPI(
+        title="Bug Hunt CTF Platform API",
+        version="1.0.0",
+        lifespan=lifespan,
+        dependencies=[Depends(validate_uuid_path_params)],
+        docs_url="/v1/docs" if settings.environment == "development" else None,
+        openapi_url="/v1/openapi.json" if settings.environment == "development" else None,
+    )
+    configure_http_stack(app)
+    for router in PARTICIPANT_ROUTERS:
+        app.include_router(router.router, prefix="/v1")
+    # Public liveness probe only — the staff ?detail=full branch is NOT
+    # registered here (worker/queue signals are staff-only).
+    add_health_endpoint(app, staff_detail=False)
+    add_readyz_endpoint(app)
+    add_root_endpoint(app)
+    return app
+
+
+app = create_participant_app()

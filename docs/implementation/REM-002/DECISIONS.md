@@ -1,0 +1,37 @@
+# REM-002 / AUD-038 — Decision Log
+
+Format: question → context → recommendation → decision (with date). Decisions are never overwritten; superseding decisions are appended.
+
+## D-001 — Owner clarification packet (spec §12) — 2026-12-03
+
+Sent/recording the packet. Owner (Devansh) answers pending. Program proceeds on safe, reversible defaults below; deployment-gated items stay closed until owner confirms. Per spec §2: do not pause inventory/tests/documentation on answers.
+
+| # | Question (spec §12) | Recommended default (IN EFFECT unless overridden) | Gate affected |
+|---|---|---|---|
+| 1 | Admin host / identity proxy (Cloudflare Access) | Distinct admin hostname behind Cloudflare Access; if unavailable pre-D1, smallest equivalent = second tunnel route with Access; staff API bound to 127.0.0.1 | Wave 4 gateway wiring; production cutover |
+| 2 | Staff + GT authoring: one process or third | ONE staff/admin API process; GT-authoring endpoints inside it, using separately scoped `gt_author` credential | Wave 2 |
+| 3 | Frontend delivery | SEPARATE participant and staff build artifacts/entries; no lazy chunks on participant origin | Wave 4 |
+| 4 | Existing deployment migration | Inventory-first, planned maintenance-window cutover (WAVE_PLAN §5); never silently keep old bypass | Production cutover |
+| 5 | Role naming/retirement | New roles `admin_api`, `evaluator_app`, `gt_reader`, `gt_author`; reuse `app_api` for participant API (grants already minimal); retire `gt_admin` + dormant `scheduler` in Wave 5 after migration + rotation + owner sign-off | Wave 3 (creation), Wave 5 (revocation) |
+
+## D-002 — Architectural decisions taken within approved scope — 2026-12-03
+
+1. Two app factories (`participant_app.py`, `staff_app.py`) + shared `http_stack.py`; transitional `main.py` shim keeps EXACT current production gate semantics (EVALUATOR_SPLIT) until Wave 4 deletes it — no new production deploy cliff (plan-review B3).
+2. Staff route ownership = explicit route table (incl. `POST /v1/execution/jobs/{id}/cancel`, all `/v1/testing/*`), NOT prefix families (plan-review B1). Composite test client dispatches by matching the staff app's actual registered routes.
+3. `POST /v1/malpractice/events` is participant-side telemetry; moves to `routers/malpractice_events.py` (participant app only). 7 admin incident routes stay staff-only (plan-review B2).
+4. `db_gt.py` with init-injected engine (`init_gt_engine(url, application_name)`); `gt_session()` raises `RuntimeError` unless initialized. `db.py` keeps zero GT symbols.
+5. Three settings objects: `app.config` (participant-safe; NO `database_url_gt`/`database_url_admin`/`gt_credential_required`/`evaluator_split_acknowledged`), `config_staff.py` (adds GT URL → gt_author DSN), `config_evaluator.py` (adds GT URL → gt_reader DSN). Seed takes explicit URL params.
+6. No dev bypass: participant app fails closed on forbidden env names in EVERY environment. Dev runs split processes via run_dev.sh.
+7. Hidden-test runner (`POST /v1/levels/{n}/tests/run`) stays participant-side (flagged, gate-checked) with env allowlist (`PATH`, `LANG`, `TZ`, `HOME`) for the child process. Moving it into the evaluator = out of scope, noted as future option.
+8. `/v1/auth` and `/v1/leaderboard` mounted in BOTH apps (staff log in on their own origin; leaderboard staff branch is JWT-role server-side, no GT).
+9. Wave 1 CI `process-isolation` job is REAL (no-DB test_process_isolation.py), not a placeholder (plan-review M10).
+10. CI trigger NOT corrupted (`branches: [main]` verified at byte level) — no fix task (plan-review M11).
+11. `evaluator_app` write set derived from full worker trace incl. leader-cycle execution/artifact tables + audit schema grants for all writing roles (plan-review M4/M5).
+12. Rollback invariant (global): NO rollback step may restore a GT credential or env var to the participant process (plan-review M8).
+
+## D-003 — Open decisions awaiting owner
+
+- systemd single-host: staff API on 127.0.0.1:8101 is same-VM reachable from the participant process; mitigation options (firewall/network namespace) or explicit residual-risk acceptance (plan-review M9).
+- Production cutover date + whether any live/staging environment currently runs the combined API (spec §12 Q4).
+- `gt_admin`/`scheduler` revocation sign-off (Wave 5).
+- Admin hostname availability (Cloudflare Access) before D1.

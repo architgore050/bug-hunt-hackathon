@@ -8,10 +8,11 @@ marked as dev-only and never used by a live deployment without override.
 from __future__ import annotations
 
 import ipaddress
+import os
+import sys
 from functools import lru_cache
 from urllib.parse import unquote, urlsplit
 
-from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 JWT_SECRET_MIN_BYTES = 32
@@ -39,18 +40,13 @@ class Settings(BaseSettings):
 
     # --- database -----------------------------------------------------------
     # The participant/admin API connects as app_api which CANNOT read the gt schema.
+    # REM-002 Wave 1: the gt and admin URLs are NO LONGER shared settings. The
+    # gt DSN lives only in the process-specific staff/evaluator settings
+    # (app/config_staff.py, app/config_evaluator.py, app/db_gt.py) and the
+    # privileged admin DSN only in backend/seed.py; a participant process that
+    # sees either URL in its environment fails closed at startup
+    # (validate_participant_startup below).
     database_url_app: str = "postgresql+psycopg://app_api:app_api_dev@127.0.0.1:5434/bughunt"
-    # Only the evaluator/ground-truth paths use this restricted connection.
-    database_url_gt: str = "postgresql+psycopg://gt_admin:gt_admin_dev@127.0.0.1:5434/bughunt"
-    # F-D-06/07 (DB-5): privileged (database-owner) connection used ONLY by the
-    # dev seed's --reset path to TRUNCATE append-only tables (score ledger,
-    # workspace revisions/receipts, execution plane) and to clear the
-    # append-only audit.entries chain. The runtime API/worker processes never
-    # build an engine from this URL; only backend/seed.py materializes one, and
-    # only behind the dev-target guard. Dev default follows scripts/dev_db.sh
-    # (pgadmin owner role, trust auth, no password) and is blocked in
-    # production via the _DEV_ONLY_SENTINELS check below.
-    database_url_admin: str = "postgresql+psycopg://pgadmin@127.0.0.1:5434/bughunt"
     db_pool_size: int = 8
     db_max_overflow: int = 4
     # F-D-03: server-side timeouts so a stuck query cannot pin a pool slot or a
@@ -80,18 +76,13 @@ class Settings(BaseSettings):
     security_ip_key_version: int | None = None
     security_audit_chain_key_version: int | None = None
     security_execution_receipt_key_version: int | None = None
-    # REM-002 (CRITICAL): this process currently holds BOTH DB roles -- app_api
-    # for the participant surface and gt_admin for the admin/GT routers -- so
-    # the answer-key trust boundary is process-level, not only SQL-role-level.
-    # When the evaluator split lands, the participant API must run with
-    # database_url_gt deliberately unset/empty (gt_credential_required=False)
-    # and refuse to start if an admin/GT route is mounted; the pre-split
-    # default True keeps the combined process booting as it does today.
-    gt_credential_required: bool = True
-    # REM-002: production must either complete the evaluator split or set
-    # EVALUATOR_SPLIT=1 to explicitly acknowledge running pre-split with the GT
-    # credential still in this process (enforced by validate_production_config).
-    evaluator_split_acknowledged: bool = Field(default=False, alias="EVALUATOR_SPLIT")
+    # REM-002 Wave 1: gt_credential_required and evaluator_split_acknowledged
+    # (EVALUATOR_SPLIT) are DELETED from the shared settings object. The
+    # participant app fails closed on any GT environment variable instead
+    # (validate_participant_startup); the transitional combined shim
+    # (app/main.py) still honors the EVALUATOR_SPLIT acknowledgment via a
+    # direct environment read inside validate_production_config (amendment 3:
+    # no new production deploy cliff) until Wave 4 deletes the shim.
 
     # --- auth ----------------------------------------------------------------
     # DEV ONLY DEFAULTS. A live deployment MUST override all of these.
@@ -314,21 +305,21 @@ def cors_origins() -> list[str]:
 # deployment (REM-025).  Startup calls :func:`validate_production_config` and
 # refuses to boot when these leak into production, so a misconfigured release
 # fails closed rather than silently running on insecure defaults.
+# REM-002 Wave 1: the gt/admin URL sentinels moved with their fields — the gt
+# DSN is validated in the process-specific staff/evaluator settings and the
+# admin DSN in backend/seed.py; only participant-safe fields remain here.
 _DEV_ONLY_SENTINELS = {
     "jwt_secret": "dev-only-insecure-secret-replace-me",
     "database_url_app": "postgresql+psycopg://app_api:app_api_dev@127.0.0.1:5434/bughunt",
-    "database_url_gt": "postgresql+psycopg://gt_admin:gt_admin_dev@127.0.0.1:5434/bughunt",
-    "database_url_admin": "postgresql+psycopg://pgadmin@127.0.0.1:5434/bughunt",
 }
 
 # The exact-URL sentinels above only catch the local-dev defaults. A container
 # deployment points the same dev credentials at a different host and port
 # (postgres:5432 in docker-compose.yml), so the credential itself is checked:
-# parsed and percent-decoded out of the URL, on any host and port, in either
-# URL (both dev passwords are public, so either one in either URL is a
-# violation). An unparseable URL falls back to a raw substring match.
+# parsed and percent-decoded out of the URL, on any host and port. An
+# unparseable URL falls back to a raw substring match.
 _DEV_DB_ROLE_PASSWORDS = {"app_api_dev", "gt_admin_dev"}
-_DEV_DB_URL_FIELDS = ("database_url_app", "database_url_gt")
+_DEV_DB_URL_FIELDS = ("database_url_app",)
 
 
 def _url_credential(url: str) -> str:
@@ -387,15 +378,139 @@ def validate_production_config() -> list[str]:
         violations.append("cookie_domain should be a host-only ('') or a dot-prefixed domain.")
     if settings.access_token_ttl_s > 3600:
         violations.append("access_token_ttl_s exceeds 1 hour; tighten for production.")
-    # REM-002 (CRITICAL): the participant API process holds the GT credential
-    # (database_url_gt) together with the admin/GT routers.  A d0-local dev
-    # profile using the gt_admin dev credential is fine (early return above);
-    # production must either complete the evaluator split so the participant
-    # process runs without the GT credential, or explicitly acknowledge
-    # running pre-split via EVALUATOR_SPLIT=1.
-    if not settings.evaluator_split_acknowledged:
+    # REM-002 (amendment 3, binding): TODAY'S semantics are preserved for the
+    # TRANSITIONAL combined shim (app/main.py) until Wave 4 deletes it — a
+    # production boot of the merged app still requires the explicit
+    # EVALUATOR_SPLIT=1 acknowledgment. This is a plain environment read, NOT
+    # a Settings field, so the participant-safe Settings object stays GT-free
+    # and the participant app itself rejects the variable outright (see
+    # validate_participant_startup). Pydantic-style truthy values are accepted
+    # to match the deleted field's parsing ("1", "true", "yes", "on").
+    if os.environ.get("EVALUATOR_SPLIT", "").strip().lower() not in ("1", "true", "yes", "on"):
         violations.append(
             "REM-002: the GT credential is present in the participant API process; complete the evaluator "
             "split (docs/SECURITY_ARCHITECTURE.md) or acknowledge it with EVALUATOR_SPLIT=1."
         )
+    return violations
+
+
+# --- REM-002 Wave 1: participant fail-closed startup checks -----------------
+#
+# The participant app runs these in its lifespan in EVERY environment (no dev
+# bypass). Any violation raises RuntimeError at startup so uvicorn exits
+# nonzero. Violation messages carry variable/module/route NAMES only — never
+# values — so a misconfigured boot cannot leak the secret it is refusing.
+
+# (a) Forbidden environment variable names: the participant process must not
+# even carry GT credentials or the legacy acknowledgment bypass. Exact names
+# plus any future GT-flavored spelling (*GT* case-insensitive / GT_ prefix).
+FORBIDDEN_PARTICIPANT_ENV_EXACT = (
+    "DATABASE_URL_GT",
+    "DATABASE_URL_ADMIN",
+    "EVALUATOR_SPLIT",
+    "GT_ADMIN_PASSWORD",
+    "GT_READER_PASSWORD",
+    "GT_AUTHOR_PASSWORD",
+)
+
+# (b) Modules that must never be loaded in a participant process (checked in
+# sys.modules AFTER the app is created, so the check covers the full import
+# graph the factory pulled in).
+FORBIDDEN_PARTICIPANT_MODULES = (
+    "app.db_gt",
+    "app.routers.admin",
+    "app.routers.admin_levels",
+    "app.routers.admin_malpractice",
+    "app.routers.review",
+    "app.routers.workspace_admin",
+    "app.routers.execution_admin",
+    "app.evaluator",
+    "app.evaluator_level",
+    "app.models_gt",
+)
+
+# (c) Route path prefixes/tuples that must not be registered on the
+# participant app (spec §4.3: staff paths 404 by construction, never 401/403).
+FORBIDDEN_PARTICIPANT_ROUTE_PREFIXES = (
+    "/v1/admin",
+    "/v1/review",
+    "/v1/ops",
+    "/v1/testing",
+)
+FORBIDDEN_PARTICIPANT_ROUTES = {
+    # Amendment 1: the job cancel route belongs to the staff execution surface.
+    ("POST", "/v1/execution/jobs/{job_id}/cancel"),
+}
+
+
+def _forbidden_env_violations() -> list[str]:
+    violations: list[str] = []
+    for name in sorted(os.environ):
+        upper = name.upper()
+        if name in FORBIDDEN_PARTICIPANT_ENV_EXACT or "GT" in upper or upper.startswith("GT_"):
+            violations.append(f"forbidden environment variable present: {name}")
+    return violations
+
+
+def iter_route_signatures(app) -> list[tuple[str, str]]:
+    """Materialize every registered (method, path) signature on a FastAPI app.
+
+    FastAPI >= 0.165 mounts ``include_router`` results lazily
+    (``_IncludedRouter``), so naively walking ``app.routes`` sees include
+    containers instead of paths and a route-registry security check would
+    pass vacuously. This resolves lazy includes (and stays compatible with
+    eager-route FastAPI versions) and also reports websockets as
+    ``("WS", path)``. Used by ``validate_participant_startup`` and the
+    process-isolation tests.
+    """
+    from starlette.routing import WebSocketRoute
+
+    signatures: list[tuple[str, str]] = []
+
+    def _walk(routes) -> None:
+        for route in routes:
+            effective = getattr(route, "effective_candidates", None)
+            if effective is not None:  # lazy include container (FastAPI >= 0.165)
+                _walk(effective())
+                continue
+            original = getattr(route, "original_route", None)
+            target = original if original is not None else route
+            path = getattr(route, "path", None) or getattr(target, "path", None)
+            if path is None:
+                continue
+            if isinstance(target, WebSocketRoute):
+                signatures.append(("WS", path))
+                continue
+            for method in sorted(getattr(target, "methods", None) or ()):
+                signatures.append((method, path))
+
+    _walk(app.routes)
+    return signatures
+
+
+def validate_participant_startup(app=None) -> list[str]:
+    """Return participant-app startup violations (empty list = OK to boot).
+
+    Checks (a) forbidden environment names always; (b) forbidden loaded
+    modules and (c) the route registry when ``app`` (the created FastAPI
+    instance) is passed. The participant lifespan raises on any violation.
+    """
+    violations: list[str] = list(_forbidden_env_violations())
+    if app is not None:
+        for module_name in FORBIDDEN_PARTICIPANT_MODULES:
+            if module_name in sys.modules:
+                violations.append(f"privileged module loaded in participant process: {module_name}")
+        # Suffix form: any admin-prefixed router module (admin, admin_levels,
+        # admin_malpractice, future admin_gt, ...) is equally forbidden.
+        already = set(violations)
+        for module_name in sorted(sys.modules):
+            if module_name.startswith("app.routers.admin") and (
+                f"privileged module loaded in participant process: {module_name}" not in already
+            ):
+                violations.append(f"privileged module loaded in participant process: {module_name}")
+        for method, path in iter_route_signatures(app):
+            if any(path.startswith(prefix) for prefix in FORBIDDEN_PARTICIPANT_ROUTE_PREFIXES):
+                violations.append(f"privileged route registered on participant app: {path}")
+            if (method, path) in FORBIDDEN_PARTICIPANT_ROUTES:
+                violations.append(f"staff route registered on participant app: {method} {path}")
     return violations

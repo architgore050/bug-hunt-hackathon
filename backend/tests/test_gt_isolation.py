@@ -1,10 +1,17 @@
 """Ground-truth isolation: the app_api runtime role must not read gt (AT-08, DAT-03).
 
 Connects with the REAL app_api credentials (no test shortcuts) and asserts the
-permission boundary enforced by PostgreSQL itself.
+permission boundary enforced by PostgreSQL itself. The lazy-engine tests that
+used to live here are superseded by the structural process-isolation tests in
+tests/test_process_isolation.py (Wave 1): the gt engine is no longer lazily
+constructible at all — it only exists behind app.db_gt.init_gt_engine in the
+staff/evaluator/seed processes.
 """
 
 from __future__ import annotations
+
+import os
+import sys
 
 import psycopg
 import pytest
@@ -89,39 +96,45 @@ def test_prerelease_submission_status_masked(client):
 
 def _run_isolated(code: str):
     """Run a snippet in a fresh interpreter (no test-order gt materialization)."""
-    import os
     import subprocess
-    import sys
 
     from conftest import BACKEND
 
+    # REM-002: the snippet imports the participant app, so the child env must
+    # be GT-free exactly like a real participant process (fail-closed startup
+    # would otherwise reject the boot for reasons unrelated to the assertion).
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("DATABASE_URL_GT", "DATABASE_URL_ADMIN", "EVALUATOR_SPLIT") and "GT" not in k.upper()
+    }
     return subprocess.run(
         [sys.executable, "-c", code],
         cwd=str(BACKEND),
-        env={**os.environ},
+        env=env,
         capture_output=True,
         text=True,
     )
 
 
-def test_participant_api_import_does_not_construct_gt_engine():
-    """REM-002: creating the participant app must not build the gt engine."""
+def test_participant_app_import_excludes_gt_module():
+    """REM-002 Wave 1: importing the participant app never loads app.db_gt."""
     code = (
-        "import app.main as m; m.create_app(); "
-        "from app import db; "
-        "assert db._gt_engine is None, 'gt engine was constructed in the API process'; "
+        "import sys; import app.participant_app; "
+        "assert 'app.db_gt' not in sys.modules, 'participant process imported app.db_gt'; "
         "print('ok')"
     )
     result = _run_isolated(code)
     assert result.returncode == 0, result.stderr
 
 
-def test_health_probe_does_not_construct_gt_engine():
-    """REM-002: the API health probe reports gt ownership without connecting."""
+def test_health_probe_reports_gt_ownership_without_gt_module():
+    """REM-002 Wave 1: the participant health probe reports gt ownership and
+    never materializes gt access (the engine no longer exists in this process
+    model at all — app.db_gt must not even be imported)."""
     code = (
-        "from app.db import health_probe; p = health_probe(); "
-        "from app import db; "
-        "assert db._gt_engine is None, 'health probe constructed the gt engine'; "
+        "import sys; from app.db import health_probe; p = health_probe(); "
+        "assert 'app.db_gt' not in sys.modules, 'health probe imported the gt module'; "
         "assert p['database_gt'] == 'owned-by-evaluator', p; "
         "print('ok')"
     )

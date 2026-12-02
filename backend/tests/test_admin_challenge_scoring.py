@@ -265,7 +265,8 @@ def test_ground_truth_bug_and_flag_paths_persist_relations_hashes_and_audit(clie
     response = _upload(organizer, challenge_id, "src/logic.py", b"def target():\n    return user_id\n")
     assert response.status_code == 200, response.text
 
-    from app.db import app_session, gt_session
+    from app.db import app_session
+    from app.db_gt import gt_session
 
     bug_body = {
         "code": "ADMIN-BUG",
@@ -491,7 +492,8 @@ def test_test_results_enqueue_and_apply_once_for_a_matched_submission(client):
     participant = participant_client(client, "p1.team1@example.com")
     organizer = _staff(client, step_up=True)
 
-    from app.db import app_session, gt_session
+    from app.db import app_session
+    from app.db_gt import gt_session
 
     with app_session() as session:
         context = (

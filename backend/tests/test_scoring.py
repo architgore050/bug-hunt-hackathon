@@ -160,7 +160,8 @@ def test_award_claim_uniqueness_blocks_double_award(seeded_db):
 @pytest.fixture()
 def ctf_flag_scenario(seeded_db, request):
     """Queue unique flags for real teams against a dynamically selected challenge version."""
-    from app.db import app_session, gt_session
+    from app.db import app_session
+    from app.db_gt import gt_session
     from app.jobs import enqueue
     from app.security import flag_code_hash
 
@@ -540,7 +541,8 @@ def test_leaderboard_since_returns_304_when_unchanged(client, seeded_db):
 
 
 def test_scoring_pipeline_schema_grants_and_tables(seeded_db):
-    from app.db import app_session, gt_session
+    from app.db import app_session
+    from app.db_gt import gt_session
 
     with app_session() as s:
         for tbl in ("submission_flag_results", "submission_scores", "runner_evaluations"):
@@ -986,7 +988,8 @@ def test_seeded_sidequests_include_round3_for_both_options(client):
     import json
     from pathlib import Path
 
-    from app.db import app_session, gt_session
+    from app.db import app_session
+    from app.db_gt import gt_session
     from conftest import participant_client
 
     repo = Path(__file__).resolve().parents[2]

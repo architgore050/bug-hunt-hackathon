@@ -28,7 +28,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from . import jobs
-from .db import app_session, gt_session
+from .db import app_session
+from .db_gt import gt_session
 from .matching import decide, decide_multi
 from .scoring import add_ledger_entry, claim_award_unit, compute_award_points
 

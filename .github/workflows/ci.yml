@@ -266,6 +266,42 @@ jobs:
           python -m coverage combine coverage-data
           python -m coverage report --fail-under=80
 
+  # ------------------------------------------------- process isolation -----
+  # REM-002 Wave 1: structural participant/GT process-isolation tests. These
+  # run the participant app in subprocesses and assert the fail-closed
+  # startup, the import-graph and route-registry boundaries, and the gt
+  # import allowlist. NO database is needed (dummy URLs, engines never
+  # connected), so there is no postgres service here.
+  process-isolation:
+    name: Process isolation (participant app GT-free)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (actions/checkout)
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0 (actions/setup-python)
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Cache backend virtualenv
+        id: backend-venv
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0 (actions/cache)
+        with:
+          path: backend/.venv
+          key: backend-venv-${{ runner.os }}-py3.12-v2-${{ hashFiles('backend/requirements.txt', 'backend/requirements-dev.txt') }}
+      - name: Create backend virtualenv
+        if: steps.backend-venv.outputs.cache-hit != 'true'
+        run: |
+          python -m venv backend/.venv
+          backend/.venv/bin/pip install --upgrade 'pip>=26.2.0'
+          backend/.venv/bin/pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+      - name: Activate backend virtualenv
+        run: echo "$PWD/backend/.venv/bin" >> "$GITHUB_PATH"
+      - name: Run process-isolation tests (no database required)
+        run: |
+          cd backend
+          python -m pytest tests/test_process_isolation.py -q --timeout=120
+
   # ------------------------------------------------------------- backend e2e ---
   backend-e2e:
     name: Backend e2e journey (46 checks against the live stack)

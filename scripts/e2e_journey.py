@@ -6,7 +6,15 @@ organizer lifecycle, participant activation->lobby->report submission with
 idempotency, reviewer decision, scoring ledger, CTF flags, release, results,
 dispute. Prints PASS/FAIL per step and exits nonzero on any failure.
 
+REM-002 Wave 1 process split: --staff-base selects where organizer/admin and
+reviewer journey steps are sent (default: same as --base, i.e. the combined
+transitional app or a gateway that routes both families). When --staff-base
+differs from --base (e.g. --base http://127.0.0.1:8100 --staff-base
+http://127.0.0.1:8101 against scripts/run_dev.sh's two-process dev stack),
+the journey additionally asserts the participant base 404s staff paths.
+
 Usage: python scripts/e2e_journey.py [--base http://127.0.0.1:8100]
+                                     [--staff-base http://127.0.0.1:8101]
 Run scripts/run_dev.sh first.
 """
 
@@ -22,6 +30,10 @@ from pathlib import Path
 import httpx
 
 BASE = "http://127.0.0.1:8100"
+# Staff/admin origin for the organizer/admin + reviewer journey steps; set
+# from --staff-base (defaults to --base for backward compatibility with the
+# combined transitional app and single-origin gateways).
+STAFF_BASE = "http://127.0.0.1:8100"
 PARTICIPANT_PW = "Dev-only!Passw0rd!"
 STAFF_PW = "Dev-only!Passw0rd!"
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -123,7 +135,7 @@ def ensure_level_active(oc: httpx.Client, level_no: int) -> bool:
             continue
         stage_id = level_catalog(lead)[level_no]["stage_id"]
         oc.post(
-            f"{BASE}/v1/admin/stages/{stage_id}/control",
+            f"{STAFF_BASE}/v1/admin/stages/{stage_id}/control",
             json={"action": action, "reason": "e2e four-level rehearsal"},
         )
         status = level_catalog(lead).get(level_no, {}).get("status")
@@ -268,24 +280,30 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
         headers={"Authorization": f"Bearer {login(c, 'reviewer1@example.com', STAFF_PW)}"},
     )
     for _ in range(10):
-        items = rev.get(f"{BASE}/v1/review/queue").json()["items"]
+        items = rev.get(f"{STAFF_BASE}/v1/review/queue").json()["items"]
         if not items:
             break
         for item in items:
-            if rev.post(f"{BASE}/v1/review/items/{item['review_item_id']}/claim").status_code != 200:
+            if rev.post(f"{STAFF_BASE}/v1/review/items/{item['review_item_id']}/claim").status_code != 200:
                 continue
             rev.post(
-                f"{BASE}/v1/review/items/{item['review_item_id']}/decision",
+                f"{STAFF_BASE}/v1/review/items/{item['review_item_id']}/decision",
                 json={"decision": "accept_full", "rubric": {"accuracy": 1, "specificity": 1}},
             )
         drain_jobs(c, 2.0)
 
-    r = oc.post(f"{BASE}/v1/admin/stages/{l1_stage}/control", json={"action": "end", "reason": "e2e four-level end"})
+    r = oc.post(
+        f"{STAFF_BASE}/v1/admin/stages/{l1_stage}/control", json={"action": "end", "reason": "e2e four-level end"}
+    )
     check("four-level: level 1 ended", r.status_code == 200, r.text[:150])
-    r = oc.post(f"{BASE}/v1/admin/stages/{l1_stage}/release", json={"action": "evaluate", "reason": "e2e four-level"})
+    r = oc.post(
+        f"{STAFF_BASE}/v1/admin/stages/{l1_stage}/release", json={"action": "evaluate", "reason": "e2e four-level"}
+    )
     check("four-level: level 1 evaluating", r.status_code == 200, r.text[:150])
     drain_jobs(c, 2.0)
-    r = oc.post(f"{BASE}/v1/admin/stages/{l1_stage}/release", json={"action": "release", "reason": "e2e four-level"})
+    r = oc.post(
+        f"{STAFF_BASE}/v1/admin/stages/{l1_stage}/release", json={"action": "release", "reason": "e2e four-level"}
+    )
     check("four-level: level 1 released", r.status_code == 200, r.text[:200])
     drain_jobs(c, 3.0)
 
@@ -315,14 +333,29 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
 
 
 def main() -> int:
-    global BASE, c
+    global BASE, STAFF_BASE, c
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default=BASE)
+    ap.add_argument(
+        "--staff-base",
+        default=None,
+        help="base URL for organizer/admin and reviewer steps (default: same as --base)",
+    )
     args = ap.parse_args()
     BASE = args.base
+    STAFF_BASE = args.staff_base or args.base
 
     c = httpx.Client(timeout=15)
     print("== journey start ==")
+    if STAFF_BASE != BASE:
+        print(f"== participant base {BASE} / staff base {STAFF_BASE} (REM-002 split) ==")
+        # With a split stack the participant origin must NOT serve staff
+        # route families at all (spec REM-002 4.3: 404 by construction, not
+        # 401/403 which would prove the route exists).
+        probe = c.get(f"{BASE}/v1/admin/events")
+        check("participant base 404s /v1/admin (no staff routes)", probe.status_code == 404, str(probe.status_code))
+        probe = c.get(f"{BASE}/v1/review/queue")
+        check("participant base 404s /v1/review (no staff routes)", probe.status_code == 404, str(probe.status_code))
 
     # --- 0. health -----------------------------------------------------------
     h = c.get(f"{BASE}/health").json()
@@ -335,30 +368,32 @@ def main() -> int:
     # REM-003/005: lifecycle routes are step-up gated and require an audited reason.
     r = oc.post(f"{BASE}/v1/auth/step-up", json={"password": STAFF_PW})
     r.raise_for_status()
-    events = oc.get(f"{BASE}/v1/admin/events").json()["events"]
+    events = oc.get(f"{STAFF_BASE}/v1/admin/events").json()["events"]
     event_id = events[0]["id"]
     # event lifecycle: configured -> ready (readiness gate) -> live
     r = oc.post(
-        f"{BASE}/v1/admin/events/{event_id}/status", json={"status": "ready", "reason": "e2e rehearsal: event to ready"}
+        f"{STAFF_BASE}/v1/admin/events/{event_id}/status",
+        json={"status": "ready", "reason": "e2e rehearsal: event to ready"},
     )
     check("event configured -> ready", r.status_code == 200, r.text[:200])
-    for item in oc.get(f"{BASE}/v1/admin/events/{event_id}/readiness").json()["items"]:
+    for item in oc.get(f"{STAFF_BASE}/v1/admin/events/{event_id}/readiness").json()["items"]:
         oc.post(
-            f"{BASE}/v1/admin/events/{event_id}/readiness/{item['key']}",
+            f"{STAFF_BASE}/v1/admin/events/{event_id}/readiness/{item['key']}",
             json={"state": "checked", "reason": "e2e rehearsal: readiness checked"},
         )
     r = oc.post(
-        f"{BASE}/v1/admin/events/{event_id}/status", json={"status": "live", "reason": "e2e rehearsal: event live"}
+        f"{STAFF_BASE}/v1/admin/events/{event_id}/status",
+        json={"status": "live", "reason": "e2e rehearsal: event live"},
     )
     check("readiness gate blocks/permits live transition", r.status_code == 200, r.text[:200])
     # stage id from a staff state read (staff see configured+ stages too)
-    stages = oc.get(f"{BASE}/v1/admin/events/{event_id}/live").json()["stages"]
+    stages = oc.get(f"{STAFF_BASE}/v1/admin/events/{event_id}/live").json()["stages"]
     stage_id = stages[0]["id"]
-    r = oc.post(f"{BASE}/v1/admin/stages/{stage_id}/control", json={"action": "seal", "reason": "e2e rehearsal"})
+    r = oc.post(f"{STAFF_BASE}/v1/admin/stages/{stage_id}/control", json={"action": "seal", "reason": "e2e rehearsal"})
     check("organizer seals the stage", r.status_code == 200, r.text[:200])
-    r = oc.post(f"{BASE}/v1/admin/stages/{stage_id}/control", json={"action": "arm", "reason": "e2e rehearsal"})
+    r = oc.post(f"{STAFF_BASE}/v1/admin/stages/{stage_id}/control", json={"action": "arm", "reason": "e2e rehearsal"})
     check("organizer arms the stage", r.status_code == 200, r.text[:200])
-    r = oc.post(f"{BASE}/v1/admin/stages/{stage_id}/control", json={"action": "start", "reason": "e2e rehearsal"})
+    r = oc.post(f"{STAFF_BASE}/v1/admin/stages/{stage_id}/control", json={"action": "start", "reason": "e2e rehearsal"})
     check("organizer starts the stage", r.status_code == 200, r.text[:200])
 
     # --- 2. participant: login, rules, lobby ---------------------------------
@@ -478,7 +513,7 @@ def main() -> int:
     queue = []
     review_items = []
     while time.time() < deadline:
-        queue = rc.get(f"{BASE}/v1/review/queue").json()["items"]
+        queue = rc.get(f"{STAFF_BASE}/v1/review/queue").json()["items"]
         review_items = [q for q in queue if q["submission_id"] in expected_review_submissions]
         if any(q["submission_id"] == receipt1["submission_id"] for q in review_items):
             break
@@ -490,14 +525,14 @@ def main() -> int:
     )
     decisions = []
     for item in review_items:
-        claimed = rc.post(f"{BASE}/v1/review/items/{item['review_item_id']}/claim")
+        claimed = rc.post(f"{STAFF_BASE}/v1/review/items/{item['review_item_id']}/claim")
         if claimed.status_code == 404:
             continue  # another queue refresh removed a stale item
         if claimed.status_code != 200:
             decisions.append((item["review_item_id"], claimed.status_code, claimed.text[:160]))
             continue
         response = rc.post(
-            f"{BASE}/v1/review/items/{item['review_item_id']}/decision",
+            f"{STAFF_BASE}/v1/review/items/{item['review_item_id']}/decision",
             json={
                 "decision": "accept_full",
                 "rubric": {
@@ -521,7 +556,7 @@ def main() -> int:
     r = oc.post(f"{BASE}/v1/auth/step-up", json={"password": STAFF_PW})
     check("organizer step-up ok", r.status_code == 200, r.text[:150])
     r = oc.post(
-        f"{BASE}/v1/admin/challenges/{fid}/ground-truth/test-results",
+        f"{STAFF_BASE}/v1/admin/challenges/{fid}/ground-truth/test-results",
         json={"submission_id": receipt1["submission_id"], "tests_passed": 1, "tests_total": 1},
     )
     check("functional test results recorded", r.status_code == 200, r.text[:200])
@@ -555,22 +590,24 @@ def main() -> int:
     # REM-006: the release readiness gate blocks while review items are open,
     # so clear the remaining queue first (accept the residual work).
     for _ in range(10):
-        items = rc.get(f"{BASE}/v1/review/queue").json()["items"]
+        items = rc.get(f"{STAFF_BASE}/v1/review/queue").json()["items"]
         if not items:
             break
         for item in items:
-            rc.post(f"{BASE}/v1/review/items/{item['review_item_id']}/claim").raise_for_status()
+            rc.post(f"{STAFF_BASE}/v1/review/items/{item['review_item_id']}/claim").raise_for_status()
             rc.post(
-                f"{BASE}/v1/review/items/{item['review_item_id']}/decision",
+                f"{STAFF_BASE}/v1/review/items/{item['review_item_id']}/decision",
                 json={"decision": "accept_full", "rubric": {"accuracy": 1, "specificity": 1}},
             ).raise_for_status()
         drain_jobs(c, 2.0)
-    r = oc.post(f"{BASE}/v1/admin/stages/{stage_id}/control", json={"action": "end", "reason": "e2e rehearsal end"})
+    r = oc.post(
+        f"{STAFF_BASE}/v1/admin/stages/{stage_id}/control", json={"action": "end", "reason": "e2e rehearsal end"}
+    )
     check("stage ended", r.status_code == 200, r.text[:150])
-    r = oc.post(f"{BASE}/v1/admin/stages/{stage_id}/release", json={"action": "evaluate", "reason": "e2e"})
+    r = oc.post(f"{STAFF_BASE}/v1/admin/stages/{stage_id}/release", json={"action": "evaluate", "reason": "e2e"})
     check("stage evaluating", r.status_code == 200, r.text[:150])
     drain_jobs(c, 3.0)
-    r = oc.post(f"{BASE}/v1/admin/stages/{stage_id}/release", json={"action": "release", "reason": "e2e"})
+    r = oc.post(f"{STAFF_BASE}/v1/admin/stages/{stage_id}/release", json={"action": "release", "reason": "e2e"})
     check("results released", r.status_code == 200, r.text[:150])
     drain_jobs(c, 3.0)
 
@@ -593,11 +630,11 @@ def main() -> int:
     check("leaderboard visible after release", lb.get("visible") is True and lb.get("snapshot"), str(lb)[:200])
 
     # ledger audit chain intact
-    av = oc.get(f"{BASE}/v1/admin/audit/verify").json()
+    av = oc.get(f"{STAFF_BASE}/v1/admin/audit/verify").json()
     check("audit hash chain intact", av.get("intact") is True, str(av)[:200])
 
     # exports
-    ex = oc.get(f"{BASE}/v1/admin/events/{event_id}/export/results")
+    ex = oc.get(f"{STAFF_BASE}/v1/admin/events/{event_id}/export/results")
     check("results CSV export", ex.status_code == 200 and "team" in ex.text.lower()[:200], ex.text[:120])
 
     # dispute
@@ -606,11 +643,11 @@ def main() -> int:
         json={"statement": "This duplicate of the delete-bug report was scored as needs_review; please confirm."},
     )
     check("dispute filed", r.status_code == 201, r.text[:200])
-    disputes = oc.get(f"{BASE}/v1/admin/disputes").json()["disputes"]
+    disputes = oc.get(f"{STAFF_BASE}/v1/admin/disputes").json()["disputes"]
     check("organizer sees dispute", len(disputes) >= 1)
     d = disputes[0]
     r = oc.post(
-        f"{BASE}/v1/admin/disputes/{d['id']}/resolve",
+        f"{STAFF_BASE}/v1/admin/disputes/{d['id']}/resolve",
         json={
             "outcome": "rejected",
             "resolution": "Report overlaps the already-awarded unit; original decision stands.",

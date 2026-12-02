@@ -19,7 +19,8 @@ import json
 from sqlalchemy import text
 
 from . import jobs
-from .db import app_session, gt_session
+from .db import app_session
+from .db_gt import gt_session
 from .matching import GtBugView, GtLocation, decide
 from .scoring import add_ledger_entry, build_leaderboard, claim_award_unit, compute_award_points, save_snapshot
 

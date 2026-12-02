@@ -39,7 +39,7 @@ def test_needs_second_review_creates_independent_review_task(client):
         )
         # Give the submission a claimed award unit so the second reviewer's
         # decision has a real scoring effect to apply.
-        from app.db import gt_session
+        from app.db_gt import gt_session
 
         with gt_session() as g:
             # challenge_version_id comes from the papyrus-pinned JOIN above.
