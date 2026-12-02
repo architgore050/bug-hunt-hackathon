@@ -26,13 +26,25 @@ script refuses non-dev targets (a production ENVIRONMENT is a hard stop; a
 non-dev-looking database name can be allowed with ALLOW_DEV_SEED=1 for seeding
 or ALLOW_DEV_RESET=1 for --reset).
 
+REM-002 identity model (Wave 3, spec section 5.5): seeding is an explicit
+developer/CI operator workflow, never a runtime container process. The GT
+writes run on the ``gt_author`` identity (SELECT/INSERT/UPDATE on the five
+authoring tables, incl. gt_revisions — exactly what this script writes), the
+app writes on the app DSN, and the --reset cleanup (app TRUNCATEs, audit
+re-provisioning AND the gt DELETEs) on the privileged owner connection from
+DATABASE_URL_ADMIN: gt_author deliberately holds no DELETE and cannot see
+gt_test_cases, so a wholesale re-provision needs the owner. The roles are
+created by scripts/dev_db.sh / scripts/ci_bootstrap_db.sh, the single source
+of truth for grants.
+
 Usage: python seed.py [--reset]
 
 --reset wholesale re-provisions the database: the TRUNCATE statements (score
-ledger, workspace tables, execution plane) and the append-only audit.entries
-cleanup run on the privileged owner connection from DATABASE_URL_ADMIN
-(dev default: the pgadmin role of the local scripts/dev_db.sh cluster), never
-on the app_api runtime role, which holds no TRUNCATE (F-D-06/07, DB-5).
+ledger, workspace tables, execution plane), the gt ground-truth DELETEs and
+the append-only audit.entries cleanup run on the privileged owner connection
+from DATABASE_URL_ADMIN (dev default: the pgadmin role of the local
+scripts/dev_db.sh cluster), never on a runtime role, which holds no TRUNCATE
+or gt DELETE (F-D-06/07, DB-5; REM-002 Wave 3).
 """
 
 from __future__ import annotations
@@ -467,7 +479,12 @@ def _is_dev_seed_target(app_url: str | None = None) -> bool:
 # the dev seed credentials from scripts/dev_db.sh). The derivation keeps a
 # bare `python seed.py` and in-process test reseeds working exactly as the
 # pre-split defaults did, while never embedding a second hardcoded host.
-_SEED_GT_USERINFO = "gt_admin:gt_admin_dev"
+# REM-002 Wave 3 identity note: the derived GT credential is the GT-AUTHORING
+# role (SELECT/INSERT/UPDATE on the five authoring tables incl. gt_revisions,
+# which only this operator workflow writes at the GT layer). The legacy
+# gt_admin still works when passed explicitly via DATABASE_URL_GT (frozen
+# until the Wave 5 revocation).
+_SEED_GT_USERINFO = "gt_author:gt_author_dev"
 _SEED_ADMIN_USERINFO = "pgadmin"
 
 
@@ -598,13 +615,27 @@ def main(
                 # The explicit ledger truncation keeps the intent visible even
                 # though the CASCADE above usually already includes it.
                 "TRUNCATE app.score_ledger_entries RESTART IDENTITY CASCADE",
+                # REM-002 Wave 3: the gt ground-truth DELETEs run on THIS
+                # privileged owner connection, not on the gt_author session
+                # below — the authoring role deliberately holds no DELETE and
+                # cannot see gt_test_cases at all (DB_ROLE_MATRIX.md), so a
+                # wholesale re-provision needs the owner. Children before
+                # parents (FKs: aliases/locations/test_cases -> gt_bugs).
+                "DELETE FROM gt.gt_aliases",
+                "DELETE FROM gt.gt_locations",
+                "DELETE FROM gt.gt_test_cases",
+                "DELETE FROM gt.gt_bugs",
+                "DELETE FROM gt.gt_flags",
+                "DELETE FROM gt.gt_revisions",
             ):
                 s.execute(text(stmt))
-        # The reset now spans three transactions (privileged TRUNCATEs above,
-        # app DELETEs here, gt DELETEs below) instead of one: the privileged
-        # statements must not run on the runtime roles, and the roles cannot
-        # share a transaction. A crash mid-reset leaves a partially cleared
-        # dev database; recovery is simply running --reset again.
+        # The reset now spans two transactions (privileged TRUNCATEs + gt
+        # DELETEs above, then the app DELETEs here) instead of three: the
+        # privileged statements must not run on the runtime roles, and the
+        # roles cannot share a transaction. The gt re-inserts below run on the
+        # gt_author session (its actual write set). A crash mid-reset leaves a
+        # partially cleared dev database; recovery is simply running --reset
+        # again.
         with app_session() as s:
             for stmt in (
                 "DELETE FROM app.execution_workers",
@@ -657,16 +688,9 @@ def main(
                 "DELETE FROM app.tenants",
             ):
                 s.execute(text(stmt))
-        with gt_session() as g:
-            for stmt in (
-                "DELETE FROM gt.gt_aliases",
-                "DELETE FROM gt.gt_locations",
-                "DELETE FROM gt.gt_test_cases",
-                "DELETE FROM gt.gt_bugs",
-                "DELETE FROM gt.gt_flags",
-                "DELETE FROM gt.gt_revisions",
-            ):
-                g.execute(text(stmt))
+        # (the gt DELETEs already ran on the privileged owner connection in
+        # the first reset transaction above — REM-002 Wave 3: gt_author holds
+        # no DELETE, so this gt_session block only ever INSERTs below)
         print("existing data cleared")
 
     now = datetime.now(UTC)

@@ -10,12 +10,15 @@ participant process is a startup violation asserted by
 
 Exports (frozen interface, WAVE_PLAN §3.1): ``app_engine``, ``app_session()``,
 ``db_now(session)``, ``uuid7()``, ``short_code(n)``, ``health_probe()``,
-``requeue_owned_leases(session, worker_id)``. No GT symbol may ever reappear
+``requeue_owned_leases(session, worker_id)``; plus ``init_app_engine(url,
+application_name)`` (REM-002 Wave 3, evaluator entrypoint only) which rebinds
+the process's app engine to its own DSN. No GT symbol may ever reappear
 here.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 import uuid
@@ -28,6 +31,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from .config import settings
+
+log = logging.getLogger("bughunt")
 
 
 def _with_timeouts(url: str) -> str:
@@ -66,6 +71,34 @@ def _make_engine(url: str, application_name: str = "bughunt-api") -> Engine:
 app_engine: Engine = _make_engine(settings.database_url_app)
 
 AppSession = sessionmaker(bind=app_engine, expire_on_commit=False, autoflush=False)
+
+# REM-002 Wave 3: set by init_app_engine; guards the idempotent rebind below.
+_app_engine_explicit = False
+
+
+def init_app_engine(url: str, application_name: str) -> None:
+    """Rebind this process's app engine + session factory to its OWN DSN.
+
+    Mirror of :func:`app.db_gt.init_gt_engine` (REM-002 Wave 3): the evaluator
+    worker is a separate process whose app-schema identity is ``evaluator_app``,
+    so its entrypoint rebinds the module-global engine/sessionmaker explicitly
+    instead of silently using the import-time default (which connects as
+    ``app_api`` from the participant settings). Idempotent per process: the
+    first initialized engine wins for the process lifetime, repeat calls are
+    no-ops.
+
+    ``app_session()`` and :func:`health_probe` read the module globals at call
+    time, so every caller sees the rebound engine; code that needs the engine
+    object itself must read ``app.db.app_engine`` (module attribute) at call
+    time rather than binding it with ``from app.db import app_engine``.
+    """
+    global app_engine, AppSession, _app_engine_explicit
+    if _app_engine_explicit:
+        log.debug("app engine already explicitly initialized for this process; ignoring re-init")
+        return
+    app_engine = _make_engine(url, application_name)
+    AppSession = sessionmaker(bind=app_engine, expire_on_commit=False, autoflush=False)
+    _app_engine_explicit = True
 
 
 @contextmanager

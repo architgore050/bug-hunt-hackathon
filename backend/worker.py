@@ -4,6 +4,11 @@ Claims jobs with FOR UPDATE SKIP LOCKED + leases, runs handlers outside the
 claim transaction, retries with backoff, dead-letters after max attempts.
 Run with:  python worker.py  (see scripts/run_dev.sh)
 
+REM-002 Wave 3: the LOOP lives in :func:`run_loop` so the real evaluator
+entrypoint (``backend/evaluator_worker.py``: evaluator_app + gt_reader
+identities) runs the exact same semantics as this legacy combined entrypoint
+(app_api + gt_admin env DSNs until Wave 4 retires it).
+
 REM-021: the singleton auto-submit deadline scan is guarded by a PostgreSQL
 session advisory lock, so with N workers running only the elected leader runs
 the scan each cycle; job claiming itself stays parallel.
@@ -24,15 +29,16 @@ from app import (
     artifact_lifecycle,
     artifacts,
     auto_submit,
+    db,  # module import: the engine is read at CALL time (REM-002 Wave 3)
     evaluator,  # noqa: F401  (registers all handlers)
     evaluator_level,  # noqa: F401  (registers the level evaluation handler)
     jobs,
     workspace_submissions,
 )
 from app.auto_submit import AUTO_SUBMIT_LEADER_LOCK_KEY
-from app.config_evaluator import get_evaluator_settings
-from app.db import app_engine, app_session, requeue_owned_leases
 from app.config import validate_gt_dsn_for_production
+from app.config_evaluator import get_evaluator_settings
+from app.db import app_session, requeue_owned_leases
 from app.db_gt import init_gt_engine
 from app.jobs import requeue_expired_leases
 from sqlalchemy import text
@@ -103,7 +109,11 @@ def _try_acquire_leader_lock() -> bool:
             _release_leader_lock()
         else:
             return True
-    conn = app_engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+    # REM-002 Wave 3: read the engine as a module attribute at call time so a
+    # process that rebound it via db.init_app_engine (the evaluator entrypoint,
+    # evaluator_app DSN) locks on ITS OWN identity instead of the import-time
+    # app_api default a ``from app.db import app_engine`` binding would freeze.
+    conn = db.app_engine.connect().execution_options(isolation_level="AUTOCOMMIT")
     acquired = conn.execute(
         text("SELECT pg_try_advisory_lock(:k) AS acquired"),
         {"k": AUTO_SUBMIT_LEADER_LOCK_KEY},
@@ -230,24 +240,16 @@ def _run_auto_submit_scan_if_leader() -> None:
         log.exception("advisory scan failed")
 
 
-def main() -> None:
-    # REM-002 Wave 1: the evaluator worker is the process that reads ground
-    # truth, so it initializes the gt engine EXPLICITLY from its own settings
-    # (env DATABASE_URL_GT) before the loop. Without a GT URL there is no way
-    # to evaluate anything, so fail fast instead of crashing per job.
-    gt_url = get_evaluator_settings().database_url_gt
-    if not gt_url:
-        raise SystemExit(
-            "DATABASE_URL_GT is not configured: the evaluator worker cannot read ground truth "
-            "(REM-002: the gt engine is initialized explicitly per process; there is no ambient default)"
-        )
-    # W1-R2-a MAJOR-3: the evaluator process refuses to boot in production on
-    # the dev-only GT credential, exactly like the staff API (the check is a
-    # no-op outside production).
-    gt_violations = validate_gt_dsn_for_production(gt_url, process_name="bughunt-evaluator")
-    if gt_violations:
-        raise SystemExit("Refusing to start the evaluator worker with an insecure GT configuration: " + "; ".join(gt_violations))
-    init_gt_engine(gt_url, "bughunt-evaluator")
+def run_loop() -> None:
+    """The durable job loop (REM-002 Wave 3: shared entrypoint body).
+
+    Extracted VERBATIM from ``main()`` so ``worker.main()`` (legacy combined
+    entrypoint, app_api + gt_admin env DSNs until Wave 4) and
+    ``evaluator_worker.main()`` (evaluator_app + gt_reader DSNs, both engines
+    initialized explicitly before the loop) run IDENTICAL loop semantics:
+    signal handlers, the REM-021 advisory leader lock, lease recovery, the
+    auto-submit/artifact/execution leader scans and the REM-070 drain.
+    """
     signal.signal(signal.SIGTERM, _request_shutdown)
     signal.signal(signal.SIGINT, _request_shutdown)
     log.info("worker starting (handlers: %s)", ", ".join(sorted(jobs.HANDLERS)))
@@ -281,6 +283,33 @@ def main() -> None:
         # once the shutdown event is set, so drain is not delayed by a poll.
         _shutdown.wait(POLL_INTERVAL_S)
     _on_shutdown()
+
+
+def main() -> None:
+    # REM-002 Wave 1: the evaluator worker is the process that reads ground
+    # truth, so it initializes the gt engine EXPLICITLY from its own settings
+    # (env DATABASE_URL_GT) before the loop. Without a GT URL there is no way
+    # to evaluate anything, so fail fast instead of crashing per job.
+    gt_url = get_evaluator_settings().database_url_gt
+    if not gt_url:
+        raise SystemExit(
+            "DATABASE_URL_GT is not configured: the evaluator worker cannot read ground truth "
+            "(REM-002: the gt engine is initialized explicitly per process; there is no ambient default)"
+        )
+    # W1-R2-a MAJOR-3: the evaluator process refuses to boot in production on
+    # the dev-only GT credential, exactly like the staff API (the check is a
+    # no-op outside production).
+    gt_violations = validate_gt_dsn_for_production(gt_url, process_name="bughunt-evaluator")
+    if gt_violations:
+        raise SystemExit(
+            "Refusing to start the evaluator worker with an insecure GT configuration: " + "; ".join(gt_violations)
+        )
+    init_gt_engine(gt_url, "bughunt-evaluator")
+    # REM-002 Wave 3: the app side stays on the import-time default engine
+    # (app_api DSN from the environment) in THIS legacy entrypoint; the real
+    # evaluator entrypoint (backend/evaluator_worker.py) rebinds it to the
+    # evaluator_app identity via db.init_app_engine. Wave 4 retires this one.
+    run_loop()
 
 
 def _on_shutdown() -> None:

@@ -44,7 +44,16 @@ TEST_DB = os.environ.get("TEST_DB", "bughunt_test")
 # exports PGPORT=5433). Keep scripts/dev_db.sh and backend/.env in sync.
 PGPORT = os.environ.get("PGPORT", "5434")
 APP_URL = f"postgresql+psycopg://app_api:app_api_dev@127.0.0.1:{PGPORT}/{TEST_DB}?options=-c%20timezone%3DUTC"
-GT_URL = f"postgresql+psycopg://gt_admin:gt_admin_dev@127.0.0.1:{PGPORT}/{TEST_DB}?options=-c%20timezone%3DUTC"
+# REM-002 Wave 3 identity switch: the in-process test GT engine now runs as
+# the STAFF AUTHORING identity (gt_author: SELECT/INSERT/UPDATE on the five
+# authoring tables + audit writer), exactly like the staff app's GT session —
+# tests write GT through gt_session()/staff_client the way the staff process
+# does, and the evaluator's read paths (gt_bugs/gt_aliases/gt_locations/
+# gt_flags SELECTs) are covered by that same grant set. The narrower
+# gt_reader/gt_admin/evaluator_app/admin_api identities are proven by direct
+# per-role psycopg connections in tests/test_db_role_grants.py and
+# tests/test_gt_isolation.py.
+GT_URL = f"postgresql+psycopg://gt_author:gt_author_dev@127.0.0.1:{PGPORT}/{TEST_DB}?options=-c%20timezone%3DUTC"
 # F-D-06/07 (DB-5): the seed reset's TRUNCATE statements and the audit.entries
 # cleanup run on the privileged owner role (pgadmin, trust auth locally and in
 # the CI service container), never on the app_api runtime role.

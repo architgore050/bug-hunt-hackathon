@@ -1,0 +1,598 @@
+"""Per-role PostgreSQL grant matrix tests (REM-002 Wave 3).
+
+Asserts the SHIPPED grant SQL from scripts/dev_db.sh + scripts/ci_bootstrap_db.sh
+(byte-identical blocks; the single source of truth, never the migrations) against
+docs/implementation/REM-002/DB_ROLE_MATRIX.md, with REAL psycopg connections per
+role — no test shortcuts, the privilege boundary is enforced by PostgreSQL itself
+(spec section 9, "Runtime migration tests inspect grants and default privileges;
+unit tests alone are insufficient").
+
+Roles under test (W3 identities):
+
+- ``admin_api``    staff API app side: app DML mirror of app_api + audit writer,
+                   NO gt privileges at all.
+- ``evaluator_app`` evaluator worker app side: SELECT on every app table;
+                   INSERT/UPDATE exactly on the traced worker write set
+                   (handlers + job queue + leader cycle); DELETE exactly on
+                   app.award_claims (REM-011 reversal); audit writer.
+- ``gt_reader``    evaluator GT side: SELECT on gt_bugs/gt_aliases/gt_locations/
+                   gt_flags ONLY; everything else denied.
+- ``gt_author``    staff GT authoring: SELECT/INSERT/UPDATE on the five authoring
+                   tables; DELETE/TRUNCATE/CREATE denied; no app access; audit writer.
+
+These tests require a prepared PostgreSQL (the CI shards' service containers,
+or the local scripts/dev_db.sh cluster). Without a reachable database the whole
+module SKIPS cleanly so DB-less sandboxes stay green — in CI the bootstrap step
+always provides the database, so a skip there would itself be a red flag worth
+investigating.
+
+The app_api matrix stays asserted by tests/test_seed_reset_safety.py; the
+app_api/gt denials and the gt_author/gt_reader behavioral probes also live in
+tests/test_gt_isolation.py (the two files are kept consistent).
+"""
+
+from __future__ import annotations
+
+import psycopg
+import pytest
+from conftest import ADMIN_URL, PGPORT, TEST_DB
+
+# --- DSNs (PGPORT-aware, plain libpq form; same conventions as conftest) ------
+
+ADMIN_DSN = ADMIN_URL.replace("+psycopg", "")
+ADMIN_API_DSN = f"postgresql://admin_api:admin_api_dev@127.0.0.1:{PGPORT}/{TEST_DB}"
+EVALUATOR_APP_DSN = f"postgresql://evaluator_app:evaluator_app_dev@127.0.0.1:{PGPORT}/{TEST_DB}"
+GT_READER_DSN = f"postgresql://gt_reader:gt_reader_dev@127.0.0.1:{PGPORT}/{TEST_DB}"
+GT_AUTHOR_DSN = f"postgresql://gt_author:gt_author_dev@127.0.0.1:{PGPORT}/{TEST_DB}"
+
+# --- the shipped evaluator_app write set (mirrors the grant block exactly) ----
+# INSERT+UPDATE: mutable worker state (queue, submissions, artifacts, execution).
+EVALUATOR_INSERT_UPDATE = {
+    "submissions",
+    "review_items",
+    "submission_scores",
+    "jobs",
+    "outbox_events",
+    "participant_pointers",
+    "participant_progress",
+    "artifact_manifests",
+    "execution_jobs",
+    "execution_leases",
+    "execution_capacity_state",
+    "execution_sessions",
+}
+# INSERT-only: append-only tables (row triggers or design forbid UPDATE; the
+# evaluator only appends - corrections are reversal rows).
+EVALUATOR_INSERT_ONLY = {
+    "score_ledger_entries",
+    "award_claims",
+    "submission_flag_results",
+    "leaderboard_snapshots",
+    "artifact_objects",
+    "artifact_materializations",
+    "execution_results",
+    "execution_provenance",
+    "execution_job_events",
+    "execution_output_index",
+    "judging_passes",
+    "judging_verdicts",
+}
+# UPDATE-only: no worker INSERT path exists (participant/staff routes own the
+# inserts); stages/teams need UPDATE for the SELECT ... FOR UPDATE row locks.
+EVALUATOR_UPDATE_ONLY = {
+    "workspace_state",
+    "submission_artifacts",
+    "stages",
+    "teams",
+    "advisory_jobs",
+    "advisory_budget",
+}
+# DELETE: exactly one traced statement - the REM-011 award-claim release.
+EVALUATOR_DELETE_ONLY = {"award_claims"}
+
+EVALUATOR_INSERT_SET = EVALUATOR_INSERT_UPDATE | EVALUATOR_INSERT_ONLY
+EVALUATOR_UPDATE_SET = EVALUATOR_INSERT_UPDATE | EVALUATOR_UPDATE_ONLY
+
+GT_READER_TABLES = {"gt_bugs", "gt_aliases", "gt_locations", "gt_flags"}
+GT_AUTHOR_TABLES = {"gt_bugs", "gt_locations", "gt_aliases", "gt_flags", "gt_revisions"}
+
+
+def _database_available() -> bool:
+    try:
+        with psycopg.connect(ADMIN_DSN, connect_timeout=3):
+            return True
+    except Exception:  # noqa: BLE001 - any failure means "no DB here": skip
+        return False
+
+
+if not _database_available():
+    pytest.skip(
+        "no PostgreSQL reachable for the REM-002 grant matrix (CI runs this file on the "
+        "backend-test-shards service containers; locally run scripts/dev_db.sh first)",
+        allow_module_level=True,
+    )
+
+
+def _grants(cur, role: str, schema: str) -> dict[str, set[str]]:
+    """table_name -> granted privilege types, straight from the catalog."""
+    cur.execute(
+        "SELECT table_name, privilege_type FROM information_schema.role_table_grants "
+        "WHERE grantee = %s AND table_schema = %s",
+        (role, schema),
+    )
+    out: dict[str, set[str]] = {}
+    for table, priv in cur.fetchall():
+        out.setdefault(table, set()).add(priv)
+    return out
+
+
+# --- gt_reader: SELECT-only on exactly the four evaluator tables --------------
+
+
+@pytest.mark.parametrize("table", sorted(GT_READER_TABLES))
+def test_gt_reader_can_select_the_four_evaluator_tables(_test_db, table):
+    with psycopg.connect(GT_READER_DSN) as conn, conn.cursor() as cur:
+        cur.execute(f"SELECT count(*) FROM gt.{table}")
+        assert cur.fetchone()[0] >= 0
+
+
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        "UPDATE gt.gt_bugs SET title = title WHERE false",
+        "DELETE FROM gt.gt_bugs WHERE false",
+        "INSERT INTO gt.gt_bugs (id) SELECT id FROM gt.gt_bugs WHERE false",
+        "TRUNCATE gt.gt_bugs",
+        "CREATE TABLE gt.grant_probe (id int)",
+    ],
+)
+def test_gt_reader_cannot_write_create_or_truncate(_test_db, stmt):
+    with psycopg.connect(GT_READER_DSN) as conn, conn.cursor() as cur:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(stmt)
+
+
+@pytest.mark.parametrize("table", ["gt_test_cases", "gt_revisions"])
+def test_gt_reader_cannot_see_hidden_tests_or_revisions(_test_db, table):
+    with psycopg.connect(GT_READER_DSN) as conn, conn.cursor() as cur:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(f"SELECT count(*) FROM gt.{table}")
+
+
+def test_gt_reader_has_no_app_schema_access(_test_db):
+    with psycopg.connect(GT_READER_DSN) as conn, conn.cursor() as cur:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute("SELECT count(*) FROM app.submissions")
+
+
+def test_gt_reader_has_no_audit_grants(_test_db):
+    """The evaluator never audit-writes on a GT session (WAVE0_RECON section 3:
+    every evaluator audit_write happens on an app session), so the reader gets
+    nothing on the audit schema."""
+    with psycopg.connect(GT_READER_DSN) as conn, conn.cursor() as cur:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute("SELECT count(*) FROM audit.entries")
+        assert not cur.execute("SELECT has_schema_privilege('audit', 'USAGE')").fetchone()[0]
+
+
+def test_gt_reader_grant_matrix_is_exactly_four_tables(_test_db):
+    with psycopg.connect(ADMIN_DSN) as conn, conn.cursor() as cur:
+        grants = _grants(cur, "gt_reader", "gt")
+        assert set(grants) == GT_READER_TABLES
+        for table, privs in grants.items():
+            assert privs == {"SELECT"}, (table, privs)
+
+
+def test_gt_reader_gets_no_default_privileges(_test_db):
+    """Deliberate Wave 3 decision: future gt tables must NOT become
+    evaluator-readable automatically (a schema-wide default would have exposed
+    gt_test_cases when it was added); the four-table allowlist is extended
+    explicitly instead."""
+    with psycopg.connect(ADMIN_DSN) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) FROM pg_default_acl d "
+            "JOIN LATERAL aclexplode(d.defaclacl) a ON true "
+            "JOIN pg_roles r ON r.oid = a.grantee "
+            "WHERE r.rolname = 'gt_reader'"
+        )
+        assert cur.fetchone()[0] == 0
+
+
+# --- gt_author: the staff authoring identity ----------------------------------
+
+
+@pytest.mark.parametrize("table", sorted(GT_AUTHOR_TABLES))
+def test_gt_author_can_insert_and_update(_test_db, table):
+    """I/U on the five authoring tables (rollback: prove the grant, keep data)."""
+    with psycopg.connect(GT_AUTHOR_DSN) as conn, conn.cursor() as cur:
+        cur.execute(f"INSERT INTO gt.{table} SELECT * FROM gt.{table} WHERE false")
+        assert cur.rowcount == 0
+        cur.execute("SELECT count(*) FROM gt.gt_bugs")
+        bug_rows = cur.fetchone()[0]
+        if table == "gt_bugs" and bug_rows:
+            cur.execute("UPDATE gt.gt_bugs SET title = title WHERE false")
+            assert cur.rowcount == 0
+        conn.rollback()
+
+
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        "DELETE FROM gt.gt_bugs WHERE false",
+        "TRUNCATE gt.gt_bugs",
+        "CREATE TABLE gt.grant_probe (id int)",
+    ],
+)
+def test_gt_author_cannot_delete_truncate_or_create(_test_db, stmt):
+    with psycopg.connect(GT_AUTHOR_DSN) as conn, conn.cursor() as cur:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(stmt)
+
+
+@pytest.mark.parametrize("table", ["users", "submissions", "stages", "jobs"])
+def test_gt_author_has_no_app_table_access(_test_db, table):
+    with psycopg.connect(GT_AUTHOR_DSN) as conn, conn.cursor() as cur:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(f"SELECT count(*) FROM app.{table}")
+
+
+def test_gt_author_cannot_see_gt_test_cases(_test_db):
+    with psycopg.connect(GT_AUTHOR_DSN) as conn, conn.cursor() as cur:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute("SELECT count(*) FROM gt.gt_test_cases")
+
+
+def test_gt_author_can_audit_write_and_rollback(_test_db):
+    """GT handlers audit_write on the GT session (audit.py), so gt_author needs
+    INSERT+SELECT on audit.entries + USAGE/SELECT on the seq (prev-hash read,
+    WAVE_PLAN section 8 amendment 4)."""
+    with psycopg.connect(GT_AUTHOR_DSN) as conn, conn.cursor() as cur:
+        cur.execute("SELECT hash FROM audit.entries ORDER BY seq DESC LIMIT 1")
+        cur.fetchone()
+        cur.execute(
+            "INSERT INTO audit.entries (id, event_scope, seq, actor_role, action, entity_type, "
+            "request_id, prev_hash, hash) VALUES (gen_random_uuid(), 'grant-probe', "
+            "nextval('audit.entries_seq'), 'probe', 'probe', 'probe', 'probe', 'GENESIS', 'probe')"
+        )
+        conn.rollback()
+
+
+def test_gt_author_grant_matrix_is_exactly_five_tables(_test_db):
+    with psycopg.connect(ADMIN_DSN) as conn, conn.cursor() as cur:
+        grants = _grants(cur, "gt_author", "gt")
+        assert set(grants) == GT_AUTHOR_TABLES
+        for table, privs in grants.items():
+            assert privs == {"SELECT", "INSERT", "UPDATE"}, (table, privs)
+
+
+# --- evaluator_app: the worker's app-side identity ----------------------------
+
+
+def test_evaluator_app_can_select_every_app_table(_test_db):
+    with psycopg.connect(ADMIN_DSN) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'app' AND table_type = 'BASE TABLE'"
+        )
+        table_count = cur.fetchone()[0]
+        assert table_count > 0
+    with psycopg.connect(EVALUATOR_APP_DSN) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT count(DISTINCT table_name) FROM information_schema.role_table_grants "
+            "WHERE grantee = 'evaluator_app' AND table_schema = 'app' AND privilege_type = 'SELECT'"
+        )
+        assert cur.fetchone()[0] == table_count
+
+
+def test_evaluator_app_write_set_is_exactly_the_traced_set(_test_db):
+    """The heart of spec section 4.6 (least-privilege app access, derived not
+    invented): SELECT everywhere, INSERT/UPDATE exactly on the traced write set,
+    DELETE exactly on award_claims, and never TRUNCATE/REFERENCES/TRIGGER."""
+    with psycopg.connect(ADMIN_DSN) as conn, conn.cursor() as cur:
+        grants = _grants(cur, "evaluator_app", "app")
+        assert grants, "evaluator_app has no app grants at all"
+        insert_tables = {t for t, p in grants.items() if "INSERT" in p}
+        update_tables = {t for t, p in grants.items() if "UPDATE" in p}
+        delete_tables = {t for t, p in grants.items() if "DELETE" in p}
+        select_tables = {t for t, p in grants.items() if "SELECT" in p}
+        over_privileges = {
+            t: p - {"SELECT", "INSERT", "UPDATE", "DELETE"}
+            for t, p in grants.items()
+            if p - {"SELECT", "INSERT", "UPDATE", "DELETE"}
+        }
+        assert insert_tables == EVALUATOR_INSERT_SET, (
+            f"INSERT drift: missing={EVALUATOR_INSERT_SET - insert_tables} extra={insert_tables - EVALUATOR_INSERT_SET}"
+        )
+        assert update_tables == EVALUATOR_UPDATE_SET, (
+            f"UPDATE drift: missing={EVALUATOR_UPDATE_SET - update_tables} extra={update_tables - EVALUATOR_UPDATE_SET}"
+        )
+        assert delete_tables == EVALUATOR_DELETE_ONLY
+        assert select_tables == set(grants)  # SELECT on every granted table
+        assert not over_privileges, over_privileges
+
+
+@pytest.mark.parametrize("table", sorted(EVALUATOR_INSERT_SET))
+def test_evaluator_app_can_insert_into_write_set(_test_db, table):
+    """Behavioral INSERT probe per write-set table (zero rows, rolled back):
+    PostgreSQL checks the privilege even when the SELECT feeds no rows."""
+    with psycopg.connect(EVALUATOR_APP_DSN) as conn, conn.cursor() as cur:
+        cur.execute(f"INSERT INTO app.{table} SELECT * FROM app.{table} WHERE false")
+        assert cur.rowcount == 0
+        conn.rollback()
+
+
+@pytest.mark.parametrize("table", sorted(EVALUATOR_UPDATE_SET))
+def test_evaluator_app_can_update_write_set(_test_db, table):
+    with psycopg.connect(EVALUATOR_APP_DSN) as conn, conn.cursor() as cur:
+        # First column of the table (column names differ across the write set);
+        # the self-assignment touches nothing (WHERE false) but requires the
+        # UPDATE privilege at plan time.
+        cur.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'app' AND table_name = %s ORDER BY ordinal_position LIMIT 1",
+            (table,),
+        )
+        column = cur.fetchone()[0]
+        cur.execute(f'UPDATE app.{table} SET "{column}" = "{column}" WHERE false')
+        assert cur.rowcount == 0
+        conn.rollback()
+
+
+def test_evaluator_app_can_delete_only_award_claims(_test_db):
+    with psycopg.connect(EVALUATOR_APP_DSN) as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM app.award_claims WHERE false")
+        assert cur.rowcount == 0
+        conn.rollback()
+
+
+def test_evaluator_app_can_row_lock_stages_and_teams(_test_db):
+    """The claim/flag paths serialize on SELECT ... FOR UPDATE of the team and
+    stage rows (evaluator.py verify_flag, scoring.py claim paths), which
+    requires the UPDATE privilege without mutating any data."""
+    with psycopg.connect(EVALUATOR_APP_DSN) as conn, conn.cursor() as cur:
+        cur.execute("SELECT id FROM app.teams WHERE false FOR UPDATE")
+        cur.execute("SELECT id FROM app.stages WHERE false FOR UPDATE")
+        conn.rollback()
+
+
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        # canary over-privilege probe (DB_ROLE_MATRIX): a compromised evaluator
+        # must not be able to rewrite accounts.
+        "UPDATE app.users SET name = name WHERE false",
+        # append-only: corrections are reversal entries, never edits.
+        "UPDATE app.score_ledger_entries SET points = points WHERE false",
+        "DELETE FROM app.submissions WHERE false",
+        "DELETE FROM app.jobs WHERE false",
+        # no schema mutations, no bypass of the append-only guards.
+        "TRUNCATE app.jobs",
+        "CREATE TABLE app.grant_probe (id int)",
+    ],
+)
+def test_evaluator_app_cannot_escape_the_write_set(_test_db, stmt):
+    with psycopg.connect(EVALUATOR_APP_DSN) as conn, conn.cursor() as cur:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(stmt)
+
+
+def test_evaluator_app_has_no_gt_schema_access_at_all(_test_db):
+    with psycopg.connect(EVALUATOR_APP_DSN) as conn, conn.cursor() as cur:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute("SELECT count(*) FROM gt.gt_bugs")
+        assert not cur.execute("SELECT has_schema_privilege('gt', 'USAGE')").fetchone()[0]
+
+
+def test_evaluator_app_can_audit_write_and_rollback(_test_db):
+    """Worker audit paths (judging/auto-submit/fenced submits) write on the app
+    session; the prev-hash read + insert + nextval must all be permitted."""
+    with psycopg.connect(EVALUATOR_APP_DSN) as conn, conn.cursor() as cur:
+        cur.execute("SELECT hash FROM audit.entries ORDER BY seq DESC LIMIT 1")
+        cur.fetchone()
+        cur.execute(
+            "INSERT INTO audit.entries (id, event_scope, seq, actor_role, action, entity_type, "
+            "request_id, prev_hash, hash) VALUES (gen_random_uuid(), 'grant-probe', "
+            "nextval('audit.entries_seq'), 'probe', 'probe', 'probe', 'probe', 'GENESIS', 'probe')"
+        )
+        conn.rollback()
+
+
+# --- admin_api: the staff API app-side identity --------------------------------
+
+
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        "SELECT count(*) FROM app.users",
+        "INSERT INTO app.announcements SELECT * FROM app.announcements WHERE false",
+        "UPDATE app.stages SET status = status WHERE false",
+        "DELETE FROM app.announcements WHERE false",
+    ],
+)
+def test_admin_api_has_app_dml(_test_db, stmt):
+    """The staff API mirrors app_api's DML quartet on the app schema."""
+    with psycopg.connect(ADMIN_API_DSN) as conn, conn.cursor() as cur:
+        cur.execute(stmt)
+        conn.rollback()
+
+
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        "SELECT count(*) FROM gt.gt_bugs",
+        "INSERT INTO gt.gt_bugs (id) SELECT id FROM gt.gt_bugs WHERE false",
+        "TRUNCATE gt.gt_bugs",
+    ],
+)
+def test_admin_api_has_no_gt_access(_test_db, stmt):
+    """The staff API reaches gt ONLY through its separate gt_author session; the
+    app-side identity must not even see the gt schema."""
+    with psycopg.connect(ADMIN_API_DSN) as conn, conn.cursor() as cur:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(stmt)
+
+
+def test_admin_api_can_audit_write_and_rollback(_test_db):
+    with psycopg.connect(ADMIN_API_DSN) as conn, conn.cursor() as cur:
+        cur.execute("SELECT hash FROM audit.entries ORDER BY seq DESC LIMIT 1")
+        cur.fetchone()
+        cur.execute(
+            "INSERT INTO audit.entries (id, event_scope, seq, actor_role, action, entity_type, "
+            "request_id, prev_hash, hash) VALUES (gen_random_uuid(), 'grant-probe', "
+            "nextval('audit.entries_seq'), 'probe', 'probe', 'probe', 'probe', 'GENESIS', 'probe')"
+        )
+        conn.rollback()
+
+
+def test_admin_api_dml_matrix_matches_app_api(_test_db):
+    """admin_api must hold exactly the same table-privilege map as app_api (the
+    mirror), so a future narrowing of one is visible against the other."""
+    with psycopg.connect(ADMIN_DSN) as conn, conn.cursor() as cur:
+        admin_grants = _grants(cur, "admin_api", "app")
+        app_grants = _grants(cur, "app_api", "app")
+    assert admin_grants and app_grants
+    assert set(admin_grants) == set(app_grants)
+    for table in admin_grants:
+        assert admin_grants[table] == app_grants[table], table
+
+
+# --- schema-level, sequences, default privileges --------------------------------
+
+
+@pytest.mark.parametrize(
+    "role,schema",
+    [
+        ("admin_api", "app"),
+        ("evaluator_app", "app"),
+        ("gt_reader", "gt"),
+        ("gt_author", "gt"),
+        ("gt_author", "audit"),
+        ("admin_api", "audit"),
+        ("evaluator_app", "audit"),
+    ],
+)
+def test_roles_have_usage_exactly_where_expected(_test_db, role, schema):
+    with psycopg.connect(ADMIN_DSN) as conn, conn.cursor() as cur:
+        assert cur.execute("SELECT has_schema_privilege(%s, %s, 'USAGE')", (role, schema)).fetchone()[0]
+
+
+@pytest.mark.parametrize(
+    "role,schema",
+    [
+        ("admin_api", "gt"),
+        ("evaluator_app", "gt"),
+        ("gt_reader", "app"),
+        ("gt_reader", "audit"),
+        ("gt_author", "app"),
+    ],
+)
+def test_roles_have_no_usage_where_unexpected(_test_db, role, schema):
+    with psycopg.connect(ADMIN_DSN) as conn, conn.cursor() as cur:
+        assert not cur.execute("SELECT has_schema_privilege(%s, %s, 'USAGE')", (role, schema)).fetchone()[0]
+
+
+@pytest.mark.parametrize("role", ["admin_api", "evaluator_app", "gt_reader", "gt_author"])
+@pytest.mark.parametrize("schema", ["app", "gt", "audit"])
+def test_no_new_role_can_create_in_any_schema(_test_db, role, schema):
+    with psycopg.connect(ADMIN_DSN) as conn, conn.cursor() as cur:
+        assert not cur.execute("SELECT has_schema_privilege(%s, %s, 'CREATE')", (role, schema)).fetchone()[0]
+
+
+@pytest.mark.parametrize(
+    "role,allowed",
+    [
+        ("app_api", True),  # existing writer (regression guard)
+        ("admin_api", True),
+        ("evaluator_app", True),
+        ("gt_author", True),
+        ("gt_reader", False),
+    ],
+)
+def test_audit_sequence_grants(_test_db, role, allowed):
+    """audit_write draws seq values via nextval, so every writing role needs
+    USAGE/SELECT on audit.entries_seq; the reader never audits on a GT session."""
+    with psycopg.connect(ADMIN_DSN) as conn, conn.cursor() as cur:
+        usage = cur.execute("SELECT has_sequence_privilege(%s, 'audit.entries_seq', 'USAGE')", (role,)).fetchone()[0]
+        select_ = cur.execute("SELECT has_sequence_privilege(%s, 'audit.entries_seq', 'SELECT')", (role,)).fetchone()[0]
+        assert usage is allowed and select_ is allowed
+
+
+def test_evaluator_app_never_holds_update_on_app_sequences(_test_db):
+    """The worker never setvals an app sequence; USAGE/SELECT is the ceiling."""
+    with psycopg.connect(ADMIN_DSN) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT DISTINCT privilege_type FROM information_schema.role_usage_grants "
+            "WHERE grantee = 'evaluator_app' AND object_schema = 'app'"
+        )
+        granted = {row[0] for row in cur.fetchall()}
+        assert granted <= {"USAGE", "SELECT"}
+
+
+def _default_privileges(cur) -> set[tuple[str, str, str, str]]:
+    """(grantee, schema, object type, privilege) rows from pg_default_acl for
+    the Wave 3 roles, granted by the migration owner (pgadmin)."""
+    cur.execute(
+        "SELECT r.rolname, n.nspname, d.defaclobjtype, a.privilege_type "
+        "FROM pg_default_acl d "
+        "JOIN LATERAL aclexplode(d.defaclacl) a ON true "
+        "JOIN pg_roles r ON r.oid = a.grantee "
+        "JOIN pg_namespace n ON n.oid = d.defaclnamespace "
+        "WHERE r.rolname IN ('admin_api', 'evaluator_app', 'gt_reader', 'gt_author') "
+        "AND pg_get_userbyid(d.defacluserid) = current_user"
+    )
+    return {(row[0], row[1], row[2], row[3]) for row in cur.fetchall()}
+
+
+def test_default_privileges_mirror_the_explicit_grants(_test_db):
+    """Future tables (created by migrations as pgadmin) inherit the same class
+    of privileges; gt_reader deliberately inherits NOTHING (see its test above)."""
+    with psycopg.connect(ADMIN_DSN) as conn, conn.cursor() as cur:
+        actual = _default_privileges(cur)
+    expected = set()
+    for objtype in ("r",):  # tables (relations)
+        for priv in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+            expected.add(("admin_api", "app", objtype, priv))
+        expected.add(("evaluator_app", "app", objtype, "SELECT"))
+        for priv in ("SELECT", "INSERT", "UPDATE"):
+            expected.add(("gt_author", "gt", objtype, priv))
+        for role in ("admin_api", "evaluator_app", "gt_author"):
+            for priv in ("INSERT", "SELECT"):
+                expected.add((role, "audit", objtype, priv))
+    for objtype in ("S",):  # sequences
+        for priv in ("USAGE", "SELECT", "UPDATE"):
+            expected.add(("admin_api", "app", objtype, priv))
+        for priv in ("USAGE", "SELECT"):
+            expected.add(("evaluator_app", "app", objtype, priv))
+        for role in ("admin_api", "evaluator_app", "gt_author"):
+            for priv in ("USAGE", "SELECT"):
+                expected.add((role, "audit", objtype, priv))
+    assert actual == expected, f"default-privilege drift: missing={expected - actual} extra={actual - expected}"
+
+
+# --- role configuration: search_path (unqualified-name safety) -----------------
+
+
+@pytest.mark.parametrize(
+    "role,expected",
+    [
+        ("admin_api", "app"),
+        ("evaluator_app", "app"),
+        ("gt_reader", "gt"),
+        ("gt_author", "gt, audit"),
+    ],
+)
+def test_role_search_path_configuration(_test_db, role, expected):
+    """The roles' search_path mirrors the existing convention (gt_admin =
+    'app, gt': the schemas the role uses, most-used first), so an unqualified
+    name can never silently resolve into a foreign schema. Whitespace is
+    normalized: PostgreSQL stores the value as written."""
+    with psycopg.connect(ADMIN_DSN) as conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT s.setconfig FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole "
+            "WHERE r.rolname = %s AND s.setdatabase = 0",
+            (role,),
+        )
+        rows = cur.fetchall()
+    assert rows, f"{role} has no role-level configuration"
+    settings = dict(entry.split("=", 1) for setting in rows[0][0] for entry in [setting] if "=" in entry)
+    assert "search_path" in settings, settings
+    assert settings["search_path"].replace(" ", "") == expected.replace(" ", ""), settings
