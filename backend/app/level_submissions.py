@@ -105,10 +105,18 @@ def _compute_diff_from_draft(s: Session, user_id: str, level_no: int, challenge_
     draft for this level. Computed on the server from authoritative copies."""
     import difflib
 
+    # DB-4 event authority: the draft read is event-keyed via the frozen
+    # challenge version already in scope (challenge_versions.event_id is NOT
+    # NULL) — the same server-owned event context this function operates
+    # under for the owning submission's level/stage; never caller input.
     draft_row = (
         s.execute(
-            text("SELECT payload FROM app.level_drafts WHERE author_id = CAST(:u AS uuid) AND level_no = :l"),
-            {"u": user_id, "l": level_no},
+            text(
+                "SELECT payload FROM app.level_drafts "
+                "WHERE author_id = CAST(:u AS uuid) AND level_no = :l "
+                "AND event_id = (SELECT event_id FROM app.challenge_versions WHERE id = CAST(:c AS uuid))"
+            ),
+            {"u": user_id, "l": level_no, "c": challenge_version_id},
         )
         .mappings()
         .first()

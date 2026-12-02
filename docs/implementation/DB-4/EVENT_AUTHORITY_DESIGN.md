@@ -116,8 +116,12 @@ idempotency under both old and new keys; PLAN §6 strategy item 2).
    bare `ON CONFLICT DO NOTHING` + a final re-UPDATE (idempotent under old keys; precise
    under new keys).
 3. `levels.put_level_draft` (:485-492): when the event-scoped `FOR UPDATE` finds no row
-   after a swallowed insert, raise the existing 4xx draft-conflict family (not
-   `INTERNAL_ERROR`) — mixed-rows transitional shape (PLAN §6 mode 3).
+   after a swallowed insert, raise `ApiError("NOT_FOUND", message=...)` — mixed-rows
+   transitional shape (PLAN §6 mode 3). **Recorded deviation from PLAN §6's "draft-conflict
+   4xx family" wording**: NOT_FOUND (404) is the semantically correct family — no draft row
+   exists for THIS event+level+author (the 409 DRAFT_VERSION_CONFLICT family presupposes an
+   existing row whose version mismatches, which is not this state). Deterministic non-500
+   substance of the plan is met; pinned by test 2b's mixed-rows leg.
 
 ## 6. What must NOT change
 

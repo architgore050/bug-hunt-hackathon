@@ -75,6 +75,7 @@ def _pending_participants(session, stage_id: str, level_no: int) -> list[str]:
         text(
             "SELECT pp.user_id FROM app.participant_progress pp "
             "JOIN app.participant_pointers ptr ON ptr.user_id = pp.user_id "
+            "AND ptr.event_id = (SELECT event_id FROM app.stages WHERE id = CAST(:s AS uuid)) "
             "WHERE pp.level_no = :l AND pp.status IN ('locked', 'available', 'in_progress') "
             "AND ptr.level_no = :l AND ptr.node IN ('explain', 'exec') "
             "AND EXISTS (SELECT 1 FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
@@ -98,8 +99,11 @@ def _auto_payload_for(
     """
     draft_row = (
         session.execute(
-            text("SELECT payload FROM app.level_drafts WHERE author_id = CAST(:u AS uuid) AND level_no = :l"),
-            {"u": user_id, "l": level_no},
+            text(
+                "SELECT payload FROM app.level_drafts "
+                "WHERE author_id = CAST(:u AS uuid) AND level_no = :l AND event_id = CAST(:e AS uuid)"
+            ),
+            {"u": user_id, "l": level_no, "e": str(member["event_id"])},
         )
         .mappings()
         .first()
@@ -218,10 +222,10 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
         with app_session() as s:
             payload, artifact_meta, note = _auto_payload_for(s, member, user_id, level_no, challenge_version_id, cfg)
     with app_session() as s:
-        ptr = flow.get_pointer_for_update(s, user_id)
+        ptr = flow.get_pointer_for_update(s, event_id, user_id)
         if ptr is None or int(ptr["level_no"]) != level_no or str(ptr["node"]) not in ("explain", "exec"):
             return None  # already advanced elsewhere; idempotent no-op
-        st = flow.get_level_status(s, user_id, level_no)
+        st = flow.get_level_status(s, event_id, user_id, level_no)
         if st in flow.DONE_STATUSES:
             return None
         stage_state = (
@@ -246,7 +250,7 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
         now = s.execute(text("SELECT clock_timestamp()")).scalar_one()
         if choice is None:
             # repo never locked and the window closed: record the miss, do not fabricate a submission
-            flow.set_level_status(s, user_id, level_no, "missed")
+            flow.set_level_status(s, event_id, user_id, level_no, "missed")
             audit_write(
                 s,
                 actor_id=None,
@@ -260,7 +264,7 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
             )
             nxt = flow.next_position(level_no, "exec")
             assert nxt is not None
-            flow.advance_pointer(s, user_id, nxt[0], nxt[1])
+            flow.advance_pointer(s, event_id, user_id, nxt[0], nxt[1])
             return "missed"
         submission_id = str(uuid7())
         receipt = security.receipt_code(submission_id, now)
@@ -319,10 +323,12 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
         )
         nxt = flow.next_position(level_no, "exec")
         assert nxt is not None
-        flow.set_level_status(s, user_id, level_no, "auto_submitted", submission_id=submission_id, submitted_at=now)
-        flow.advance_pointer(s, user_id, nxt[0], nxt[1])
+        flow.set_level_status(
+            s, event_id, user_id, level_no, "auto_submitted", submission_id=submission_id, submitted_at=now
+        )
+        flow.advance_pointer(s, event_id, user_id, nxt[0], nxt[1])
         if nxt[1] == "explain" and nxt[0] <= flow.LEVEL_COUNT:
-            flow.set_level_status(s, user_id, nxt[0], "locked")
+            flow.set_level_status(s, event_id, user_id, nxt[0], "locked")
         return submission_id
 
 
@@ -345,14 +351,17 @@ def scan_and_submit() -> int:
         for stage in expired:
             stage_info = dict(stage)
             for user_id in _pending_participants(session, str(stage["id"]), int(stage["ordinal"])):
+                # DECISIONS.md D-2: deterministic interim pending owner Q3; upgrade path = explicit active-event selection contract.
                 member = (
                     session.execute(
                         text(
                             "SELECT tm.team_id, t.event_id, e.tenant_id "
                             "FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
-                            "JOIN app.events e ON e.id = t.event_id WHERE tm.user_id = CAST(:u AS uuid) LIMIT 1"
+                            "JOIN app.events e ON e.id = t.event_id WHERE tm.user_id = CAST(:u AS uuid) "
+                            "AND t.event_id = CAST(:e AS uuid) "
+                            "ORDER BY (e.status = 'live') DESC, e.created_at DESC, t.event_id, tm.team_id LIMIT 1"
                         ),
-                        {"u": user_id},
+                        {"u": user_id, "e": str(stage["event_id"])},
                     )
                     .mappings()
                     .first()

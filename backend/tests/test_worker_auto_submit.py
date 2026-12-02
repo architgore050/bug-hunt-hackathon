@@ -54,18 +54,19 @@ def _prepare_level(case: dict, level_no: int, *, lock: bool, draft: dict | None 
         session.execute(
             text(
                 "UPDATE app.participant_pointers SET level_no = :level, node = 'explain' "
-                "WHERE user_id = CAST(:user AS uuid)"
+                "WHERE user_id = CAST(:user AS uuid) AND event_id = CAST(:event AS uuid)"
             ),
-            {"level": level_no, "user": case["user_id"]},
+            {"level": level_no, "user": case["user_id"], "event": case["event_id"]},
         )
         session.execute(
             text(
                 "UPDATE app.participant_progress SET status = CASE "
                 "WHEN level_no = :level THEN 'in_progress' "
                 "WHEN level_no < :level THEN 'submitted' ELSE 'locked' END, "
-                "submission_id = NULL, submitted_at = NULL WHERE user_id = CAST(:user AS uuid)"
+                "submission_id = NULL, submitted_at = NULL WHERE user_id = CAST(:user AS uuid) "
+                "AND event_id = CAST(:event AS uuid)"
             ),
-            {"level": level_no, "user": case["user_id"]},
+            {"level": level_no, "user": case["user_id"], "event": case["event_id"]},
         )
         if lock:
             session.execute(
@@ -134,17 +135,20 @@ def test_auto_submit_persists_valid_report_and_is_idempotent(auto_case, level_no
             session.execute(
                 text(
                     "SELECT level_no, status, submission_id, submitted_at FROM app.participant_progress "
-                    "WHERE user_id = CAST(:user AS uuid) ORDER BY level_no"
+                    "WHERE user_id = CAST(:user AS uuid) AND event_id = CAST(:event AS uuid) ORDER BY level_no"
                 ),
-                {"user": auto_case["user_id"]},
+                {"user": auto_case["user_id"], "event": auto_case["event_id"]},
             )
             .mappings()
             .all()
         )
         pointer = (
             session.execute(
-                text("SELECT level_no, node FROM app.participant_pointers WHERE user_id = CAST(:user AS uuid)"),
-                {"user": auto_case["user_id"]},
+                text(
+                    "SELECT level_no, node FROM app.participant_pointers "
+                    "WHERE user_id = CAST(:user AS uuid) AND event_id = CAST(:event AS uuid)"
+                ),
+                {"user": auto_case["user_id"], "event": auto_case["event_id"]},
             )
             .mappings()
             .one()
@@ -235,24 +239,30 @@ def test_auto_submit_without_repo_lock_records_miss_without_partial_submission(a
             session.execute(
                 text(
                     "SELECT status, submission_id, submitted_at FROM app.participant_progress "
-                    "WHERE user_id = CAST(:user AS uuid) AND level_no = 1"
+                    "WHERE user_id = CAST(:user AS uuid) AND level_no = 1 AND event_id = CAST(:event AS uuid)"
                 ),
-                {"user": auto_case["user_id"]},
+                {"user": auto_case["user_id"], "event": auto_case["event_id"]},
             )
             .mappings()
             .one()
         )
         pointer = (
             session.execute(
-                text("SELECT level_no, node FROM app.participant_pointers WHERE user_id = CAST(:user AS uuid)"),
-                {"user": auto_case["user_id"]},
+                text(
+                    "SELECT level_no, node FROM app.participant_pointers "
+                    "WHERE user_id = CAST(:user AS uuid) AND event_id = CAST(:event AS uuid)"
+                ),
+                {"user": auto_case["user_id"], "event": auto_case["event_id"]},
             )
             .mappings()
             .one()
         )
         next_status = session.execute(
-            text("SELECT status FROM app.participant_progress WHERE user_id = CAST(:user AS uuid) AND level_no = 2"),
-            {"user": auto_case["user_id"]},
+            text(
+                "SELECT status FROM app.participant_progress "
+                "WHERE user_id = CAST(:user AS uuid) AND level_no = 2 AND event_id = CAST(:event AS uuid)"
+            ),
+            {"user": auto_case["user_id"], "event": auto_case["event_id"]},
         ).scalar_one()
         audit = (
             session.execute(
@@ -331,8 +341,11 @@ def test_auto_submit_skips_published_stage_without_side_effects(auto_case):
         ).scalar_one()
         jobs = session.execute(text("SELECT count(*) FROM app.jobs")).scalar_one()
         progress = session.execute(
-            text("SELECT status FROM app.participant_progress WHERE user_id = CAST(:user AS uuid) AND level_no = 1"),
-            {"user": auto_case["user_id"]},
+            text(
+                "SELECT status FROM app.participant_progress "
+                "WHERE user_id = CAST(:user AS uuid) AND level_no = 1 AND event_id = CAST(:event AS uuid)"
+            ),
+            {"user": auto_case["user_id"], "event": auto_case["event_id"]},
         ).scalar_one()
     assert submissions == 0
     assert jobs == 0
@@ -362,9 +375,10 @@ def test_auto_submit_covers_late_transitioned_stages(auto_case, level_no, status
     with app_session() as session:
         progress = session.execute(
             text(
-                "SELECT status FROM app.participant_progress WHERE user_id = CAST(:user AS uuid) AND level_no = :level"
+                "SELECT status FROM app.participant_progress "
+                "WHERE user_id = CAST(:user AS uuid) AND level_no = :level AND event_id = CAST(:event AS uuid)"
             ),
-            {"user": auto_case["user_id"], "level": level_no},
+            {"user": auto_case["user_id"], "level": level_no, "event": auto_case["event_id"]},
         ).scalar_one()
     assert progress == "auto_submitted"
 
@@ -393,8 +407,11 @@ def test_scan_picks_up_stage_ended_before_the_scan(auto_case):
             {"user": auto_case["user_id"]},
         ).scalar_one()
         progress = session.execute(
-            text("SELECT status FROM app.participant_progress WHERE user_id = CAST(:user AS uuid) AND level_no = 1"),
-            {"user": auto_case["user_id"]},
+            text(
+                "SELECT status FROM app.participant_progress "
+                "WHERE user_id = CAST(:user AS uuid) AND level_no = 1 AND event_id = CAST(:event AS uuid)"
+            ),
+            {"user": auto_case["user_id"], "event": auto_case["event_id"]},
         ).scalar_one()
     assert submissions == 1
     assert progress == "auto_submitted"
@@ -429,8 +446,11 @@ def test_scan_picks_up_released_but_unpublished_stage(auto_case):
             {"user": auto_case["user_id"]},
         ).scalar_one()
         progress = session.execute(
-            text("SELECT status FROM app.participant_progress WHERE user_id = CAST(:user AS uuid) AND level_no = 1"),
-            {"user": auto_case["user_id"]},
+            text(
+                "SELECT status FROM app.participant_progress "
+                "WHERE user_id = CAST(:user AS uuid) AND level_no = 1 AND event_id = CAST(:event AS uuid)"
+            ),
+            {"user": auto_case["user_id"], "event": auto_case["event_id"]},
         ).scalar_one()
     assert submissions == 1
     assert progress == "auto_submitted"

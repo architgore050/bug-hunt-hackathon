@@ -69,6 +69,7 @@ def _team_lead(session: Session, team_id: str) -> str:
 
 
 def _member_context(session: Session, actor_id: str, tenant_id: str | None) -> dict:
+    # DECISIONS.md D-2: deterministic interim pending owner Q3; upgrade path = explicit active-event selection contract.
     row = (
         session.execute(
             text(
@@ -76,7 +77,7 @@ def _member_context(session: Session, actor_id: str, tenant_id: str | None) -> d
                 "FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
                 "JOIN app.events e ON e.id = t.event_id "
                 "WHERE tm.user_id = CAST(:u AS uuid) AND (CAST(:tid AS uuid) IS NULL OR e.tenant_id = CAST(:tid AS uuid)) "
-                "LIMIT 1"
+                "ORDER BY (e.status = 'live') DESC, e.created_at DESC, t.event_id, tm.team_id LIMIT 1"
             ),
             {"u": actor_id, "tid": tenant_id},
         )
@@ -493,32 +494,42 @@ def _close_team_level(
     assert nxt is not None
     for (member_user_id,) in members:
         ptr = s.execute(
-            text("SELECT level_no, node FROM app.participant_pointers WHERE user_id = CAST(:u AS uuid) FOR UPDATE"),
-            {"u": str(member_user_id)},
+            text(
+                "SELECT level_no, node FROM app.participant_pointers "
+                "WHERE user_id = CAST(:u AS uuid) AND event_id = CAST(:e AS uuid) FOR UPDATE"
+            ),
+            {"u": str(member_user_id), "e": str(event_id)},
         ).first()
         if ptr is None:
             flow.init_participant_flow(s, event_id, str(member_user_id))
             ptr = s.execute(
-                text("SELECT level_no, node FROM app.participant_pointers WHERE user_id = CAST(:u AS uuid) FOR UPDATE"),
-                {"u": str(member_user_id)},
+                text(
+                    "SELECT level_no, node FROM app.participant_pointers "
+                    "WHERE user_id = CAST(:u AS uuid) AND event_id = CAST(:e AS uuid) FOR UPDATE"
+                ),
+                {"u": str(member_user_id), "e": str(event_id)},
             ).first()
-        assert ptr is not None
-        current_status = flow.get_level_status(s, str(member_user_id), level_no)
+        if ptr is None:
+            # DB-4 §5 mitigation 1 (sibling of flow.init_participant_flow's
+            # re-read): never a bare assert — a pointer still missing after
+            # init is a 4xx, not a server error.
+            raise ApiError("NOT_FOUND", message="Participant flow pointer is missing after initialization.")
+        current_status = flow.get_level_status(s, event_id, str(member_user_id), level_no)
         if current_status in flow.DONE_STATUSES:
             continue
         if int(ptr[0]) == level_no and str(ptr[1]) in ("explain", "exec"):
             flow.set_level_status(
-                s, str(member_user_id), level_no, status, submission_id=submission_id, submitted_at=at
+                s, event_id, str(member_user_id), level_no, status, submission_id=submission_id, submitted_at=at
             )
-            flow.advance_pointer(s, str(member_user_id), nxt[0], nxt[1])
+            flow.advance_pointer(s, event_id, str(member_user_id), nxt[0], nxt[1])
             if nxt[1] == "explain" and nxt[0] <= flow.LEVEL_COUNT:
-                flow.set_level_status(s, str(member_user_id), nxt[0], "locked")
+                flow.set_level_status(s, event_id, str(member_user_id), nxt[0], "locked")
         else:
             # member is ahead of this level already (cannot happen through the
             # gates) or behind it; record the per-level outcome without moving
             # a pointer that does not belong to this level
             flow.set_level_status(
-                s, str(member_user_id), level_no, status, submission_id=submission_id, submitted_at=at
+                s, event_id, str(member_user_id), level_no, status, submission_id=submission_id, submitted_at=at
             )
 
 

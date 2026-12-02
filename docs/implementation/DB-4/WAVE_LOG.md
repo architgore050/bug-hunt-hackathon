@@ -104,3 +104,58 @@ REVIEW_W0_ITER2_R2.md):
 - **Iteration 2, R2** (REVIEW_W1_ITER2_R2.md): SATISFIED-WITH-NITS — 0 blocker / 0 major / 6 minors + 3 nits; GO. All traces implementable as written (stage event in scope at :353; Principal.tenant_id available at submissions.py; fenced event traced in workspace_submissions; ORDER BY NULL-safe/total on real schema).
 - **Post-iteration-2 folds**: line cites corrected (:500/:505, set_level_status ×3), D-2 nine-site text, teammate_view join count, test-mirror enumeration, PLAN Wave-2 exit site list updated to the nine sites.
 - **Gate result: PASSED — GO for Wave 2.** Baseline reproduction precondition (fresh bughunt_test before post-change evidence) recorded in EVENT_AUTHORITY_DESIGN.md §7.
+
+---
+
+## Wave 2 — participant event-context/query integration (CLOSED pending final push)
+
+### Implementation (4 parallel code agents + orchestrator integration)
+
+- [W2-A] flow.py: 9 signatures event-scoped per design §3 (get_pointer/get_pointer_for_update/
+  get_level_status/get_all_progress gain event_id; advance_pointer/set_level_status event-scoped;
+  init re-read + FlowError NOT_FOUND replacing the assert; defensive INSERT idempotent (bare ON
+  CONFLICT DO NOTHING) + one-shot event-scoped re-UPDATE; compute_gate waiting-join and
+  teammate_view joins event-keyed). INSERTs keep bare ON CONFLICT DO NOTHING (schema-agnostic).
+- [W2-B] levels.py: 24 flow-call sites threaded from member["event_id"]; 7 direct statements
+  event-keyed; _member D-2 ORDER BY; GET-draft member capture (:432); draft-save mixed-rows 4xx
+  (NOT_FOUND) replacing INTERNAL_ERROR; :479 conflict target untouched.
+- [W2-C] auto_submit.py (ptr join keyed to the stage's event; draft lookup event-keyed; scan-time
+  member: stage-event filter + D-2 ORDER BY; flow calls threaded), workspace_submissions.py
+  (_member_context D-2; two raw FOR UPDATEs event-keyed; :505 assert → 4xx; flow block threaded),
+  jobs.py (stage-subquery event key), level_submissions.py (challenge_versions-derived event —
+  event_id NOT NULL verified), admin_levels.py (team event + teammate_view), routers/submissions.py
+  (tenant predicate + D-2), routers/challenges.py (joined form + D-2), app/workspace.py + routers/
+  workspace.py (D-2 ORDER BY only).
+- [W2-D] tests: 20 direct flow-call updates (test_worker_flow.py); ~25 raw-SQL mirrors event-keyed
+  across 8 files; NEW test_db4_transitional_premerge.py (modes 1+3 incl. mixed-rows leg) and
+  test_db4_multi_event_isolation.py (key-gated on the three 0025 constraint names; validated in a
+  simulated-keys throwaway DB — 5/6 green, draft leg red until the Wave-5 conflict flip);
+  ci.yml flow-and-workers shard entries for both.
+
+### Review iterations (4 fresh-context passes; reports REVIEW_W2_ITER1/2_R1/R2.md)
+
+- **Iter-1 R1** (NOT-SATISFIED: 1 major): auth.py:570 ninth D-2 site untouched (no agent owned
+  auth.py); 2 minors (mixed-rows test gap; NOT_FOUND vs draft-conflict family).
+- **Iter-1 R2** (NO-GO: 2 majors): same auth.py:570 gap + missing mixed-rows mode-3 leg.
+- **Fixes**: auth.py:570 D-2 ORDER BY + comment (SELECT list untouched) applied by orchestrator;
+  mixed-rows test added (pointer-in-B + draft-in-A → deterministic NOT_FOUND, A byte-identical);
+  NOT_FOUND family deviation recorded in design §5 item 3.
+- **Iter-2 R1** (SATISFIED/GO: 0/0/0 + 3 nits): all nine D-2 sites verified ordered; LIMIT-1
+  sweep over 67 occurrences — no unordered membership LIMIT 1 remains; independently reproduced
+  214 passed + 1 skip on a fresh DB.
+- **Iter-2 R2** (SATISFIED/GO: 0/0/4 minors + 2 nits): mode-2 transitional reasoning verified
+  (single-event zero regression; old cross-event writes were the DB-4 bug class); lock audit
+  clean; D-2 byte-preservation confirmed; minors = flow.py comment imprecision (fixed),
+  WAVE_LOG evidence gaps (this entry), docstring nit.
+- **Gate result: PASSED — Wave 2 closed.**
+
+### Evidence (fresh bughunt_test, PG 16.2 @127.0.0.1:5434, CI_PREPARED_DB=1)
+
+- Post-fix runs: transitional+auth 44 passed; flow/worker/review/participant 98 passed;
+  DB-4-gated/admin/release/security/participant-challenges/submissions/workspace/fence 94 passed
+  + 1 expected key-gate skip. Ruff: all checks passed; format clean.
+- Baseline comparison: flow 53/53 and auth+worker+review+participant 85/85 reproduced exactly
+  post-change (zero regressions), plus the new DB-4 coverage.
+- DB state note: the live bughunt_test accumulates seed rows when suites run (R2-iter1 obs);
+  every recorded evidence run above was collected on a freshly re-provisioned DB
+  (drop/create + dev_db.sh + migrate.sh).

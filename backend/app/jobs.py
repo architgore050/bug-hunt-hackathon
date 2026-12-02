@@ -103,6 +103,7 @@ def stage_release_blockers(session: Session, stage_id: str) -> dict[str, int]:
             text(
                 "SELECT count(*) FROM app.participant_progress pp "
                 "JOIN app.participant_pointers ptr ON ptr.user_id = pp.user_id "
+                "AND ptr.event_id = (SELECT event_id FROM app.stages WHERE id = CAST(:s AS uuid)) "
                 "WHERE EXISTS ("
                 "  SELECT 1 FROM app.stages st "
                 "  JOIN app.events e ON e.id = st.event_id "
