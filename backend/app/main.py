@@ -54,6 +54,7 @@ from .http_stack import (
 )
 from .routers import (
     admin,
+    admin_gt,
     admin_levels,
     admin_malpractice,
     announcements,
@@ -75,8 +76,9 @@ from .routers import (
 log = logging.getLogger("bughunt")
 
 # All router families, in today's combined order (participant block, then the
-# staff/admin block, with the Wave 1 split routers mounted next to the modules
-# they were extracted from). Route paths and behaviors are unchanged.
+# staff/admin block, with the Wave 1/2 split routers mounted next to the modules
+# they were extracted from — admin_gt holds the GT-authoring routes moved out
+# of admin.py in Wave 2). Route paths and behaviors are unchanged.
 ALL_ROUTERS = (
     public,
     auth,
@@ -88,6 +90,7 @@ ALL_ROUTERS = (
     announcements,
     review,
     admin,
+    admin_gt,
     admin_levels,
     # --- v3.6: workspace service routes ---
     workspace,

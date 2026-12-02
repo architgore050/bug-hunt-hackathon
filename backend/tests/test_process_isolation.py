@@ -312,8 +312,8 @@ def test_gt_session_import_allowlist():
     """Only the allowlisted modules may import db_gt or reference gt_session."""
     allowed = {
         "app/db_gt.py",
-        "app/routers/admin.py",  # until Wave 2 moves the GT handlers to admin_gt.py
-        "app/routers/admin_gt.py",  # future (Wave 2)
+        "app/routers/admin_gt.py",  # GT-authoring endpoints (Wave 2 move out of admin.py)
+        "app/gt_authoring.py",  # GT-authoring helpers (two-session boundary; no direct gt import today)
         "app/evaluator.py",
         "app/evaluator_level.py",
         "seed.py",
@@ -351,6 +351,102 @@ def test_gt_session_import_allowlist():
     assert not violations, "modules importing db_gt / referencing gt_session outside the allowlist:\n" + "\n".join(
         violations
     )
+
+
+# --- GT authoring module isolation (Wave 2) ---------------------------------------
+
+
+def _iter_import_targets(tree: ast.AST, rel: str):
+    """Yield every dotted module name ``rel``'s AST can possibly import.
+
+    Relative imports (``from ..gt_authoring import x``) are resolved against
+    the file's own package, so targets are comparable across modules. Targets
+    include both the imported module itself and ``module.name`` pairs (an
+    ``from X import Y`` may import the submodule X.Y).
+    """
+    parts = rel.removesuffix(".py").split("/")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield alias.name
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = parts[:-1]  # the file's package
+                drop = node.level - 1
+                if drop > len(base):
+                    continue  # relative import above the repo root — not a local module
+                base = base[: len(base) - drop]
+            else:
+                base = []
+            module_parts = base + ([node.module] if node.module else [])
+            if not module_parts:
+                continue
+            module = ".".join(module_parts)
+            yield module
+            for alias in node.names:
+                yield f"{module}.{alias.name}"
+
+
+def _module_file(dotted: str):
+    """Map a dotted module name to its backend source file, if it exists."""
+    candidate = BACKEND / (dotted.replace(".", "/") + ".py")
+    return candidate if candidate.is_file() else None
+
+
+def _local_import_graph(entry_rel: str) -> set[str]:
+    """All backend files transitively importable from ``entry_rel`` (AST walk)."""
+    seen: set[str] = set()
+    stack = [entry_rel]
+    while stack:
+        rel = stack.pop()
+        if rel in seen:
+            continue
+        seen.add(rel)
+        tree = ast.parse((BACKEND / rel).read_text(), filename=rel)
+        for target in _iter_import_targets(tree, rel):
+            module_file = _module_file(target)
+            if module_file is not None:
+                stack.append(str(module_file.relative_to(BACKEND)))
+    return seen
+
+
+def test_gt_authoring_isolated_from_participant_and_admin_modules():
+    """REM-002 Wave 2: ``app/routers/admin_gt.py`` is GT authoring's only home.
+
+    (a) No backend module may import ``app.routers.admin_gt`` except the staff
+        app factory and the transitional combined shim (deleted in Wave 4) —
+        in particular the mixed admin router (``app/routers/admin.py``) must
+        NOT regain GT capability by importing it.
+    (b) The participant app's import graph has no path to GT authoring:
+        transitively walking every local import from ``app/participant_app.py``
+        reaches neither ``app/routers/admin_gt.py`` nor ``app/gt_authoring.py``.
+    """
+    allowed_importers = {
+        "app/staff_app.py",  # the staff app factory (STAFF_ROUTERS mount)
+        "app/main.py",  # transitional combined shim — deleted in Wave 4
+    }
+    scanned = sorted(str(p.relative_to(BACKEND)) for p in BACKEND.rglob("*.py") if "__pycache__" not in p.parts)
+    files = [p for p in scanned if p.startswith("app/") or "/" not in p]
+    assert files, "AST scan found no backend sources"
+    importers = []
+    for rel in files:
+        tree = ast.parse((BACKEND / rel).read_text(), filename=rel)
+        if any(
+            t == "app.routers.admin_gt" or t.startswith("app.routers.admin_gt.")
+            for t in _iter_import_targets(tree, rel)
+        ):
+            importers.append(rel)
+    assert "app/routers/admin.py" not in importers, (
+        "the mixed admin router must NOT import admin_gt (GT capability stays in admin_gt.py)"
+    )
+    unexpected = sorted(set(importers) - allowed_importers)
+    assert not unexpected, f"app.routers.admin_gt imported outside the staff factory/shim: {unexpected}"
+    assert "app/staff_app.py" in importers, "the staff app factory must mount admin_gt"
+
+    reachable = _local_import_graph("app/participant_app.py")
+    forbidden = {"app/routers/admin_gt.py", "app/gt_authoring.py"}
+    leaked = sorted(forbidden & reachable)
+    assert not leaked, f"participant import graph reaches GT authoring modules: {leaked}"
 
 
 # --- composite integrity: participant + staff == combined shim --------------------

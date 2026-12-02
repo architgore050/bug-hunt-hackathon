@@ -2,9 +2,11 @@
 
 Separately supervised service (spec §5.2): organizer/admin configuration,
 review, malpractice incidents, organizer workspace/execution control and —
-until Wave 2 moves them to ``admin_gt.py`` — the GT-authoring routes that
-today live in ``routers/admin.py``. It is never mounted inside the
-participant app and is placed behind the admin-origin gateway.
+since Wave 2 — the GT-authoring routes, which now live in
+``routers/admin_gt.py`` (moved verbatim out of ``routers/admin.py``; the
+mixed admin router is GT-free). It is never mounted inside the participant
+app and is placed behind the admin-origin gateway. Wave 3 swaps the
+credential behind ``gt_session`` to the narrowly scoped ``gt_author`` role.
 
 GT wiring: the lifespan calls ``init_gt_engine`` ONLY when a GT URL is
 configured (``StaffSettings.database_url_gt`` — env ``DATABASE_URL_GT`` for
@@ -39,6 +41,7 @@ from .http_stack import (
 )
 from .routers import (
     admin,
+    admin_gt,
     admin_levels,
     admin_malpractice,
     auth,
@@ -57,6 +60,7 @@ STAFF_ROUTERS = (
     leaderboard,
     review,
     admin,
+    admin_gt,
     admin_levels,
     admin_malpractice,
     workspace_admin,
