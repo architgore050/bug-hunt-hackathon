@@ -450,7 +450,9 @@ def validate_gt_dsn_for_production(url: str, *, process_name: str) -> list[str]:
 
 # (a) Forbidden environment variable names: the participant process must not
 # even carry GT credentials or the legacy acknowledgment bypass. Exact names
-# plus any future GT-flavored spelling (*GT* case-insensitive / GT_ prefix).
+# plus token-boundary GT matches (DATABASE_URL_GT, GT_*, *_GT_*) and
+# GROUND_TRUTH_* spellings — see _forbidden_env_violations for the precise
+# matcher (a bare substring match would false-positive on TARGET/PGTZ).
 FORBIDDEN_PARTICIPANT_ENV_EXACT = (
     "DATABASE_URL_GT",
     "DATABASE_URL_ADMIN",
@@ -490,21 +492,24 @@ FORBIDDEN_PARTICIPANT_ROUTES = {
 }
 
 
+def is_forbidden_participant_env(name: str) -> bool:
+    """True when ``name`` may not be present in a participant process.
+
+    Token-boundary match (W1-R1-a MINOR-3/4, W1-R1-b MINOR-4): a bare
+    substring test ("GT" in upper) false-positives on innocent names like
+    PGTARGETSESSIONATTRS, TARGET or PGTZ. Splitting on non-alphanumerics
+    matches DATABASE_URL_GT / GT_* / *_GT_* exactly, and GROUND_TRUTH_*
+    spellings are matched explicitly.
+    """
+    upper = name.upper()
+    tokens = {t for t in re.split(r"[^A-Z0-9]+", upper) if t}
+    return name in FORBIDDEN_PARTICIPANT_ENV_EXACT or "GT" in tokens or "GROUND_TRUTH" in upper
+
+
 def _forbidden_env_violations() -> list[str]:
     violations: list[str] = []
     for name in sorted(os.environ):
-        upper = name.upper()
-        # Token-boundary match (W1-R1-a MINOR-3/4, W1-R1-b MINOR-4): a bare
-        # substring test ("GT" in upper) false-positives on innocent names
-        # like PGTARGETSESSIONATTRS, TARGET or PGTZ. Splitting on
-        # non-alphanumerics matches DATABASE_URL_GT / GT_* / *_GT_* exactly,
-        # and GROUND_TRUTH_* spellings are matched explicitly.
-        tokens = {t for t in re.split(r"[^A-Z0-9]+", upper) if t}
-        if (
-            name in FORBIDDEN_PARTICIPANT_ENV_EXACT
-            or "GT" in tokens
-            or "GROUND_TRUTH" in upper
-        ):
+        if is_forbidden_participant_env(name):
             violations.append(f"forbidden environment variable present: {name}")
     return violations
 
@@ -553,14 +558,23 @@ def iter_route_signatures(app) -> list[tuple[str, str]]:
     return signatures
 
 
-def iter_app_mounts(app) -> list[str]:
-    """Return the mount paths of every sub-application mounted on ``app``.
+def iter_nonstandard_route_objects(app) -> list[str]:
+    """Flag any route-list entry that is NOT a plain HTTP/WebSocket route.
 
-    The participant app is built exclusively with ``include_router``; ANY
-    ``app.mount(...)`` is a sub-application and therefore a structurally
-    suspicious surface for the fail-closed route check (spec §4.3).
+    W1-R2-a MAJOR-2: after unwrapping lazy include containers
+    (``effective_candidates``) and ``original_route`` wrappers, the ONLY
+    legitimate scalar entries on these apps are ``starlette.routing.Route``,
+    ``fastapi.routing.APIRoute`` and ``starlette.routing.WebSocketRoute``.
+    Anything else — ``Mount`` (top-level or nested INSIDE an included
+    router), ``Host``, a bare ``Router`` or an opaque ASGI app — is a
+    structurally suspicious surface for the fail-closed participant check
+    (spec §4.3) and is reported here by type + path.
     """
-    mounts: list[str] = []
+    from fastapi.routing import APIRoute
+    from starlette.routing import Route, WebSocketRoute
+
+    allowed = (Route, APIRoute, WebSocketRoute)
+    anomalies: list[str] = []
 
     def _walk(routes) -> None:
         for route in routes:
@@ -568,12 +582,18 @@ def iter_app_mounts(app) -> list[str]:
             if effective is not None:
                 _walk(effective())
                 continue
-            if getattr(route, "routes", None) is not None and getattr(route, "path", None):
-                mounts.append(route.path)
-                _walk(route.routes)
+            target = getattr(route, "original_route", None)
+            if target is None:
+                target = route
+            if not isinstance(target, allowed):
+                label = getattr(route, "path", None) or getattr(target, "path", None) or "<no path>"
+                anomalies.append(f"{type(target).__name__}({label})")
+            sub = getattr(target, "routes", None)
+            if sub is not None:
+                _walk(sub)
 
     _walk(app.routes)
-    return mounts
+    return anomalies
 
 
 def validate_participant_startup(app=None) -> list[str]:
@@ -599,8 +619,8 @@ def validate_participant_startup(app=None) -> list[str]:
                 f"privileged module loaded in participant process: {module_name}" not in already
             ):
                 violations.append(f"privileged module loaded in participant process: {module_name}")
-        for mount_path in iter_app_mounts(app):
-            violations.append(f"sub-application mounted on participant app: {mount_path}")
+        for anomaly in iter_nonstandard_route_objects(app):
+            violations.append(f"non-standard route object on participant app (mount/sub-application?): {anomaly}")
         for method, path in iter_route_signatures(app):
             if any(path.startswith(prefix) for prefix in FORBIDDEN_PARTICIPANT_ROUTE_PREFIXES):
                 violations.append(f"privileged route registered on participant app: {path}")

@@ -22,7 +22,7 @@ Status: Wave 1 in flight. Sections marked (W4) land with Wave 4. NEVER record se
 
 ## Health checks
 
-- Participant `/health` public probe reports `gt_credential_configured: false` style capability assertions only (no values); `/readyz` exercises DB probe. Staff `/readyz` additionally exercises GT engine health (W2+).
+- Participant `/health` public probe reports capability assertions only (no values) — e.g. today's `database_gt: "owned-by-evaluator"` marker becomes `"not-held-by-this-process"` in Wave 2; `/readyz` exercises the DB probe. Staff `/readyz` additionally exercises GT engine health (W2+).
 
 ## Secret rotation
 

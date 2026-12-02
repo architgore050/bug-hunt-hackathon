@@ -32,6 +32,7 @@ from app import (
 from app.auto_submit import AUTO_SUBMIT_LEADER_LOCK_KEY
 from app.config_evaluator import get_evaluator_settings
 from app.db import app_engine, app_session, requeue_owned_leases
+from app.config import validate_gt_dsn_for_production
 from app.db_gt import init_gt_engine
 from app.jobs import requeue_expired_leases
 from sqlalchemy import text
@@ -240,6 +241,12 @@ def main() -> None:
             "DATABASE_URL_GT is not configured: the evaluator worker cannot read ground truth "
             "(REM-002: the gt engine is initialized explicitly per process; there is no ambient default)"
         )
+    # W1-R2-a MAJOR-3: the evaluator process refuses to boot in production on
+    # the dev-only GT credential, exactly like the staff API (the check is a
+    # no-op outside production).
+    gt_violations = validate_gt_dsn_for_production(gt_url, process_name="bughunt-evaluator")
+    if gt_violations:
+        raise SystemExit("Refusing to start the evaluator worker with an insecure GT configuration: " + "; ".join(gt_violations))
     init_gt_engine(gt_url, "bughunt-evaluator")
     signal.signal(signal.SIGTERM, _request_shutdown)
     signal.signal(signal.SIGINT, _request_shutdown)

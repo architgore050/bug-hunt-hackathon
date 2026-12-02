@@ -72,49 +72,29 @@ def init_staff_gt_engine(
     """Initialize this process's GT engine from explicit settings/env.
 
     Returns True when a gt engine exists for this process afterwards. Shared
-    by this app's lifespan and the transitional combined shim (``app.main``)
+    by this app's lifespans AND the transitional combined shim (``app.main``)
     so the shim can wire the env-provided GT URL without importing
     ``app.db_gt`` itself (the import allowlist in test_process_isolation.py
     keeps db_gt imports inside this module).
+
+    W1-R2-a MAJOR-1: the production GT-DSN sentinel check lives HERE — the
+    single wiring point every caller goes through — so the staff app AND the
+    combined shim both refuse to boot on the dev-only GT credential (the
+    pre-split config did this for the merged app; the check must not regress
+    during the transition).
     """
     url = database_url_gt if database_url_gt is not None else get_staff_settings().database_url_gt
     if not url:
         return False
-    init_gt_engine(url, application_name)
-    return True
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """Default (env-configured) staff lifespan — what ``app.staff_app:app`` runs.
-
-    Same behavior as the factory's internal lifespan with the module-default
-    settings: production guards, then explicit (idempotent) GT engine init.
-    """
-    violations = validate_production_config()
-    if violations:
-        for v in violations:
-            log.critical("startup config violation: %s", v)
-        raise RuntimeError("Refusing to start in production with insecure configuration: " + "; ".join(violations))
-    # REM-002: the gt engine is initialized EXPLICITLY by this process's
-    # entrypoint (idempotent). Without a configured GT URL the app still
-    # serves its non-GT routes; gt-dependent routes raise at call time.
-    gt_violations = validate_gt_dsn_for_production(get_staff_settings().database_url_gt, process_name="staff-api")
+    gt_violations = validate_gt_dsn_for_production(url, process_name=application_name)
     if gt_violations:
         for v in gt_violations:
             log.critical("startup config violation: %s", v)
-        raise RuntimeError("Refusing to start the staff API with an insecure GT configuration: " + "; ".join(gt_violations))
-    if init_staff_gt_engine(application_name="bughunt-staff-api"):
-        log.info("gt engine initialized for the staff API (application_name=bughunt-staff-api)")
-    else:
-        log.warning("no GT URL configured for the staff API; GT-authoring routes will fail at call time until one is")
-    log.info(
-        "starting Bug Hunt CTF staff API profile=%s environment=%s",
-        settings.profile,
-        settings.environment,
-    )
-    yield
-    log.info("staff API shutdown complete")
+        raise RuntimeError(
+            "Refusing to start with an insecure GT configuration: " + "; ".join(gt_violations)
+        )
+    init_gt_engine(url, application_name)
+    return True
 
 
 def create_staff_app(staff_settings: StaffSettings | None = None) -> FastAPI:
@@ -130,18 +110,10 @@ def create_staff_app(staff_settings: StaffSettings | None = None) -> FastAPI:
                 log.critical("startup config violation: %s", v)
             raise RuntimeError("Refusing to start in production with insecure configuration: " + "; ".join(violations))
         effective_gt_url = staff_settings.database_url_gt if staff_settings is not None else None
-        gt_violations = validate_gt_dsn_for_production(
-            effective_gt_url if effective_gt_url is not None else get_staff_settings().database_url_gt,
-            process_name="staff-api",
-        )
-        if gt_violations:
-            for v in gt_violations:
-                log.critical("startup config violation: %s", v)
-            raise RuntimeError("Refusing to start the staff API with an insecure GT configuration: " + "; ".join(gt_violations))
         if init_staff_gt_engine(
             effective_gt_url,
             application_name="bughunt-staff-api",
-        ):
+        ):  # validates the GT DSN for production
             log.info("gt engine initialized for the staff API (application_name=bughunt-staff-api)")
         else:
             log.warning(

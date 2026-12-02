@@ -47,13 +47,13 @@ print("BOOTED")
 
 
 def _subprocess_env(**extra: str) -> dict[str, str]:
-    """A participant-process-like environment: no GT-flavored variables."""
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in config.FORBIDDEN_PARTICIPANT_ENV_EXACT and "GT" not in k.upper() and not k.upper().startswith("GT_")
-    }
-    env.pop("EVALUATOR_SPLIT", None)
+    """A participant-process-like environment: no GT-flavored variables.
+
+    Uses the SAME matcher as the production startup check
+    (config.is_forbidden_participant_env) so test scrubbing can never drift
+    from the real rule (W1-R2-a MINOR-3).
+    """
+    env = {k: v for k, v in os.environ.items() if not config.is_forbidden_participant_env(k)}
     env["DATABASE_URL_APP"] = DUMMY_APP_URL
     env.update(extra)
     return env
@@ -436,7 +436,7 @@ def test_participant_app_boots_in_production_config():
         capture_output=True,
         text=True,
         timeout=60,
-        env={k: v for k, v in os.environ.items() if k not in config.FORBIDDEN_PARTICIPANT_ENV_EXACT},
+        env=_subprocess_env(),
     )
     assert proc.returncode == 0, f"participant app failed to boot in production:\n{proc.stderr[-2000:]}"
     assert "participant production boot OK" in proc.stdout
@@ -461,21 +461,83 @@ def test_evaluator_split_acknowledgment_is_shim_only():
 
 
 def test_route_scan_detects_mounted_subapplication():
-    """W1-R1-a MAJOR-2: the fail-closed route check must not be blind to
-    Mount objects — a sub-application mounting privileged routes is a
-    violation even though no top-level route path starts with /v1/admin."""
-    from fastapi import FastAPI
+    """W1-R1-a MAJOR-2 + W1-R2-a MAJOR-2: the fail-closed route check must
+    not be blind to Mount objects — direct mounts, mounts nested INSIDE an
+    included router, and bare Router/Host objects are all violations even
+    though no top-level route path starts with /v1/admin."""
+    from fastapi import APIRouter, FastAPI
+    from starlette.routing import Router
 
     from app.routers import admin  # privileged router available in the test process
 
+    # (a) direct mount under an arbitrary prefix
     victim = FastAPI()
-    victim.mount("/internal", admin.router)  # sub-app under an arbitrary prefix
+    victim.mount("/internal", admin.router)
     violations = config.validate_participant_startup(victim)
-    mount_violations = [v for v in violations if "sub-application mounted" in v]
-    assert mount_violations, f"mount not detected; violations were: {violations}"
-    # And the recursive signature walk reports the composed paths too.
-    signatures = config.iter_route_signatures(victim)
-    assert any(path.startswith("/internal") for _method, path in signatures)
+    assert any("non-standard route object" in v and "Mount" in v for v in violations), violations
+
+    # (b) mount nested inside an included router (escapes naive top-level walks)
+    victim2 = FastAPI()
+    smuggler = APIRouter()
+    smuggler.mount("/gt-leak", admin.router)
+    victim2.include_router(smuggler, prefix="/v1")
+    violations2 = config.validate_participant_startup(victim2)
+    assert any("non-standard route object" in v for v in violations2), (
+        f"mount inside included router not detected: {violations2}"
+    )
+
+    # (c) bare Router appended directly to the route list
+    victim3 = FastAPI()
+    victim3.router.routes.append(Router())
+    violations3 = config.validate_participant_startup(victim3)
+    assert any("non-standard route object" in v and "Router" in v for v in violations3), violations3
+
+    # The real apps must produce zero anomalies.
+    from app import participant_app as pa_module
+
+    assert config.iter_nonstandard_route_objects(pa_module.app) == []
+
+
+def test_combined_shim_refuses_dev_gt_credential_in_production(monkeypatch):
+    """W1-R2-a MAJOR-1: the transitional combined shim must keep the
+    pre-split production sentinel — it inits the GT engine via
+    init_staff_gt_engine, which now performs the DSN validation, so a
+    production boot with the dev GT credential is refused."""
+    from app.config import validate_gt_dsn_for_production
+    from app.staff_app import init_staff_gt_engine
+
+    monkeypatch.setattr(config.settings, "environment", "production", raising=False)
+    try:
+        import pytest as _pytest
+
+        with _pytest.raises(RuntimeError, match="insecure GT configuration"):
+            init_staff_gt_engine(
+                "postgresql+psycopg://gt_admin:gt_admin_dev@127.0.0.1:5434/bughunt",
+                application_name="bughunt-api",
+            )
+        # Sanity: the validator itself is the source of the refusal.
+        assert validate_gt_dsn_for_production(
+            "postgresql+psycopg://gt_admin:gt_admin_dev@127.0.0.1:5434/bughunt", process_name="x"
+        )
+    finally:
+        monkeypatch.setattr(config.settings, "environment", "development", raising=False)
+
+
+def test_evaluator_worker_validates_gt_dsn(monkeypatch):
+    """W1-R2-a MAJOR-3 / W1-R2-b MINOR-1: the evaluator worker entrypoint
+    refuses a production boot on the dev-only GT credential (worker.main
+    validates before init_gt_engine)."""
+    import worker as worker_module
+
+    class _FakeEvaluatorSettings:
+        database_url_gt = "postgresql+psycopg://gt_admin:gt_admin_dev@127.0.0.1:5434/bughunt"
+
+    monkeypatch.setattr(config.settings, "environment", "production", raising=False)
+    monkeypatch.setattr(worker_module, "get_evaluator_settings", lambda: _FakeEvaluatorSettings())
+    # worker.main would run the whole job loop on success; SystemExit proves
+    # the refusal happens before any loop/DB work starts.
+    with pytest.raises(SystemExit, match="insecure GT configuration"):
+        worker_module.main()
 
 
 def test_forbidden_env_scan_uses_token_boundaries():
