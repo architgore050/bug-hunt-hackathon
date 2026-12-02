@@ -256,3 +256,35 @@ REVIEW_W0_ITER2_R2.md):
   notified): CI-on-postgres:17 unobserved while Actions are not starting; pre-existing red
   source-hygiene gate on main (7 tracker-file references; this wave adds none after the
   header reword).
+
+---
+
+## Wave 3 — email identity and tenant-aware registration/login (DECISION-GATED — BLOCKED, correctly)
+
+Per SPEC §2/§7 Wave 3 and DECISIONS.md Q1/Q2 status PENDING (owner packet delivered with this
+PR; no answers at wave time): this wave stays design/preflight only. The wave's verifiable
+deliverables were produced in Wave 0 and remain the complete gated packet:
+- `AUTH_EMAIL_BRIEF.md`: current-state record (global `ix_app_users_email`, unscoped
+  `lower(email) ... FOR UPDATE` login at auth.py:88 with `.first()` row-dropping), the
+  complete user-by-email call-site inventory, tenant resolution options (`app.tenants.slug`
+  UNIQUE is the only viable login identifier today), the duplicate/case/NULL preflight SQL,
+  the recommended design (tenant-slug login + non-enumerating errors + deploy order: login
+  resolution BEFORE the unique index), and the six owner questions.
+- No migration was authored for `(tenant_id, lower(email))`; no login/registration code path
+  was changed in any wave; nothing activation-adjacent is on this branch (verified by review
+  below).
+- Blocker recorded in STATUS.md + DECISIONS.md: Wave 3 activation awaits owner Q1/Q2 answers;
+  the migration would be numbered `0027_users_email_tenant_unique.sql` at authoring time.
+
+### Wave 3 review iterations + gate
+
+- Iter 1 R1 (REVIEW_W3_ITER1_R1.md): SATISFIED — 0/0/3; leakage audit CLEAN across 18 surfaces
+  (only auth.py diff = the /me D-2 ORDER BY; login byte-identical; TODO wording strengthens the gate).
+- Iter 1 R2 (REVIEW_W3_ITER1_R2.md): PASS — 0/0/3; packet decision-ready; /me cites drift noted.
+- Iter 2 R1 (REVIEW_W3_ITER2_R1.md): SATISFIED/GO — 0/0/4; leakage re-swept CLEAN; folded doc
+  edits verified accurate.
+- Iter 2 R2 (REVIEW_W3_ITER2_R2.md): SATISFIED — 0/0/4; three records consistent; gate holds.
+- Folds: DECISIONS pointer corrections; STATUS next-action refresh; AEB drift note + preamble
+  amendment.
+- **Gate result: PASSED — Wave 3 closed as correctly-blocked (zero activation-adjacent leakage;
+  owner packet complete; activation awaits Q1/Q2 answers).**

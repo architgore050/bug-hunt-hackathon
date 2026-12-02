@@ -15,8 +15,8 @@ answered, the items they gate stay blocked as noted; independent work proceeds.
 
 | # | Question | Recommended default | Status | Gates |
 | --- | --- | --- | --- | --- |
-| Q1 | Email identity: globally unique, or unique within a tenant? | Tenant-local ONLY if login gains a safe tenant-resolution mechanism (slug, never a raw unauthenticated UUID) | PENDING | Wave 3 activation: the `(tenant_id, lower(email))` unique index and any login contract change |
-| Q2 | If tenant-local, what does a user enter/select at login? | Stable tenant slug/code (`app.tenants.slug`, unique today — `0001_init.sql:56-59`), resolved server-side | PENDING | Same as Q1 |
+| Q1 | Email identity: globally unique, or unique within a tenant? | Tenant-local ONLY if login gains a safe tenant-resolution mechanism (slug, never a raw unauthenticated UUID). Global answer → record decision, NO tenant-local index, raise retiring AUD-026 with the owner. Full consequences + preflight: AUTH_EMAIL_BRIEF.md §5/§4 | PENDING | Wave 3 activation: the `(tenant_id, lower(email))` unique index and any login contract change |
+| Q2 | If tenant-local, what does a user enter/select at login? | Stable tenant slug/code (`app.tenants.slug`, unique today — `0001_init.sql:56-59`), resolved server-side; full option analysis: AUTH_EMAIL_BRIEF.md §3 | PENDING | Same as Q1 |
 | Q3 | Can one participant hold memberships in multiple events at once? | Yes (historical/multi-event support retained); explicit active-event selection with validated membership; never arbitrary `LIMIT 1` | PENDING | Final event-selection contract; see D-2 interim |
 | Q4 | Confirm Archit remains owner of the migration-0003 event-ID uniqueness DDL | Preserve the existing TODO §6 assignment | PENDING (evidence supports preserving; see ARCHIT_STATUS.md) | Any reassignment/absorption of his migration |
 | Q5 | Block worker deletion while lease/result history references it? | RESTRICT/NO ACTION; retain evidence; keep nullable refs nullable where lifecycle requires | PENDING (recommended default assumed for the migration draft; see D-3) | Final delete semantics in migration 0026 |

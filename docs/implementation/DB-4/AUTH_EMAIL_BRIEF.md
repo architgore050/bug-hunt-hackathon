@@ -213,3 +213,12 @@ Plus the §5.2 sub-questions folded into Q1/Q2: staff logins use the same tenant
 ---
 
 **Handoff:** Wave 3 should start from §5's ordering, run §4's preflight, and import §6 into DECISIONS.md. No runtime behavior, migration, index, TODO.md, or git state was changed by this brief.
+
+> **Post-Wave-2 note (2026-12-03):** line cites in this brief were collected at base `22dadfe`
+> before the Wave-2 edits; the auth.py `/me` region has drifted ~+4 lines (the `/me` membership
+> query is now at :567-578 and is D-2-DETERMINISTIC — the "arbitrary LIMIT 1" note for that one
+> site no longer applies; the LOGIN query at :84-94 is untouched). The login flow, call sites,
+> tenant options, preflight and design are unchanged.
+> (Amendment: a disposable local PostgreSQL now exists (Wave-1 provisioning) — the §4 note
+> "no local DB exists" predates it; preflight can be exercised locally against seed/dev data,
+> though no production-like email corpus exists anywhere in this environment.)

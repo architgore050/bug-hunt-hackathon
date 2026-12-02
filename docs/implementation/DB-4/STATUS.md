@@ -26,7 +26,7 @@
 
 ## Current wave
 
-- Wave 1 (Archit coordination + owner packet + event-authority design + PG track) — in progress; Wave 0 CLOSED (docs commit `bc94980`, PR #70 OPEN).
+- Wave 4 CLOSED (migration 0026 + catalog tests, commit `74e920a`); Wave 3 BLOCKED on owner Q1/Q2 (correctly gated; packet complete in AUTH_EMAIL_BRIEF.md + DECISIONS.md); Wave 5 (Archit integration) IN PROGRESS. Waves 0/1/2 CLOSED (commits `bc94980`/`447e498`/`00ccff4`); PR #70 OPEN and current.
 
 ## Blockers
 
@@ -34,4 +34,6 @@
 
 ## Next action
 
-Wave 0: parallel source-matrix / auth-email-brief / query-map subagents + planner + plan-reviewer cycle; then the two mandatory review iterations; then commit Wave 0 docs and open the implementation PR.
+Wave 5 (Archit integration): local throwaway integration branch + his 0025 migration + the
+draft-upsert conflict-target flip + multi-event test activation + full verification; then
+Wave 6 close-out. Wave 3 stays blocked pending owner Q1/Q2 answers.
