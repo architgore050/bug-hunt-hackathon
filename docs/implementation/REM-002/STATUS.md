@@ -8,8 +8,8 @@
 | Implementation branch | `fix/rem-002-process-isolation` (from latest `main`) |
 | Implementation PR | to be created at end of Wave 1 (targets `main`) |
 | Related but SEPARATE PRs | #67 (scoring/admin workstream — DO NOT TOUCH), #68 (docs assignment for REM-002), #69 (DB-4 docs) |
-| Current wave | Wave 1 — participant app structurally GT-free |
-| Next action | Agents A (app core) + B (router splits) in parallel; lead integrates conftest/tests, runs suite, commits, opens PR |
+| Current wave | Wave 2 (staff/GT authoring module split) + Wave 3 (DB roles + evaluator split) in parallel |
+| Next action | Agent B: admin.py GT extraction to admin_gt.py. Agent C: roles + real evaluator_worker. Lead: integrate, dual review each wave |
 | Blockers | None (owner packet questions recorded in DECISIONS.md — proceeding on safe defaults, gates closed where decisions pend) |
 
 ## Wave state
@@ -17,7 +17,7 @@
 | Wave | State | Notes |
 |---|---|---|
 | 0 — Baseline/threat map/plan | DONE | WAVE0_RECON.md, WAVE_PLAN.md (+ §8 amendments), PLAN_REVIEW.md (APPROVED WITH REQUIRED CHANGES, all amendments applied) |
-| 1 — Participant app GT-free | IN PROGRESS | Agent A: db/db_gt/config*/http_stack/participant_app/staff_app/main-shim + tests. Agent B: workspace/execution/malpractice router splits + level_domain + runner env scrub. Lead: conftest, integration, review cycles, PR |
+| 1 — Participant app GT-free | DONE (commit 0682ceb; PR #71; 3 review iterations, both reviewers satisfied) | Agent A: db/db_gt/config*/http_stack/participant_app/staff_app/main-shim + tests. Agent B: workspace/execution/malpractice router splits + level_domain + runner env scrub. Lead: conftest, integration, review cycles, PR |
 | 2 — Staff/GT authoring separation | PENDING | Agent B: admin.py → admin_gt.py split, gt_author boundary |
 | 3 — Evaluator + DB roles | PENDING | Agent C: roles admin_api/evaluator_app/gt_reader/gt_author in dev_db.sh + ci_bootstrap_db.sh, real evaluator_worker.py, grant tests |
 | 4 — Frontend split + deployment | PENDING | Agent D (compose/systemd/scripts/gateway) + Agent E (two vite builds, artifact scan, CI) |
