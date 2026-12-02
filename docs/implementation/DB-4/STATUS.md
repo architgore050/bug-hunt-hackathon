@@ -30,8 +30,7 @@
 
 ## Blockers
 
-- Owner decisions pending (six questions in `DECISIONS.md`) — blocks Wave 3 activation and any login tenant-contract change; does NOT block Waves 0/2/4.
-- No disposable PostgreSQL server binaries in sandbox yet (install path under evaluation; tests that require real PG must not be claimed green without it).
+- Owner decisions pending (six questions in `DECISIONS.md`) — blocks Wave 3 activation and any login tenant-contract change; does NOT block Waves 0/2/4. (PG is no longer a blocker: real PostgreSQL 16.2 provisioned — see environment table.)
 
 ## Next action
 

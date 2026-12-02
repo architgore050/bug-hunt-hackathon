@@ -43,13 +43,18 @@ answered, the items they gate stay blocked as noted; independent work proceeds.
 
 ### D-2 (2026-12-03) — Interim deterministic event resolution (pending Q3)
 
-`_member()`-style membership lookups (levels.py:70, routers/workspace.py:70,
-workspace_submissions.py:79, auth.py:570 `/v1/me`, auto_submit.py:353) use unordered
-`LIMIT 1` today. Interim ruling (referenced by PLAN.md rev 2 §6; must appear in the PR
-description):
+`_member()`-style membership lookups historically used unordered `LIMIT 1`. Interim
+ruling (referenced by PLAN.md rev 2 §6 + EVENT_AUTHORITY_DESIGN.md §2; must appear in the
+PR description):
 
-- Interim behavior: deterministic `ORDER BY` (live event first, then newest event, then
-  `event_id`) before `LIMIT 1`, with tenant predicates preserved exactly as today.
+- Interim behavior: deterministic `ORDER BY (e.status='live') DESC, e.created_at DESC,
+  t.event_id, tm.team_id` before `LIMIT 1` at **nine sites**: levels.py:70,
+  routers/workspace.py:70, workspace_submissions.py:79, auth.py:570 (`/v1/me`),
+  app/workspace.py:501/572, submissions.py:154 (which also gains the missing tenant
+  predicate), challenges.py:27 (which also gains the joined tm⋈t⋈e form), and
+  auto_submit.py:353 (which filters by the stage's event). **ORDER BY and the noted
+  predicate additions only — every site's SELECT list is preserved verbatim**
+  (response shapes like `/v1/me`'s `team` row embed those lists verbatim).
 - Why: removes nondeterminism without changing the API contract for single-event
   participants (the overwhelmingly current case); a hard ambiguity error today would be an
   unapproved behavior change for any existing multi-event rows.
