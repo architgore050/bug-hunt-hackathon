@@ -62,7 +62,9 @@ Archit PR #93 adds:   0025_event_scoped_flow_uniqueness.sql          (upstream, 
 Devansh DB-4 adds:    0026_db4_constraint_hardening.sql              (this workstream)
 ```
 
-- `0026` objects are disjoint from both 0025 files; the repo's intentional
+- `0026` objects are DDL-disjoint from both 0025 files (its one grant-level touch on the
+  0025_level_ticket_results table is the F-D-06/07 drift remediation, DECISIONS D-5); the
+  repo's intentional
   duplicate-number convention (0005_*) makes the lexicographic glob order
   correctness-neutral here (verified migrate.sh mechanism — see MIGRATION_RUNBOOK.md).
 - DB-4 never edits 0003 or 0025_event_scoped_flow_uniqueness.sql.
@@ -80,3 +82,20 @@ Devansh DB-4 adds:    0026_db4_constraint_hardening.sql              (this works
 | execution_leases.worker_id values not in workers; execution_results.lease_id orphans | anti-join counts | Same |
 | duplicate lower(email) within tenant / cross-tenant; NULL tenant_id; case-debt | AUTH_EMAIL_BRIEF.md preflight SQL | Blocked behind Q1/Q2; index is the LAST artifact to land |
 | duplicate (event_id,user...) groups in the three participant tables | Archit's own 0025 pre-check | His migration's concern; DB-4 re-verifies on integration |
+
+## 6. ix_app_review_items_active_queue — EXPLAIN service-range record (Wave 4 evidence)
+
+Queue SQL (review.py:88 default `status IN ('open','claimed')` + :118 ORDER BY
+`priority, created_at, id` + :104 keyset tuple) — the index's key + predicate match exactly.
+Shapes recorded on the disposable PG (3200 synthetic queue rows; WAVE_LOG):
+
+| Query shape | Relation to the partial predicate | Observed plan |
+| --- | --- | --- |
+| (a) default queue (status IN ('open','claimed') + ORDER BY index key) | inside — the target | **Index Only Scan using ix_app_review_items_active_queue** |
+| (b) explicit `status = 'resolved'` (review.py:83-85) | outside ('resolved' ∉ predicate) | Seq Scan (by design) |
+| (c) `claimed_by = :u` stacked on the default status filter (review.py:89-95) | INSIDE — the default filter implies the predicate | Index Scan on the partial index + filter (usable) |
+| (d) admin counts: `status='open'` (admin.py:2716) / `status IN ('open','in_review')` (admin.py:3320) | 'open' implies the predicate; the in_review variant does not | planner-economics-dependent (Seq Scan at small scale; counts stay cheap either way) |
+
+The earlier WAVE_LOG/iteration-1 wording that called shape (c) "outside the predicate" was
+wrong (corrected in WAVE_LOG); the index serves the queue's default and claimed_by shapes —
+its design target — and (b)/(d-in_review) are deliberately outside.

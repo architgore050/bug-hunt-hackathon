@@ -93,3 +93,19 @@ None yet — owner packet goes out with the implementation PR (opening after thi
 review iterations) and the final report; no response exists as of 2026-12-03. No-response
 status is recorded per SPEC §2: ambiguous features stay behind explicit blockers; never
 guess an identity semantics change.
+
+### D-5 (2026-12-03) — Adjacent-finding remediation inside migration 0026 (recorded, owner-notified)
+
+During Wave-4 integration, `test_seed_reset_safety` failed on the DB-4 branch. Root cause is a
+**pre-existing defect on main, reproduced on a pristine main migration chain with no DB-4
+changes**: `0025_level_ticket_results.sql:36` (fork PR #67) granted `ALL` on
+`app.level_ticket_results` to `app_api`, violating the F-D-06/07 (DB-5) invariant the suite
+enforces (runtime role = DML only; TRUNCATE would bypass the trigger-based append-only ledger/
+workspace guards). Migration 0026 therefore carries a minimal REVOKE of
+TRUNCATE/REFERENCES/TRIGGER on that one table from app_api (gt_admin and scheduler keep ALL on
+app tables by the dev_db.sh grant policy). This is a remediation required by PLAN §7's own
+regression list (test_seed_reset_safety must be green), recorded here as an adjacent-finding
+fix rather than a silent scope absorption; the owner can move it to a separate follow-up if
+preferred. Second adjacent finding recorded in Wave 4: `seed.py --reset` deleted
+`app.challenge_versions` before `gt.gt_revisions` (latent until the new FK) — fixed by
+reordering the gt DELETE block before the app DELETE block (child-first within gt).

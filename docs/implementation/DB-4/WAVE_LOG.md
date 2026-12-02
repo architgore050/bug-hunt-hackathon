@@ -159,3 +159,100 @@ REVIEW_W0_ITER2_R2.md):
 - DB state note: the live bughunt_test accumulates seed rows when suites run (R2-iter1 obs);
   every recorded evidence run above was collected on a freshly re-provisioned DB
   (drop/create + dev_db.sh + migrate.sh).
+
+---
+
+## Wave 4 — Devansh-owned schema: migration 0026 + catalog/upgrade tests (IN PROGRESS)
+
+### Implementation (2 parallel code agents + orchestrator integration)
+
+- [W4-C] `backend/migrations/0026_db4_constraint_hardening.sql` (uncommitted until wave close):
+  preflight (4 fail-closed checks with counts) + pg_constraint-guarded adds of
+  fk_gt_revisions_challenge_version (RESTRICT), uq_gt_revisions_challenge_version_revision_no,
+  fk_execution_leases_worker (RESTRICT, nullable preserved), fk_execution_results_lease
+  (RESTRICT, nullable preserved); DROP INDEX gt.ix_gt_gt_revisions_challenge_version_id (F6);
+  partial ix_app_review_items_active_queue (priority, created_at, id) WHERE status IN
+  ('open','claimed'). Throwaway-DB transcript: 26 migrations apply; catalog verified;
+  idempotent re-run clean (NOTICEs only); fail-closed proof (dropped unique + one duplicate
+  pair → refusal with count, exit 3, no DDL applied).
+- [W4-D] `backend/tests/test_db4_catalog_integrity.py` (11 tests): catalog presence with
+  exact definitions (fail-on-pre-fix pre-0026 — proven 9 failed/2 passed on the 25-chain);
+  invalid-insert matrix (orphan/duplicate/lease-worker/result-lease reject; NULLs stay valid;
+  RESTRICT delete-block proof); schema_migrations bootstrap == migration dir listing; the
+  pre-DB-4 upgrade probe (throwaway DB, cutoff < 0026_*, dirty seed → migrate.sh fails closed
+  → repair → re-apply, continuity + five objects asserted; drop in finally). ci.yml: added to
+  the flow-and-workers shard. Post-0026 verification: 11 passed on a throwaway DB.
+
+### Orchestrator integration (uncovered by either agent — real defects found and fixed)
+
+1. **seed.py reset ordering defect exposed by the FK** (pre-existing latent bug; every test's
+   seeded_db fixture calls seed_main(reset=True)): the reset deleted app.challenge_versions
+   while gt.gt_revisions still referenced them → 214 ERRORs across suites. Fix: gt DELETEs
+   now run BEFORE app DELETEs (child-first order within gt preserved: aliases, locations,
+   test_cases, flags, revisions, bugs). No production path deletes challenge_versions
+   (grep: seed.py is the only DELETE site).
+2. **Pre-existing F-D-06/07 grant drift on main** (adjacent finding, recorded, remediated):
+   `0025_level_ticket_results.sql:36` (PR #67) granted ALL on app.level_ticket_results to
+   app_api — violating the DML-only invariant test_seed_reset_safety enforces; reproduced on a
+   PRISTINE main chain without DB-4 changes. Remediation in 0026: REVOKE TRUNCATE, REFERENCES,
+   TRIGGER ON app.level_ticket_results FROM app_api (policy: gt_admin/scheduler keep ALL per
+   dev_db.sh). This is required by PLAN §7's regression list (test_seed_reset_safety must be
+   green) — an adjacent-finding remediation, not a scope expansion; flagged to the owner.
+3. **EXPLAIN evidence (PLAN §5 F9)** on the disposable PG (3200 synthetic queue rows):
+   default queue shape (status IN ('open','claimed') + ORDER BY priority, created_at, id LIMIT)
+   → **Index Only Scan using ix_app_review_items_active_queue** (the index's target — serves
+   the queue); explicit-status shape (status='resolved') → Seq Scan (deliberately outside the
+   partial predicate; recorded). Synthetic rows cleaned up after evidence capture.
+
+### Evidence (fresh bughunt_test, full 26-migration chain, PG 16.2 @5434)
+
+- seed/grants: seed reset green; app_api TRUNCATE/REFERENCES/TRIGGER count = 0.
+- Full regression: 158 passed + 1 expected key-gate skip (flow/worker/auth/seed/gt-isolation
+  + DB-4 suites) and 151 passed (review/participant/admin/release/security/challenges/
+  submissions/fence/execution-queue/workspace) = **309 passed + 1 expected skip, 0 failures**.
+- Ruff clean. Migration runs under scripts/migrate.sh transactional/advisory-lock contract.
+
+### Review iterations (pending)
+
+### Wave 4 review iterations
+
+- **Iteration 1, R1** (REVIEW_W4_ITER1_R1.md): SATISFIED-WITH-NITS — 0 blocker / 0 major / 4
+  minors. Independently reproduced: fresh 26-migration bootstrap; idempotent re-runs; 11/11
+  catalog tests on a throwaway DB; seed --reset green; surgical proof of the gt-before-app
+  reorder; CI guard simulated 72/72 files referenced; no competing 0026 on origin/main.
+  Minors: docstring overclaim; stale "disjoint objects" claims; EXPLAIN matrix incomplete;
+  no PG17 observed (CI still not starting — recorded honestly; local evidence is PG 16.2).
+- **Iteration 1, R2** (REVIEW_W4_ITER1_R2.md): ACCEPT-WITH-MINOR-CHANGES — GO — 0 blocker /
+  0 major / 3 minors. Data-safety verified end to end (preflight fail-closed; NULL rows stay
+  valid; NO runtime path deletes workers/leases/challenge_versions — RESTRICT blocks nothing
+  live; cross-schema FK graph exactly one edge gt→app; grant REVOKE policy-conformant and
+  scoped; probe never touches bughunt_test; advisory locks per-database — no cross-DB
+  deadlock). Minors: hygiene-gate token in 0026 header; fixed probe-DB name (local
+  concurrency only); missing DECISIONS cross-ref for the REVOKE.
+- **Folds applied**: 0026 header reworded (no hygiene-gate token; the tracker item cited
+  without it); DECISIONS.md D-5 added (adjacent-finding remediation record — grant drift +
+  seed ordering) and 0026's comment now cites D-5; RUNBOOK/SCHEMA_MAP/PLAN "disjoint
+  objects" claims synced to "DDL-disjoint + the D-5 grant-level touch"; test docstring
+  fail-on-pre-fix contract reworded to the observed 9-failed/2-passed truth; EXPLAIN matrix
+  completed (claimed_by shape + both admin-count shapes captured — both deliberately outside
+  the partial predicate, Seq Scan, as designed and recorded).
+
+### Wave 4 iteration 2 + gate
+
+- **Iteration 2, R1** (REVIEW_W4_ITER2_R1.md): SATISFIED — 0/0/3 minors. Independently
+  reproduced the full 0026 lifecycle (fresh chain, five objects byte-exact, fail-closed probe,
+  seed reset, invalid-insert matrix). New finding: the earlier WAVE_LOG EXPLAIN note for the
+  claimed_by shape was WRONG — review.py stacks claimed_by ON TOP of the default status
+  filter, so that shape is INSIDE the partial predicate (R1 observed Index Scan on the
+  partial index + filter). Folded: SCHEMA_MAP §6 now records the corrected four-shape
+  service-range table.
+- **Iteration 2, R2** (REVIEW_W4_ITER2_R2.md): ACCEPT-WITH-MINOR-CHANGES — GO — 0/0/3
+  minors. Full reproduction on throwaway DBs incl. double seed reset over live FK rows; the
+  9-failed/2-passed docstring claim reproduced exactly. Minors: 0026 header disjoint claim
+  (folded — now "DDL-disjoint + D-5 grant touch"), test PG17 pinning wording (folded),
+  SCHEMA_MAP EXPLAIN annotation (folded), migrate.sh exit-code wording (migrate.sh exits 1;
+  inner psql exit 3 — recorded here).
+- **Gate result: PASSED — Wave 4 closed.** Remaining observation items (background, owner
+  notified): CI-on-postgres:17 unobserved while Actions are not starting; pre-existing red
+  source-hygiene gate on main (7 tracker-file references; this wave adds none after the
+  header reword).

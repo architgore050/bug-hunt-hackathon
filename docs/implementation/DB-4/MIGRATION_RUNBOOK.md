@@ -40,8 +40,10 @@ DO-block pre-check refuses to run over dirty data (0004/0005 convention).
      execution_leases.worker_id / execution_results.lease_id FKs, review_items status
      index; all guarded (pg_constraint / IF NOT EXISTS); RESTRICT/NO ACTION; nullability
      preserved.
-  - The two 0025_* files are disjoint from each other and from 0026; duplicate numbering
-    follows the repo's intentional 0005_* convention and is order-neutral.
+  - The two 0025_* files are DDL-disjoint from each other and from 0026; duplicate numbering
+    follows the repo's intentional 0005_* convention and is order-neutral. 0026 additionally
+    narrows a runtime-role GRANT on the one table 0025_level_ticket_results created (the
+    F-D-06/07 drift, DECISIONS D-5) — a grant-level touch, not a DDL collision.
 - Deploy order constraint (code ↔ schema):
   - Wave 2 query predicates are event-scoped in code FIRST — they are correct under both
     old and new participant keys (old keys reject second-event rows; new keys allow them;

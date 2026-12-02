@@ -139,6 +139,7 @@ jobs:
               tests/test_level_artifact_scoring.py
               tests/test_db4_transitional_premerge.py
               tests/test_db4_multi_event_isolation.py
+              tests/test_db4_catalog_integrity.py
           - group: v3.6-execution
             tests: >-
               tests/test_execution_judging.py tests/test_execution_practice.py

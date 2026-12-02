@@ -638,10 +638,24 @@ def main(reset: bool) -> None:
             ):
                 s.execute(text(stmt))
         # The reset now spans three transactions (privileged TRUNCATEs above,
-        # app DELETEs here, gt DELETEs below) instead of one: the privileged
+        # gt DELETEs here, app DELETEs below) instead of one: the privileged
         # statements must not run on the runtime roles, and the roles cannot
         # share a transaction. A crash mid-reset leaves a partially cleared
         # dev database; recovery is simply running --reset again.
+        # DB-4 (migration 0026): gt.gt_revisions now carries an ON DELETE
+        # RESTRICT FK to app.challenge_versions, so the gt rows must clear
+        # BEFORE the app rows they reference. Deleting gt first is also safe
+        # in the other direction: no app table carries an FK into gt.*.
+        with gt_session() as g:
+            for stmt in (
+                "DELETE FROM gt.gt_aliases",
+                "DELETE FROM gt.gt_locations",
+                "DELETE FROM gt.gt_test_cases",
+                "DELETE FROM gt.gt_flags",
+                "DELETE FROM gt.gt_revisions",
+                "DELETE FROM gt.gt_bugs",
+            ):
+                g.execute(text(stmt))
         with app_session() as s:
             for stmt in (
                 "DELETE FROM app.execution_workers",
@@ -697,16 +711,6 @@ def main(reset: bool) -> None:
                 "DELETE FROM app.tenants",
             ):
                 s.execute(text(stmt))
-        with gt_session() as g:
-            for stmt in (
-                "DELETE FROM gt.gt_aliases",
-                "DELETE FROM gt.gt_locations",
-                "DELETE FROM gt.gt_test_cases",
-                "DELETE FROM gt.gt_bugs",
-                "DELETE FROM gt.gt_flags",
-                "DELETE FROM gt.gt_revisions",
-            ):
-                g.execute(text(stmt))
         print("existing data cleared")
 
     now = datetime.now(UTC)
