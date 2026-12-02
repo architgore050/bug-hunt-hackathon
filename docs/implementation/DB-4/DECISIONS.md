@@ -1,0 +1,90 @@
+# DB-4 DECISIONS
+
+Decision register. "Owner" = Devansh (repo owner). "Orchestrator" = the DB-4 lead
+implementation orchestrator acting within approved scope (interim rulings only; anything
+behavior-defining is recorded as interim with an explicit upgrade path, and is surfaced in
+the PR description). Recommended defaults come from `SPEC.md` §2/§10.
+
+## Owner clarification packet (recorded 2026-12-03; delivered with the implementation PR — not yet sent)
+
+Status: **PENDING — the packet goes out with the Wave 0/1 implementation PR (opens after this
+wave's two review iterations) and with the final report to the owner; it has NOT been sent yet
+as of this writing.** Work continued per SPEC §2 rules. These six questions with recommended
+answers are in the implementation PR description and in the final report to the owner. Until
+answered, the items they gate stay blocked as noted; independent work proceeds.
+
+| # | Question | Recommended default | Status | Gates |
+| --- | --- | --- | --- | --- |
+| Q1 | Email identity: globally unique, or unique within a tenant? | Tenant-local ONLY if login gains a safe tenant-resolution mechanism (slug, never a raw unauthenticated UUID) | PENDING | Wave 3 activation: the `(tenant_id, lower(email))` unique index and any login contract change |
+| Q2 | If tenant-local, what does a user enter/select at login? | Stable tenant slug/code (`app.tenants.slug`, unique today — `0001_init.sql:56-59`), resolved server-side | PENDING | Same as Q1 |
+| Q3 | Can one participant hold memberships in multiple events at once? | Yes (historical/multi-event support retained); explicit active-event selection with validated membership; never arbitrary `LIMIT 1` | PENDING | Final event-selection contract; see D-2 interim |
+| Q4 | Confirm Archit remains owner of the migration-0003 event-ID uniqueness DDL | Preserve the existing TODO §6 assignment | PENDING (evidence supports preserving; see ARCHIT_STATUS.md) | Any reassignment/absorption of his migration |
+| Q5 | Block worker deletion while lease/result history references it? | RESTRICT/NO ACTION; retain evidence; keep nullable refs nullable where lifecycle requires | PENDING (recommended default assumed for the migration draft; see D-3) | Final delete semantics in migration 0026 |
+| Q6 | Add adjacent `challenge_commands.created_by` FK to DB-4 or track separately? | Track separately unless owner includes it | PENDING | Nothing in DB-4; recorded as adjacent finding in SOURCE_MATRIX.md |
+
+## Orchestrator interim rulings (within approved scope, dated)
+
+### D-1 (2026-12-03) — DB-4 execution-plane scope ruling from verified catalog evidence
+
+`SOURCE_MATRIX.md` (Wave-0 discovery, verified line-by-line against
+`backend/migrations/0019_execution_tables.sql`):
+
+- `execution_jobs.team_id` FK to `app.teams(id)` **already exists** (0019:140) — DB-4
+  will NOT add it again.
+- `execution_jobs.worker_id` is a **phantom column** — it does not exist in the schema and
+  no code reads it — DB-4 will NOT invent it.
+- Genuinely missing and in scope: `execution_leases.worker_id` FK (0019:184, TEXT
+  nullable — see D-4 typing note) and `execution_results.lease_id` FK (0019:202, UUID
+  nullable).
+- Also genuinely missing per TODO §4: `gt.gt_revisions` FK to `app.challenge_versions(id)`
+  and UNIQUE `(challenge_version_id, revision_no)`; a useful `app.review_items.status`
+  index (none exists today; only `ix_app_review_items_submission_id`, 0001:563).
+- `challenge_commands.created_by` FK: NOT DB-4 scope absent owner answer (Q6).
+
+### D-2 (2026-12-03) — Interim deterministic event resolution (pending Q3)
+
+`_member()`-style membership lookups (levels.py:70, routers/workspace.py:70,
+workspace_submissions.py:79, auth.py:570 `/v1/me`, auto_submit.py:353) use unordered
+`LIMIT 1` today. Interim ruling (referenced by PLAN.md rev 2 §6; must appear in the PR
+description):
+
+- Interim behavior: deterministic `ORDER BY` (live event first, then newest event, then
+  `event_id`) before `LIMIT 1`, with tenant predicates preserved exactly as today.
+- Why: removes nondeterminism without changing the API contract for single-event
+  participants (the overwhelmingly current case); a hard ambiguity error today would be an
+  unapproved behavior change for any existing multi-event rows.
+- Residual risk (accepted, documented): a genuinely multi-event user is still served one
+  deterministically-chosen live event rather than an explicitly selected one — the
+  wrong-event-silent risk is reduced from "arbitrary" to "deterministic", not eliminated.
+- Upgrade path (on Q3 answer): explicit active-event selection contract (validated
+  membership + tenant check, intentional ambiguity error rather than silent pick), or an
+  owner-approved at-most-one-active-membership constraint. The deterministic ORDER BY
+  remains correct input for either.
+
+### D-3 (2026-12-03) — Migration filename and single-file scope
+
+Devansh-owned schema work lands as one forward migration:
+`backend/migrations/0026_db4_constraint_hardening.sql` (next number after live-tree
+`0025_level_ticket_results.sql`; the repo's intentional duplicate-number convention makes
+a future collision with Archit's `0025_event_scoped_flow_uniqueness.sql` harmless —
+disjoint objects, lexicographic glob application). Contents: gt_revisions FK +
+(challenge_version_id, revision_no) unique (with duplicate/orphan preflight), the two
+verified-missing execution FKs (RESTRICT/NO ACTION, nullability preserved), and the
+review_items status index. Everything idempotent (`pg_constraint` guards / IF NOT EXISTS)
+with a fail-closed duplicate pre-check per the 0004/0005 convention.
+
+### D-4 (2026-12-03, resolved 2026-12-03) — execution_leases.worker_id FK typing
+
+`execution_workers` primary key is `worker_id TEXT` (0019:10) and `execution_leases.worker_id`
+is TEXT nullable (0019:184): types match directly, so migration 0026 adds
+`fk_execution_leases_worker FOREIGN KEY (worker_id) REFERENCES app.execution_workers(worker_id)
+ON DELETE RESTRICT` with the column left nullable. No coercion, no column rewrites.
+`execution_results.lease_id` (UUID, 0019:202) references `execution_leases(lease_id)`
+(UUID PK, 0019:180) — types match likewise.
+
+## Answer log
+
+None yet — owner packet goes out with the implementation PR (opening after this wave's
+review iterations) and the final report; no response exists as of 2026-12-03. No-response
+status is recorded per SPEC §2: ambiguous features stay behind explicit blockers; never
+guess an identity semantics change.
