@@ -71,7 +71,7 @@ class BugIn(BaseModel):
 
 @router.post("/admin/challenges/{challenge_id}/ground-truth/bugs", status_code=201)
 def add_bug(challenge_id: str, body: BugIn, request: Request, p: Principal = Depends(step_up_verified)):
-    """Writes ground truth via the gt_admin role only (DAT-03)."""
+    """Writes ground truth via the process-isolated GT authoring identity (Wave 3: gt_author) only (DAT-03)."""
     # REM-008: validate every location against the challenge's uploaded files.
     # The file must exist in app.challenge_files and the line range must fit
     # inside its line_count. We compute a canonical anchor_hash for each

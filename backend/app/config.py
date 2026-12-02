@@ -319,7 +319,10 @@ _DEV_ONLY_SENTINELS = {
 # (postgres:5432 in docker-compose.yml), so the credential itself is checked:
 # parsed and percent-decoded out of the URL, on any host and port. An
 # unparseable URL falls back to a raw substring match.
-_DEV_DB_ROLE_PASSWORDS = {"app_api_dev", "gt_admin_dev"}
+# W23-R1-b M2: every runtime role's dev password is a production sentinel —
+# a production boot on ANY of them (participant, staff, evaluator, either GT
+# identity) is refused.
+_DEV_DB_ROLE_PASSWORDS = {"app_api_dev", "gt_admin_dev", "admin_api_dev", "evaluator_app_dev", "gt_reader_dev", "gt_author_dev"}
 _DEV_DB_URL_FIELDS = ("database_url_app",)
 # Dev-default GT DSN (pre-split Settings default) — sentinel for the
 # process-specific GT settings (validate_gt_dsn_for_production).
@@ -416,6 +419,31 @@ def validate_combined_app_production_config() -> list[str]:
             "the merged layout with EVALUATOR_SPLIT=1 (removed in Wave 4)."
         )
     return violations
+
+
+def validate_app_dsn_for_production(url: str, *, process_name: str) -> list[str]:
+    """Fail-closed production checks for a process-specific app DSN (W23-R1-a
+    MAJOR M1 / W23-R1-b M2): same sentinel logic as the GT side. Pure function
+    taking the URL as an argument."""
+    violations: list[str] = []
+    if settings.environment != "production":
+        return violations
+    if url == _DEV_ONLY_SENTINELS["database_url_app"]:
+        violations.append(f"{process_name}: database_url_app is still the dev-only default; override it for production.")
+    credential = _url_credential(url)
+    if credential in _DEV_DB_ROLE_PASSWORDS or any(f":{p}@" in url for p in _DEV_DB_ROLE_PASSWORDS):
+        violations.append(
+            f"{process_name}: database_url_app still uses a dev-only database role password; override it for production."
+        )
+    return violations
+
+
+def _dsn_role(url: str) -> str:
+    """Return the username/role of a DSN, or '' when unparseable."""
+    try:
+        return urlsplit(url).username or ""
+    except ValueError:
+        return ""
 
 
 def validate_gt_dsn_for_production(url: str, *, process_name: str) -> list[str]:

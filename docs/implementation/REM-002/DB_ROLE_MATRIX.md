@@ -34,7 +34,7 @@ Traced from every SQL statement reachable in the worker process: the job handler
 **DELETE only (exactly one traced statement — the REM-011 award-claim release on review rejection, evaluator.py):**
 `award_claims`
 
-**Deliberately NOT granted** (organizer/participant-side writes reachable only through other identities): `challenge_commands`, `toolchain_profiles`, `execution_workers`, `advisory_provider_registry` (staff routes via `admin_api`); `workspace_snapshots`, `workspace_revisions`, `workspace_receipts`, `drafts`, `level_drafts`, `users`, … (participant routes via `app_api`); every `gt.*` table.
+**Deliberately NOT granted** (organizer/participant-side writes reachable only through other identities): `challenge_commands`, `toolchain_profiles`, `execution_workers`, `advisory_provider_registry` (currently written by NO active path — `execution/advisory.py::register_provider` has no callers today; any future staff route runs as `admin_api` and needs an explicit grant review); `workspace_snapshots`, `workspace_revisions`, `workspace_receipts`, `drafts`, `level_drafts`, `users`, … (participant routes via `app_api`); every `gt.*` table.
 
 A migration that adds a write-set table must extend the explicit INSERT/UPDATE list in BOTH bootstrap scripts (plus this file and `test_db_role_grants.py`) — the default privileges only carry SELECT forward.
 

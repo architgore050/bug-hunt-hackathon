@@ -164,10 +164,12 @@ def test_gt_reader_can_select_evaluator_tables(_test_db, table):
     ],
 )
 def test_gt_reader_cannot_write(_test_db, write_sql):
+    # The connection context manager wraps the whole block in a transaction;
+    # after the expected InsufficientPrivilege the connection is aborted, so
+    # the old conn.rollback() line inside the raises-block was unreachable.
     with psycopg.connect(_GT_READER_DSN) as conn, conn.cursor() as cur:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute(write_sql)
-            conn.rollback()
 
 
 @pytest.mark.parametrize("table", ["gt_test_cases", "gt_revisions"])

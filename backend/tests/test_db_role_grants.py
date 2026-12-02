@@ -59,7 +59,7 @@ EVALUATOR_INSERT_UPDATE = {
     "execution_jobs",
     "execution_leases",
     "execution_capacity_state",
-    "execution_sessions",
+    "submission_artifacts",
 }
 # INSERT-only: append-only tables (row triggers or design forbid UPDATE; the
 # evaluator only appends - corrections are reversal rows).
@@ -77,11 +77,15 @@ EVALUATOR_INSERT_ONLY = {
     "judging_passes",
     "judging_verdicts",
 }
-# UPDATE-only: no worker INSERT path exists (participant/staff routes own the
-# inserts); stages/teams need UPDATE for the SELECT ... FOR UPDATE row locks.
+# UPDATE-only: no worker INSERT path exists for these (participant/staff
+# routes own the inserts); stages/teams need UPDATE for the SELECT ... FOR
+# UPDATE row locks. submission_artifacts is INSERT+UPDATE (W23-R1-a B1 /
+# W23-R1-b M1): the L3/L4 auto-submit leader path INSERTs it
+# (worker.py:156 -> auto_submit.py:157 -> level_domain.py:149).
+# execution_sessions is deliberately ABSENT everywhere: sessions are admitted
+# via the HTTP route only (routers/execution.py) — canary-probed below.
 EVALUATOR_UPDATE_ONLY = {
     "workspace_state",
-    "submission_artifacts",
     "stages",
     "teams",
     "advisory_jobs",
@@ -380,6 +384,23 @@ def test_evaluator_app_has_no_gt_schema_access_at_all(_test_db):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute("SELECT count(*) FROM gt.gt_bugs")
         assert not cur.execute("SELECT has_schema_privilege('gt', 'USAGE')").fetchone()[0]
+
+
+def test_new_app_roles_have_schema_usage(_test_db):
+    """W23-R1-b B1: admin_api and evaluator_app MUST hold USAGE on schema app
+    (without it every app-table statement fails; the Wave 3 first cut missed
+    it and every behavioral probe would have failed in CI)."""
+    for dsn in (ADMIN_API_DSN, EVALUATOR_APP_DSN):
+        with psycopg.connect(dsn) as conn, conn.cursor() as cur:
+            assert cur.execute("SELECT has_schema_privilege('app', 'USAGE')").fetchone()[0], dsn
+
+
+def test_evaluator_app_cannot_insert_execution_sessions(_test_db):
+    """W23-R1-a m1 canary: execution_sessions is admitted via the HTTP route
+    only (routers/execution.py) — the evaluator must NOT be able to INSERT it."""
+    with psycopg.connect(EVALUATOR_APP_DSN) as conn, conn.cursor() as cur:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute("INSERT INTO app.execution_sessions SELECT * FROM app.execution_sessions WHERE false")
 
 
 def test_evaluator_app_can_audit_write_and_rollback(_test_db):

@@ -105,7 +105,7 @@ DB="$DB" PGHOST="$PGHOST" PGPORT="$PGPORT" PGUSER="$PGUSER" PGPASSWORD="${PGPASS
   bash "$REPO_ROOT/scripts/migrate.sh"
 
 $PSQL -d "$DB" -v ON_ERROR_STOP=1 -f - <<'SQL'
-GRANT USAGE ON SCHEMA app TO app_api, gt_admin, scheduler;
+GRANT USAGE ON SCHEMA app TO app_api, gt_admin, scheduler, admin_api, evaluator_app;
 GRANT CREATE ON SCHEMA app TO gt_admin;
 ALTER ROLE app_api SET search_path = app;
 ALTER ROLE gt_admin SET search_path = app, gt;
@@ -182,8 +182,11 @@ GRANT INSERT, UPDATE ON TABLE
   app.submissions, app.review_items, app.submission_scores, app.jobs,
   app.outbox_events, app.participant_pointers, app.participant_progress,
   app.artifact_manifests, app.execution_jobs, app.execution_leases,
-  app.execution_capacity_state, app.execution_sessions
+  app.execution_capacity_state, app.submission_artifacts
   TO evaluator_app;
+-- execution_sessions is deliberately NOT granted: sessions are admitted via
+-- the HTTP route only (routers/execution.py) — the worker never INSERTs them
+-- (W23-R1-a MINOR m1 over-privilege removal).
 GRANT INSERT ON TABLE
   app.score_ledger_entries, app.award_claims, app.submission_flag_results,
   app.leaderboard_snapshots, app.artifact_objects, app.artifact_materializations,
@@ -231,7 +234,10 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT, INSERT, UPDATE, DELETE ON T
 ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO admin_api;
 ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO evaluator_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT USAGE, SELECT ON SEQUENCES TO evaluator_app;
-ALTER DEFAULT PRIVILEGES IN SCHEMA gt GRANT SELECT, INSERT, UPDATE ON TABLES TO gt_author;
+-- W23-R1-a MINOR m2: gt_author deliberately gets NO default privileges on
+-- future gt tables (unlike gt_admin's legacy auto-grant): a new gt table must
+-- go through an explicit grant review, so the authoring surface cannot
+-- silently expand.
 ALTER DEFAULT PRIVILEGES IN SCHEMA audit GRANT INSERT, SELECT ON TABLES TO admin_api, evaluator_app, gt_author;
 ALTER DEFAULT PRIVILEGES IN SCHEMA audit GRANT USAGE, SELECT ON SEQUENCES TO admin_api, evaluator_app, gt_author;
 SQL

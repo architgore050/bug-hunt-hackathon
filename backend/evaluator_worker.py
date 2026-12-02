@@ -28,7 +28,7 @@ from __future__ import annotations
 import logging
 
 from app import db
-from app.config import validate_gt_dsn_for_production
+from app.config import validate_app_dsn_for_production, validate_gt_dsn_for_production
 from app.config_evaluator import get_evaluator_settings
 from app.db_gt import get_gt_engine, init_gt_engine
 
@@ -64,6 +64,26 @@ def main() -> None:
     if gt_violations:
         raise SystemExit(
             "Refusing to start the evaluator worker with an insecure GT configuration: " + "; ".join(gt_violations)
+        )
+    # W23-R1-a MAJOR M1: identity PINNING. A wrong-but-present DSN (e.g. the
+    # broad app_api or gt_admin credentials) must not boot silently — the
+    # evaluator process is only ever evaluator_app + gt_reader (spec section
+    # 4.6: least privilege, derived from the actual SQL, proven by the grant
+    # tests). Names only, never values, in the error.
+    app_violations = validate_app_dsn_for_production(app_url, process_name=PROCESS_NAME)
+    if app_violations:
+        raise SystemExit(
+            "Refusing to start the evaluator worker with an insecure app configuration: " + "; ".join(app_violations)
+        )
+    from app.config import _dsn_role
+
+    _expected = {"app": "evaluator_app", "gt": "gt_reader"}
+    _actual = {"app": _dsn_role(app_url), "gt": _dsn_role(gt_url)}
+    _wrong = [side for side, role in _expected.items() if _actual[side] != role]
+    if _wrong:
+        raise SystemExit(
+            "Evaluator identity pinning failed: "
+            + "; ".join(f"{side} DSN must use the {role} role (got {_actual[side] or 'an unparseable DSN'})" for side, role in _expected.items() if side in _wrong)
         )
     # Both engines are initialized BEFORE the loop so a bad credential fails
     # at boot, not per job. init_app_engine rebinds the module-global app

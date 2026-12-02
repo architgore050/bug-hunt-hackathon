@@ -96,9 +96,18 @@ def init_app_engine(url: str, application_name: str) -> None:
     if _app_engine_explicit:
         log.debug("app engine already explicitly initialized for this process; ignoring re-init")
         return
+    previous_engine = app_engine
     app_engine = _make_engine(url, application_name)
     AppSession = sessionmaker(bind=app_engine, expire_on_commit=False, autoflush=False)
     _app_engine_explicit = True
+    # W23-R1-b minor: dispose the replaced import-time engine so its (idle)
+    # pool cannot linger for the process lifetime. dispose() closes pooled
+    # connections without invalidating in-flight ones held by other threads.
+    if previous_engine is not None and previous_engine is not app_engine:
+        try:
+            previous_engine.dispose()
+        except Exception:  # pragma: no cover - disposal must never block boot
+            log.warning("failed to dispose the replaced default app engine", exc_info=True)
 
 
 @contextmanager
