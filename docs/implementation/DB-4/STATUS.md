@@ -4,7 +4,7 @@
 **Base SHA:** `22dadfe4fd9a2ca800b582867abd5ff6a0bf1f81` (fork `devansh1012007/bug-hunt-hackathon` `main`, recorded at clone time 2026-12-03)
 **Base + carried docs commit:** `1473612` (docs(todo): assign remaining DB-4 work to Devansh; preserve Archit ownership — cherry-picked from `spec/db-4-event-scoped-state` @ `aeed7a7`; carries PR #69's TODO ownership wording)
 **Working tree:** clean unless WAVE_LOG says otherwise
-**PR:** not yet opened (Wave 0/1 gate: reviewed plan + baseline + owner-decision packet). Will be the single long-lived implementation PR targeting `main` on the fork.
+**PR:** #70 OPEN — https://github.com/devansh1012007/bug-hunt-hackathon/pull/70 (single long-lived implementation PR, living; updated after every wave).
 
 ## Environment / dependencies
 
@@ -13,7 +13,7 @@
 | git 2.47.3 | available |
 | gh CLI 2.63.2 | installed in `/tmp/gh-install/gh` (symlinked `/usr/local/bin/gh`), authed as `devansh1012007` via env token |
 | Python 3.12.16 + pip | available (`/home/z/.venv`) |
-| PostgreSQL server binaries (psql/initdb/pg_ctl) | NOT installed in this sandbox; `pg_config` exists. Catalog/constraint tests need a disposable PostgreSQL; see MIGRATION_RUNBOOK + STATUS blockers before claiming any DB test result. |
+| PostgreSQL 16.2 (pgserver pip bundle) | **PROVISIONED (Wave 1)**: binaries at `/home/z/my-project/tools/pg17/bin` (PG_BIN discovery path of dev_db.sh/migrate.sh); dev cluster on 127.0.0.1:5434 (trust auth, pgadmin) with DBs `bughunt` + `bughunt_test`; full 25-file migration chain applied to both. NOTE: local PG is 16.2, CI uses postgres:17 — environment delta recorded; CI remains executor of record. |
 | Docker | unavailable |
 
 ## Remote state snapshot (2026-12-03, recorded before any DB-4 edit)
@@ -26,7 +26,7 @@
 
 ## Current wave
 
-- Wave 0 (baseline, ownership, data-risk inventory) — in progress.
+- Wave 1 (Archit coordination + owner packet + event-authority design + PG track) — in progress; Wave 0 CLOSED (docs commit `bc94980`, PR #70 OPEN).
 
 ## Blockers
 

@@ -82,3 +82,15 @@ REVIEW_W0_ITER2_R2.md):
   implementation PR targeting `main` (URL in STATUS.md).
 - CI: checked as background; state recorded below per wave when observed.
 
+
+---
+
+## Wave 1 — coordination contract, decision packet, event-authority design, PG track (IN PROGRESS)
+
+- Owner packet: recorded in DECISIONS.md (not yet delivered — goes with PR #70 body + final report; PR #70 body carries the six questions).
+- Archit re-check 2026-12-03: upstream PR #93 still OPEN, head `281b8a6117`, updated 2026-12-02T15:35:04Z — unchanged; ARCHIT_STATUS.md remains valid.
+- PostgreSQL provisioned (real binaries): `pip install pgserver` (PG 16.2) → `/home/z/my-project/tools/pg17/bin` (the dev_db.sh PG_BIN discovery path) → `scripts/dev_db.sh` booted the dev cluster on 127.0.0.1:5434 (trust auth; roles pgadmin/app_api/gt_admin/scheduler; DBs `bughunt` + `bughunt_test`), `scripts/migrate.sh` applied the full 25-file chain to both.
+- Catalog baseline verified against the LIVE catalog (matching SOURCE_MATRIX exactly): participant_pointers UNIQUE(user_id); participant_progress UNIQUE(user_id, level_no); level_drafts UNIQUE(author_id, level_no); users `ix_app_users_email UNIQUE(email)`; review_items only `ix_app_review_items_submission_id`; gt_revisions only PK + ix_gt_gt_revisions_challenge_version_id; execution_leases only job_id FK/unique; execution_results only job_id FK/unique.
+- Baseline tests on real PG (CI_PREPARED_DB=1, PGPORT=5434): flow suite (`test_flow_gates/submissions/auto_submit/repo_lock/uploads`) = **53 passed**; auth/worker/review/participant set (`test_auth`, `test_auth_http_lifecycle`, `test_worker_flow`, `test_worker_auto_submit`, `test_review_claim_release`, `test_participant_public_state`) = **85 passed**. No failures at baseline. (Env delta: local PG 16.2 vs CI postgres:17.)
+- `EVENT_AUTHORITY_DESIGN.md` written: the Wave-2 coding contract (flow.py signature table, caller threading obligations, D-2 interim form at the five sites, transitional mitigations, no-change list).
+- PR #70 CI at last look: no checks reported yet (docs-only commit; background).
