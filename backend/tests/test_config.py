@@ -169,14 +169,20 @@ def test_settings_have_no_gt_or_admin_fields():
 
 
 def test_production_shim_refuses_to_boot_without_evaluator_split(monkeypatch):
-    """Today's semantics, preserved for the transitional shim: production
-    without the EVALUATOR_SPLIT acknowledgment is a violation."""
+    """Today's semantics, preserved for the transitional shim only: production
+    without the EVALUATOR_SPLIT acknowledgment is a violation of the COMBINED
+    gate (W1 review MAJOR-1: the acknowledgment moved from
+    validate_production_config to validate_combined_app_production_config so
+    the isolated participant/staff factories can boot in production)."""
     _clean_production_settings(monkeypatch)
     monkeypatch.delenv("EVALUATOR_SPLIT", raising=False)
 
-    violations = config.validate_production_config()
+    combined = config.validate_combined_app_production_config()
+    isolated = config.validate_production_config()
 
-    assert any("EVALUATOR_SPLIT=1" in v for v in violations), violations
+    assert any("EVALUATOR_SPLIT" in v for v in combined), combined
+    # The isolated factories' gate must NOT carry the acknowledgment at all.
+    assert not any("EVALUATOR_SPLIT" in v for v in isolated), isolated
 
 
 @pytest.mark.parametrize("value", ["1", "true", "yes", "on"])
@@ -186,7 +192,7 @@ def test_production_shim_accepts_evaluator_split_acknowledgment(monkeypatch, val
     _clean_production_settings(monkeypatch)
     monkeypatch.setenv("EVALUATOR_SPLIT", value)
 
-    violations = config.validate_production_config()
+    violations = config.validate_combined_app_production_config()
 
     assert not any("EVALUATOR_SPLIT" in v for v in violations), violations
 

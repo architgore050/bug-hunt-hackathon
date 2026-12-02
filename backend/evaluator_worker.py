@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Evaluator/GT process entry point (REM-002 evaluator split).
+"""Evaluator worker entry point (REM-002).
 
-This is the ONLY process (besides the dev seed) that materializes the gt
-engine and reads the ``gt`` schema. It runs the durable job queue, whose
-evaluator handlers own ground-truth access; the participant API process holds
-no gt credential and never constructs a gt engine.
+WAVE 1 STATUS — HONEST: this module is still a thin alias for ``worker.main``
+(the durable job loop). A real distinct evaluator process with its own
+``evaluator_app`` app-schema identity and read-only ``gt_reader`` GT identity
+lands in Wave 3; until then deployments start ``worker.py`` directly, which
+holds BOTH the app and GT credentials (transitional, tracked in
+docs/implementation/REM-002/). The participant API process itself holds no GT
+credential as of Wave 1 (app.participant_app).
 
 Run with:  python evaluator_worker.py   (see scripts/run_dev.sh)
 """

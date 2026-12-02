@@ -26,7 +26,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 
-from .config import settings, validate_production_config
+from .config import settings, validate_gt_dsn_for_production, validate_production_config
 from .config_staff import StaffSettings, get_staff_settings
 from .db_gt import init_gt_engine
 from .deps import validate_uuid_path_params
@@ -99,6 +99,11 @@ async def lifespan(app: FastAPI):
     # REM-002: the gt engine is initialized EXPLICITLY by this process's
     # entrypoint (idempotent). Without a configured GT URL the app still
     # serves its non-GT routes; gt-dependent routes raise at call time.
+    gt_violations = validate_gt_dsn_for_production(get_staff_settings().database_url_gt, process_name="staff-api")
+    if gt_violations:
+        for v in gt_violations:
+            log.critical("startup config violation: %s", v)
+        raise RuntimeError("Refusing to start the staff API with an insecure GT configuration: " + "; ".join(gt_violations))
     if init_staff_gt_engine(application_name="bughunt-staff-api"):
         log.info("gt engine initialized for the staff API (application_name=bughunt-staff-api)")
     else:
@@ -124,8 +129,17 @@ def create_staff_app(staff_settings: StaffSettings | None = None) -> FastAPI:
             for v in violations:
                 log.critical("startup config violation: %s", v)
             raise RuntimeError("Refusing to start in production with insecure configuration: " + "; ".join(violations))
+        effective_gt_url = staff_settings.database_url_gt if staff_settings is not None else None
+        gt_violations = validate_gt_dsn_for_production(
+            effective_gt_url if effective_gt_url is not None else get_staff_settings().database_url_gt,
+            process_name="staff-api",
+        )
+        if gt_violations:
+            for v in gt_violations:
+                log.critical("startup config violation: %s", v)
+            raise RuntimeError("Refusing to start the staff API with an insecure GT configuration: " + "; ".join(gt_violations))
         if init_staff_gt_engine(
-            staff_settings.database_url_gt if staff_settings is not None else None,
+            effective_gt_url,
             application_name="bughunt-staff-api",
         ):
             log.info("gt engine initialized for the staff API (application_name=bughunt-staff-api)")

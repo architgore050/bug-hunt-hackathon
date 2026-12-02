@@ -60,3 +60,5 @@ curl -s http://127.0.0.1:8101/health | head -c 400; echo
 echo "Participant API:    http://127.0.0.1:8100  (no GT credential; fails closed if one is set)"
 echo "Staff/admin API:    http://127.0.0.1:8101  (holds the GT authoring URL; logs/staff-api.log)"
 echo "Evaluator worker:   worker.py  (GT reader inside job handlers; logs/worker.log)"
+echo "E2E journey against this split stack:"
+echo "  python scripts/e2e_journey.py --base http://127.0.0.1:8100 --staff-base http://127.0.0.1:8101"

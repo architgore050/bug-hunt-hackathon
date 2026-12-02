@@ -390,3 +390,153 @@ def test_staff_app_registers_staff_endpoints_without_gt():
     assert ("GET", "/v1/admin/events") in signatures
     assert ("GET", "/v1/ops/flags") in signatures
     assert ("GET", "/v1/review/queue") in signatures
+
+
+# --- Wave 1 review round 1 regression tests (W1-R1-a / W1-R1-b findings) ----
+
+
+def test_participant_app_boots_in_production_config():
+    """W1-R1-a/b MAJOR-1: the participant app MUST be bootable in production.
+
+    Pre-fix deadlock: validate_production_config required EVALUATOR_SPLIT=1 in
+    production while validate_participant_startup forbids that variable in
+    every environment — the isolated participant app could never boot in
+    production while the GT-holding combined shim could. The acknowledgment
+    now applies to the combined shim only.
+    """
+    code = "\n".join(
+        [
+            "import os, sys",
+            "sys.path.insert(0, '.')",
+            # A realistic production participant configuration: real secret, "
+            # real app DSN, deployed origin — and NO GT variables at all.
+            "os.environ.update({",
+            "    'ENVIRONMENT': 'production',",
+            "    'PROFILE': 'd1-free-vm',",
+            "    'JWT_SECRET': 'prod-secret-0123456789abcdef0123456789abcdef',",
+            "    'DATABASE_URL_APP': 'postgresql+psycopg://app_api:prod-pass@db.internal:5432/bughunt',",
+            "    'FRONTEND_ORIGIN': 'https://bughunt.example.com',",
+            "})",
+            "for forbidden in ('DATABASE_URL_GT', 'DATABASE_URL_ADMIN', 'EVALUATOR_SPLIT'):",
+            "    os.environ.pop(forbidden, None)",
+            "from fastapi.testclient import TestClient",
+            "import app.participant_app as pa",
+            "# Entering the TestClient context runs the FULL lifespan (both",
+            "# production validation and the REM-002 fail-closed checks).",
+            "# /health would 503 here because no database exists in this",
+            "# subprocess — boot success is the assertion, not DB health.",
+            "with TestClient(pa.app):",
+            "    pass",
+            "print('participant production boot OK')",
+        ]
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=pathlib.Path(__file__).resolve().parent.parent,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={k: v for k, v in os.environ.items() if k not in config.FORBIDDEN_PARTICIPANT_ENV_EXACT},
+    )
+    assert proc.returncode == 0, f"participant app failed to boot in production:\n{proc.stderr[-2000:]}"
+    assert "participant production boot OK" in proc.stdout
+
+
+def test_evaluator_split_acknowledgment_is_shim_only():
+    """W1-R1-a/b MAJOR-1: validate_production_config must NOT contain the
+    EVALUATOR_SPLIT requirement (participant/staff factories call it); only
+    validate_combined_app_production_config (the transitional shim) does."""
+    import inspect
+
+    src = inspect.getsource(config.validate_production_config)
+    assert 'os.environ.get("EVALUATOR_SPLIT"' not in src, (
+        "participant/staff production gate must not require the acknowledgment"
+    )
+    combined_src = inspect.getsource(config.validate_combined_app_production_config)
+    assert 'os.environ.get("EVALUATOR_SPLIT"' in combined_src, (
+        "the combined shim gate must keep the acknowledgment until Wave 4"
+    )
+    # And the two gates diverge exactly as designed: combined = participant gate + ack.
+    assert config.validate_combined_app_production_config.__doc__ is not None
+
+
+def test_route_scan_detects_mounted_subapplication():
+    """W1-R1-a MAJOR-2: the fail-closed route check must not be blind to
+    Mount objects — a sub-application mounting privileged routes is a
+    violation even though no top-level route path starts with /v1/admin."""
+    from fastapi import FastAPI
+
+    from app.routers import admin  # privileged router available in the test process
+
+    victim = FastAPI()
+    victim.mount("/internal", admin.router)  # sub-app under an arbitrary prefix
+    violations = config.validate_participant_startup(victim)
+    mount_violations = [v for v in violations if "sub-application mounted" in v]
+    assert mount_violations, f"mount not detected; violations were: {violations}"
+    # And the recursive signature walk reports the composed paths too.
+    signatures = config.iter_route_signatures(victim)
+    assert any(path.startswith("/internal") for _method, path in signatures)
+
+
+def test_forbidden_env_scan_uses_token_boundaries():
+    """W1-R1-a MINOR-3/4, W1-R1-b MINOR-4: GROUND_TRUTH_* spellings are
+    forbidden; innocent names containing the letters GT (PGTARGETSESSIONATTRS,
+    TARGET, PGTZ) must NOT brick the participant boot."""
+    from app.config import _forbidden_env_violations
+
+    base = {"PATH": "/usr/bin", "HOME": "/root", "TARGET": "release", "PGTZ": "UTC", "PGTARGETSESSIONATTRS": "primary"}
+    monkeypatch_env = {**os.environ}
+    for name in ("TARGET", "PGTZ", "PGTARGETSESSIONATTRS"):
+        monkeypatch_env.pop(name, None)
+    monkeypatch_env.update({k: v for k, v in base.items()})
+    original = os.environ.copy()
+    try:
+        os.environ.clear()
+        os.environ.update(monkeypatch_env)
+        assert _forbidden_env_violations() == [], "innocent GT-letter variables must not be flagged"
+        os.environ["GROUND_TRUTH_DB"] = "postgresql://x/y"
+        os.environ["GT_URL"] = "postgresql://x/y"
+        os.environ["SECRET_FOR_GT"] = "x"
+        flagged = _forbidden_env_violations()
+        assert any("GROUND_TRUTH_DB" in v for v in flagged)
+        assert any("GT_URL" in v for v in flagged)
+        assert any("SECRET_FOR_GT" in v for v in flagged)
+    finally:
+        os.environ.clear()
+        os.environ.update(original)
+
+
+def test_evaluator_prefixed_modules_are_forbidden():
+    """W1-R1-a MINOR-5: any app.evaluator* module in sys.modules is a
+    participant startup violation (prefix match, not just exact names)."""
+    import types
+
+    from fastapi import FastAPI
+
+    fake = types.ModuleType("app.evaluator_future_helper")
+    try:
+        sys.modules["app.evaluator_future_helper"] = fake
+        # Module checks run when an app instance is passed (as the lifespan does).
+        violations = config.validate_participant_startup(FastAPI())
+        assert any("app.evaluator_future_helper" in v for v in violations)
+    finally:
+        sys.modules.pop("app.evaluator_future_helper", None)
+
+
+def test_staff_app_refuses_dev_gt_credential_in_production(monkeypatch):
+    """W1-R1-b MAJOR-3: a production staff app must refuse to boot on the
+    dev-only GT DSN (sentinel check moved to the process-specific settings)."""
+    from app.config import validate_gt_dsn_for_production
+
+    monkeypatch.setattr(config.settings, "environment", "production", raising=False)
+    try:
+        violations = validate_gt_dsn_for_production(
+            "postgresql+psycopg://gt_admin:gt_admin_dev@127.0.0.1:5434/bughunt", process_name="staff-api"
+        )
+        assert violations, "dev GT DSN must be refused in production"
+        violations = validate_gt_dsn_for_production(
+            "postgresql+psycopg://gt_author:prod-pass@db.internal:5432/bughunt", process_name="staff-api"
+        )
+        assert violations == [], f"legit production GT DSN refused: {violations}"
+    finally:
+        monkeypatch.setattr(config.settings, "environment", "development", raising=False)

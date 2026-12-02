@@ -34,7 +34,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 
-from .config import settings, validate_production_config
+from .config import settings, validate_combined_app_production_config
 from .deps import validate_uuid_path_params
 from .http_stack import (
     BodyLimitMiddleware,  # noqa: F401  (re-export: existing tests import it from app.main)
@@ -106,8 +106,9 @@ async def lifespan(app: FastAPI):
     # must never boot on dev secrets / dev DB URLs / an empty CORS allow-list.
     # REM-002 amendment 3: TODAY'S semantics — the EVALUATOR_SPLIT
     # acknowledgment still gates a production boot of this merged app (the
-    # check reads the env var directly inside validate_production_config).
-    violations = validate_production_config()
+    # check lives in validate_combined_app_production_config; the isolated
+    # participant/staff factories use validate_production_config WITHOUT it).
+    violations = validate_combined_app_production_config()
     if violations:
         for v in violations:
             log.critical("startup config violation: %s", v)

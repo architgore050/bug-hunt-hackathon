@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import sys
 from functools import lru_cache
 from urllib.parse import unquote, urlsplit
@@ -320,6 +321,9 @@ _DEV_ONLY_SENTINELS = {
 # unparseable URL falls back to a raw substring match.
 _DEV_DB_ROLE_PASSWORDS = {"app_api_dev", "gt_admin_dev"}
 _DEV_DB_URL_FIELDS = ("database_url_app",)
+# Dev-default GT DSN (pre-split Settings default) — sentinel for the
+# process-specific GT settings (validate_gt_dsn_for_production).
+_DEV_ONLY_GT_URL_SENTINEL = "postgresql+psycopg://gt_admin:gt_admin_dev@127.0.0.1:5434/bughunt"
 
 
 def _url_credential(url: str) -> str:
@@ -348,12 +352,21 @@ def _origin_targets_local_host(origin: str) -> bool:
     return address.is_loopback or address.is_unspecified
 
 
+# ---------------------------------------------------------------- REM-025 --
 def validate_production_config() -> list[str]:
     """Return a list of fail-closed violations for a production environment.
 
-    Empty list = OK to boot.  Non-empty = the caller (``main.lifespan``) must
-    raise and refuse to start.  We never silently run a production process on
+    Empty list = OK to boot.  Non-empty = the caller (app lifespan) must raise
+    and refuse to start.  We never silently run a production process on
     development secrets, dev database URLs, or an empty CORS allow-list.
+
+    REM-002 Wave 1 review (W1-R1-a/b MAJOR-1): the legacy EVALUATOR_SPLIT
+    acknowledgment is NOT checked here — it applies only to the TRANSITIONAL
+    combined shim (app/main.py) via validate_combined_app_production_config.
+    The participant app rejects the variable outright
+    (validate_participant_startup), and the staff/evaluator processes hold a
+    GT credential BY DESIGN, so requiring the acknowledgment from either
+    factory would deadlock the isolated processes in production.
     """
     violations: list[str] = []
     if settings.environment != "production":
@@ -378,18 +391,52 @@ def validate_production_config() -> list[str]:
         violations.append("cookie_domain should be a host-only ('') or a dot-prefixed domain.")
     if settings.access_token_ttl_s > 3600:
         violations.append("access_token_ttl_s exceeds 1 hour; tighten for production.")
-    # REM-002 (amendment 3, binding): TODAY'S semantics are preserved for the
-    # TRANSITIONAL combined shim (app/main.py) until Wave 4 deletes it — a
-    # production boot of the merged app still requires the explicit
-    # EVALUATOR_SPLIT=1 acknowledgment. This is a plain environment read, NOT
-    # a Settings field, so the participant-safe Settings object stays GT-free
-    # and the participant app itself rejects the variable outright (see
-    # validate_participant_startup). Pydantic-style truthy values are accepted
-    # to match the deleted field's parsing ("1", "true", "yes", "on").
+    return violations
+
+
+def validate_combined_app_production_config() -> list[str]:
+    """Production gate for the TRANSITIONAL combined shim (app/main.py) only.
+
+    REM-002 (amendment 3, binding): TODAY'S semantics are preserved for the
+    combined shim until Wave 4 deletes it — a production boot of the merged
+    app still requires the explicit EVALUATOR_SPLIT=1 acknowledgment, because
+    that app holds the GT credential in one process. This is a plain
+    environment read, NOT a Settings field, so the participant-safe Settings
+    object stays GT-free and the participant app itself rejects the variable
+    outright (see validate_participant_startup). Pydantic-style truthy values
+    are accepted to match the deleted field's parsing ("1", "true", "yes",
+    "on"). The isolated participant/staff factories must NOT call this —
+    they have their own, stronger checks.
+    """
+    violations = validate_production_config()
     if os.environ.get("EVALUATOR_SPLIT", "").strip().lower() not in ("1", "true", "yes", "on"):
         violations.append(
-            "REM-002: the GT credential is present in the participant API process; complete the evaluator "
-            "split (docs/SECURITY_ARCHITECTURE.md) or acknowledge it with EVALUATOR_SPLIT=1."
+            "REM-002: this TRANSITIONAL combined app still holds the GT credential in the API process; "
+            "boot the isolated entrypoints (app.participant_app:app / app.staff_app:app) or acknowledge "
+            "the merged layout with EVALUATOR_SPLIT=1 (removed in Wave 4)."
+        )
+    return violations
+
+
+def validate_gt_dsn_for_production(url: str, *, process_name: str) -> list[str]:
+    """Fail-closed production checks for a process-specific GT DSN.
+
+    REM-002 Wave 1 review (W1-R1-b MAJOR-3): the pre-split config validated
+    the GT DSN against dev sentinels; that check moved here (NOT onto the
+    shared participant-safe Settings) so the staff/evaluator processes keep
+    refusing production boots on the dev-only GT credential. Pure function —
+    takes the URL as an argument; the participant app never calls it and no
+    GT field is added to the shared Settings object.
+    """
+    violations: list[str] = []
+    if settings.environment != "production":
+        return violations
+    if url == _DEV_ONLY_GT_URL_SENTINEL:
+        violations.append(f"{process_name}: database_url_gt is still the dev-only default; override it for production.")
+    credential = _url_credential(url)
+    if credential in _DEV_DB_ROLE_PASSWORDS or any(f":{p}@" in url for p in _DEV_DB_ROLE_PASSWORDS):
+        violations.append(
+            f"{process_name}: database_url_gt still uses a dev-only database role password; override it for production."
         )
     return violations
 
@@ -447,7 +494,17 @@ def _forbidden_env_violations() -> list[str]:
     violations: list[str] = []
     for name in sorted(os.environ):
         upper = name.upper()
-        if name in FORBIDDEN_PARTICIPANT_ENV_EXACT or "GT" in upper or upper.startswith("GT_"):
+        # Token-boundary match (W1-R1-a MINOR-3/4, W1-R1-b MINOR-4): a bare
+        # substring test ("GT" in upper) false-positives on innocent names
+        # like PGTARGETSESSIONATTRS, TARGET or PGTZ. Splitting on
+        # non-alphanumerics matches DATABASE_URL_GT / GT_* / *_GT_* exactly,
+        # and GROUND_TRUTH_* spellings are matched explicitly.
+        tokens = {t for t in re.split(r"[^A-Z0-9]+", upper) if t}
+        if (
+            name in FORBIDDEN_PARTICIPANT_ENV_EXACT
+            or "GT" in tokens
+            or "GROUND_TRUTH" in upper
+        ):
             violations.append(f"forbidden environment variable present: {name}")
     return violations
 
@@ -467,25 +524,56 @@ def iter_route_signatures(app) -> list[tuple[str, str]]:
 
     signatures: list[tuple[str, str]] = []
 
-    def _walk(routes) -> None:
+    def _walk(routes, prefix: str = "") -> None:
         for route in routes:
             effective = getattr(route, "effective_candidates", None)
             if effective is not None:  # lazy include container (FastAPI >= 0.165)
-                _walk(effective())
+                _walk(effective(), prefix)
                 continue
             original = getattr(route, "original_route", None)
             target = original if original is not None else route
             path = getattr(route, "path", None) or getattr(target, "path", None)
             if path is None:
                 continue
+            full_path = prefix + path
+            # Mounts (sub-applications) are recursed with their prefix so a
+            # privileged route mounted under ANY prefix is still reported
+            # (W1-R1-a MAJOR-2: the scan must not be blind to Mount).
+            mounted_routes = getattr(route, "routes", None) or getattr(target, "routes", None)
+            if mounted_routes is not None and not isinstance(target, WebSocketRoute):
+                _walk(mounted_routes, full_path)
+                continue
             if isinstance(target, WebSocketRoute):
-                signatures.append(("WS", path))
+                signatures.append(("WS", full_path))
                 continue
             for method in sorted(getattr(target, "methods", None) or ()):
-                signatures.append((method, path))
+                signatures.append((method, full_path))
 
     _walk(app.routes)
     return signatures
+
+
+def iter_app_mounts(app) -> list[str]:
+    """Return the mount paths of every sub-application mounted on ``app``.
+
+    The participant app is built exclusively with ``include_router``; ANY
+    ``app.mount(...)`` is a sub-application and therefore a structurally
+    suspicious surface for the fail-closed route check (spec §4.3).
+    """
+    mounts: list[str] = []
+
+    def _walk(routes) -> None:
+        for route in routes:
+            effective = getattr(route, "effective_candidates", None)
+            if effective is not None:
+                _walk(effective())
+                continue
+            if getattr(route, "routes", None) is not None and getattr(route, "path", None):
+                mounts.append(route.path)
+                _walk(route.routes)
+
+    _walk(app.routes)
+    return mounts
 
 
 def validate_participant_startup(app=None) -> list[str]:
@@ -500,14 +588,19 @@ def validate_participant_startup(app=None) -> list[str]:
         for module_name in FORBIDDEN_PARTICIPANT_MODULES:
             if module_name in sys.modules:
                 violations.append(f"privileged module loaded in participant process: {module_name}")
-        # Suffix form: any admin-prefixed router module (admin, admin_levels,
-        # admin_malpractice, future admin_gt, ...) is equally forbidden.
+        # Prefix forms (W1-R1-a MINOR-5): any admin-prefixed router module
+        # (admin, admin_levels, admin_malpractice, future admin_gt, ...) and
+        # any evaluator-prefixed module (evaluator, evaluator_level, future
+        # evaluator_* helpers) are equally forbidden, matching the documented
+        # FORBIDDEN module families in ARCHITECTURE.md.
         already = set(violations)
         for module_name in sorted(sys.modules):
-            if module_name.startswith("app.routers.admin") and (
+            if module_name.startswith(("app.routers.admin", "app.evaluator")) and (
                 f"privileged module loaded in participant process: {module_name}" not in already
             ):
                 violations.append(f"privileged module loaded in participant process: {module_name}")
+        for mount_path in iter_app_mounts(app):
+            violations.append(f"sub-application mounted on participant app: {mount_path}")
         for method, path in iter_route_signatures(app):
             if any(path.startswith(prefix) for prefix in FORBIDDEN_PARTICIPANT_ROUTE_PREFIXES):
                 violations.append(f"privileged route registered on participant app: {path}")

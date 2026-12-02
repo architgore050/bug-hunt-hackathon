@@ -8,7 +8,7 @@ The answer key (which bugs are planted where, their point values, alias keywords
 
 - A serialization bug or over-broad query in a participant-facing endpoint returns gt rows (DAT-03).
 - SQL injection into a participant query reads gt. Mitigated structurally: all queries are parameterized `sqlalchemy.text()` calls; there is no string-built SQL in any router.
-- A participant API process compromised through a web bug exfiltrates the key. Mitigated by least-privilege DB roles: the process holds no credentials that can read gt, so even full application compromise does not yield the key (the DB credential boundary holds).
+- A participant API process compromised through a web bug exfiltrates the key. Mitigated by least-privilege DB roles AND (REM-002 Wave 1) structural process isolation: the participant application (`app.participant_app`) has no GT credential in its environment or settings, no GT-capable import, and no privileged route — it fails closed at startup if any GT-flavored variable is present. Transitional note: the combined `app.main` shim (still the entrypoint in existing deployment manifests until the Wave 4 cutover) DOES hold `DATABASE_URL_GT` when operators export it, gated by the legacy `EVALUATOR_SPLIT` acknowledgment; the isolated participant entrypoint never does.
 - The key is edited mid-round to change outcomes (DAT-04). Mitigated by version freezing: gt writes are refused once a challenge version is sealed.
 - The organizer answer-key file leaks through the platform (a file listing or content endpoint serving it). Mitigated by never ingesting it: `backend/seed.py` uploads an explicit allow-list of 11 participant files, and `ORGANIZER_ANSWER_KEY.md` is not among them.
 
@@ -26,7 +26,7 @@ Key points from the grant script:
 
 - `app_api` is never granted anything on `gt`, including in `ALTER DEFAULT PRIVILEGES`, so future gt tables are equally unreachable.
 - `app_api`'s `search_path` is `app`; `gt_admin`'s is `app, gt`.
-- The application creates two SQLAlchemy engines (`backend/app/db.py`): `app_engine` (role `app_api`, used by every HTTP path) and `gt_engine` (role `gt_admin`). REM-002: `gt_engine` is built **lazily** by `_get_gt_engine()` on the first `gt_session()` call, so the participant API process does not construct it at import or startup; only the evaluator/GT process (`worker.py` / `evaluator_worker.py`) and `seed.py` materialize it. The remaining gt writers in the API process are the three step-up-gated organizer endpoints in `routers/admin.py`; moving those behind the evaluator process is the tracked remainder of the split.
+- REM-002 Wave 1 (supersedes the former lazy-engine claim — lazy construction was never isolation): GT access now lives in `backend/app/db_gt.py` behind an explicit `init_gt_engine(url, application_name)` call that only the staff API lifespan, the evaluator worker and the seed perform; `gt_session()` raises `RuntimeError` otherwise, and `app/db.py` contains no GT symbols at all. The participant application (`app.participant_app`) cannot import, configure or construct anything GT-capable — enforced by fail-closed startup checks and `backend/tests/test_process_isolation.py`. GT-authoring endpoints (the step-up-gated organizer routes in `routers/admin.py`) run in the staff application (`app.staff_app`); Wave 2 moves them to a dedicated `admin_gt.py` module behind the `gt_author` credential.
 
 ## 3. Who can write gt, and when
 

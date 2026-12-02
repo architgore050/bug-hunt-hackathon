@@ -165,9 +165,10 @@ class _GatewayDispatch:
     as agent B fills the staff routers, with no hardcoded prefix list to
     drift. Everything else (including OPTIONS preflights, which both apps'
     identical CORS stacks answer before routing) goes to the participant
-    app. Lifespan events run BOTH apps' lifespans (participant fail-closed
-    checks + staff GT init) so entering a TestClient on this app behaves
-    like bringing up both backend services.
+    app. Lifespan events run ONLY the staff app's lifespan (W1-R1-b MAJOR-2):
+    the participant app's fail-closed module check cannot run in this process
+    (staff modules are legitimately loaded for other test fixtures) and is
+    covered by the subprocess isolation tests instead.
     """
 
     def __init__(self, participant_app, staff_app) -> None:
@@ -191,11 +192,14 @@ class _GatewayDispatch:
         await target(scope, receive, send)
 
     async def _composite_lifespan(self, scope, receive, send):
+        # W1-R1-b MAJOR-2: ONLY the staff lifespan runs here — the participant
+        # app's fail-closed checks cannot run inside the pytest process (it
+        # legitimately has staff/evaluator modules loaded for other fixtures);
+        # they are covered by the subprocess tests in test_process_isolation.py.
         from contextlib import AsyncExitStack
 
         async with AsyncExitStack() as stack:
-            for component in (self.participant_app, self.staff_app):
-                await stack.enter_async_context(component.router.lifespan_context(component))
+            await stack.enter_async_context(self.staff_app.router.lifespan_context(self.staff_app))
             while True:
                 message = await receive()
                 if message["type"] == "lifespan.startup":
