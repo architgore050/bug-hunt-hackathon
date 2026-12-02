@@ -23,13 +23,13 @@ Roles are created (and passwords synced) by the bootstrap scripts from `APP_API_
 Traced from every SQL statement reachable in the worker process: the job handlers (`evaluator.py`, `evaluator_level.py`, `scoring.py`), the durable queue (`jobs.py`), the outbox dispatcher, and the FULL leader cycle (`worker.py` auto-submit scan → `auto_submit.py` + `flow.py`, fenced workspace submits → `workspace_submissions.py`, artifact materialization/lifecycle/git backfill → `artifacts.py` + `artifact_lifecycle.py`, execution dispatch → `execution/control.py` + `practice.py` + `judging.py`, advisory scan → `execution/advisory.py`).
 
 **INSERT + UPDATE (mutable worker state, 12):**
-`submissions, review_items, submission_scores, jobs, outbox_events, participant_pointers, participant_progress, artifact_manifests, execution_jobs, execution_leases, execution_capacity_state, execution_sessions`
+`submissions, review_items, submission_scores, jobs, outbox_events, participant_pointers, participant_progress, artifact_manifests, execution_jobs, execution_leases, execution_capacity_state, submission_artifacts` (the L3/L4 auto-submit leader path INSERTs submission_artifacts — worker.py:156 → auto_submit.py:157 → level_domain.py:149)
 
 **INSERT only (append-only, 12):**
 `score_ledger_entries, award_claims, submission_flag_results, leaderboard_snapshots, artifact_objects, artifact_materializations, execution_results, execution_provenance, execution_job_events, execution_output_index, judging_passes, judging_verdicts`
 
-**UPDATE only (no worker INSERT path; `stages`/`teams` need UPDATE for the `SELECT … FOR UPDATE` row locks in the flag/claim paths, 6):**
-`workspace_state, submission_artifacts, stages, teams, advisory_jobs, advisory_budget`
+**UPDATE only (no worker INSERT path; `stages`/`teams` need UPDATE for the `SELECT … FOR UPDATE` row locks in the flag/claim paths; `execution_sessions` is row-locked + UPDATEd by `destroy_sessions_for_workspace` in the leader cycle — execution/practice.py:225/234 — while its INSERT stays denied because sessions are admitted via the HTTP route only, 7):**
+`workspace_state, stages, teams, advisory_jobs, advisory_budget, execution_sessions`
 
 **DELETE only (exactly one traced statement — the REM-011 award-claim release on review rejection, evaluator.py):**
 `award_claims`
@@ -42,7 +42,7 @@ A migration that adds a write-set table must extend the explicit INSERT/UPDATE l
 
 - Every writing role (`admin_api`, `evaluator_app`, `gt_author`, existing `app_api`) gets **INSERT + SELECT** on `audit.entries` and **USAGE + SELECT** on `audit.entries_seq`: `audit_write` reads the previous chain hash before inserting and draws `seq` via `nextval` (audit.py). No role gets UPDATE/DELETE on audit (append-only chain; the privileged seed reset clears it on the owner connection).
 - `evaluator_app` never holds UPDATE on any app sequence (the worker never `setval`s); USAGE/SELECT is the ceiling.
-- Default privileges (granted by the migration owner, pgadmin) mirror the explicit grants for future objects: `admin_api` app S/I/U/D + seq U/S/U; `evaluator_app` app SELECT + seq U/S; `gt_author` gt S/I/U; all three writers audit I/S + seq U/S. **`gt_reader` gets NO default privileges** — a schema-wide default would have auto-exposed `gt_test_cases` to the evaluator when that table was added; the four-table allowlist is extended explicitly instead.
+- Default privileges (granted by the migration owner, pgadmin) mirror the explicit grants for future objects: `admin_api` app S/I/U/D + seq U/S/U; `evaluator_app` app SELECT + seq U/S; all three writers audit I/S + seq U/S. **`gt_reader` AND `gt_author` get NO default privileges in the gt schema** — a schema-wide default would have auto-exposed `gt_test_cases` to the evaluator when that table was added, and would let the authoring surface silently expand; both allowlists are extended explicitly instead. The scripts also carry an explicit `ALTER DEFAULT PRIVILEGES IN SCHEMA gt REVOKE ALL ON TABLES FROM gt_author` so kept dev volumes that ran the earlier script version lose the stale ACL.
 - No new role holds CREATE in any schema, and none can TRUNCATE anything (F-D-06/07: TRUNCATE bypasses the append-only row triggers).
 - `gt_reader`/`gt_author` cannot see `gt_test_cases`; `gt_author` alone can write `gt_revisions` (seed's revision rows); the evaluator can never read either.
 

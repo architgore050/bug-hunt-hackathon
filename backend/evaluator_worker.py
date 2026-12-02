@@ -75,15 +75,24 @@ def main() -> None:
         raise SystemExit(
             "Refusing to start the evaluator worker with an insecure app configuration: " + "; ".join(app_violations)
         )
-    from app.config import _dsn_role
+    from app.config import _dsn_role, dsn_has_identity_override
 
+    if dsn_has_identity_override(app_url) or dsn_has_identity_override(gt_url):
+        raise SystemExit(
+            "Evaluator identity pinning failed: a user=/username= query parameter would override "
+            "the connect role (W23-R2-a M1); configure the DSN role in the userinfo, not the query"
+        )
     _expected = {"app": "evaluator_app", "gt": "gt_reader"}
     _actual = {"app": _dsn_role(app_url), "gt": _dsn_role(gt_url)}
     _wrong = [side for side, role in _expected.items() if _actual[side] != role]
     if _wrong:
         raise SystemExit(
             "Evaluator identity pinning failed: "
-            + "; ".join(f"{side} DSN must use the {role} role (got {_actual[side] or 'an unparseable DSN'})" for side, role in _expected.items() if side in _wrong)
+            + "; ".join(
+                f"{side} DSN must use the {role} role (got {_actual[side] or 'an unparseable DSN'})"
+                for side, role in _expected.items()
+                if side in _wrong
+            )
         )
     # Both engines are initialized BEFORE the loop so a bad credential fails
     # at boot, not per job. init_app_engine rebinds the module-global app

@@ -8,7 +8,7 @@
 | Implementation branch | `fix/rem-002-process-isolation` (from latest `main`) |
 | Implementation PR | to be created at end of Wave 1 (targets `main`) |
 | Related but SEPARATE PRs | #67 (scoring/admin workstream — DO NOT TOUCH), #68 (docs assignment for REM-002), #69 (DB-4 docs) |
-| Current wave | Wave 2 (staff/GT authoring module split) + Wave 3 (DB roles + evaluator split) in parallel |
+| Current wave | Wave 3 round-2 fixes landed; verification round pending, then Wave 4 (deployment + frontend) |
 | Next action | Agent B: admin.py GT extraction to admin_gt.py. Agent C: roles + real evaluator_worker. Lead: integrate, dual review each wave |
 | Blockers | None (owner packet questions recorded in DECISIONS.md — proceeding on safe defaults, gates closed where decisions pend) |
 
@@ -18,8 +18,8 @@
 |---|---|---|
 | 0 — Baseline/threat map/plan | DONE | WAVE0_RECON.md, WAVE_PLAN.md (+ §8 amendments), PLAN_REVIEW.md (APPROVED WITH REQUIRED CHANGES, all amendments applied) |
 | 1 — Participant app GT-free | DONE (commit 0682ceb; PR #71; 3 review iterations, both reviewers satisfied) | Agent A: db/db_gt/config*/http_stack/participant_app/staff_app/main-shim + tests. Agent B: workspace/execution/malpractice router splits + level_domain + runner env scrub. Lead: conftest, integration, review cycles, PR |
-| 2 — Staff/GT authoring separation | PENDING | Agent B: admin.py → admin_gt.py split, gt_author boundary |
-| 3 — Evaluator + DB roles | PENDING | Agent C: roles admin_api/evaluator_app/gt_reader/gt_author in dev_db.sh + ci_bootstrap_db.sh, real evaluator_worker.py, grant tests |
+| 2 — Staff/GT authoring separation | DONE (commit 71bbf93; both reviewers SATISFIED round 1; verbatim AST-verified) |
+| 3 — Evaluator + DB roles | DONE (commits bb7c1cb, 959bae0, +round-2 fixes; review cycles: R1 dual (blockers found), R2 dual (blockers found), R3 verification pending) |
 | 4 — Frontend split + deployment | PENDING | Agent D (compose/systemd/scripts/gateway) + Agent E (two vite builds, artifact scan, CI) |
 | 5 — Adversarial verification + docs | PENDING | verify_split.py, readiness item derived, legacy revoke, docs rewrite |
 

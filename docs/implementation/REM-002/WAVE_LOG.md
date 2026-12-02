@@ -35,3 +35,16 @@
 **Accepted deferrals (recorded):** CI e2e runs the shim only until Wave 4 deployment wiring (3-process CI stack is Wave 4 scope); README/DEPLOYMENT_RUNBOOK entrypoint text updates Wave 4; worker-side podman/git child env + runner stdin/cwd Wave 3; startup checks are a snapshot — AST import allowlist is the backstop for post-startup lazy imports.
 **Cycle status:** COMPLETE — 3 review iterations (contract minimum 2). Round 3 (W1-R3-a, fresh context) verified all 3 round-2 majors CLOSED via 16 subprocess probes; no new issues; both reviewers SATISFIED. Two nano-notes deferred: compose comment names validate_production_config (guarantee holds, name imprecise — fix in W4); iter_route_signatures mount-prefix composition inert (mounts blanket-flagged by type).
 **Wave 1 CLOSED at commit 0682ceb.**
+
+## Wave 2 — GT authoring separation — 2026-12-03 — commit 71bbf93
+
+- admin_gt.py (4 GT endpoints + models) + gt_authoring.py (editable-challenge lock, two-session boundary doc) extracted VERBATIM (AST: 11 moved defs identical, 67 remaining unchanged, 0 lost); admin.py GT-free; staff-only mounts; allowlist updated; new importer-isolation test.
+- Review: both reviewers SATISFIED round 1 (W23-R1-a/b) — no blockers; minor stale docstring fixed in round-2 commit.
+- Evidence: 62 isolation+config passed; 895 collected; staff route set identical; union(participant,staff)==shim(158).
+
+## Wave 3 — DB roles + evaluator split — 2026-12-03 — commits bb7c1cb, 959bae0, 879a4xx
+
+- New roles admin_api/evaluator_app/gt_reader/gt_author (both bootstrap scripts; frozen legacy roles); real evaluator_worker.py (own settings, DSN validation, identity pinning evaluator_app+gt_reader, user=-override rejection, db.init_app_engine rebinding); worker.run_loop extraction (semantics preserved); conftest GT engine → gt_author identity; test_db_role_grants.py (CI/PG) + test_gt_isolation probes.
+- Review R1 (dual): W3 NOT SATISFIED — blockers: missing schema-app USAGE; missing submission_artifacts INSERT; test_scoring app-read via gt_session. Majors: identity not pinned; sentinels missing. Fixed in 959bae0.
+- Review R2 (dual): W3 NOT SATISFIED — blockers: execution_sessions needs UPDATE (destroy_sessions_for_workspace in leader cycle — the R1 fix over-corrected); default-privilege test expectations stale (gt_author gt defaults removed). Majors: pinning bypass via ?user=; matrix drift; ruff format; no pinning tests. Fixed in this commit (+ scheduler_dev sentinel, ruff clean across backend).
+- R3 verification pending.

@@ -184,9 +184,11 @@ GRANT INSERT, UPDATE ON TABLE
   app.artifact_manifests, app.execution_jobs, app.execution_leases,
   app.execution_capacity_state, app.submission_artifacts
   TO evaluator_app;
--- execution_sessions is deliberately NOT granted: sessions are admitted via
--- the HTTP route only (routers/execution.py) — the worker never INSERTs them
--- (W23-R1-a MINOR m1 over-privilege removal).
+-- execution_sessions: UPDATE only (W23-R2-a B1). The worker leader cycle
+-- SELECT ... FOR UPDATE + UPDATEs rows via destroy_sessions_for_workspace
+-- (execution/practice.py:225/234) through the fenced-submit and
+-- materialization chains; INSERT stays denied — sessions are admitted via
+-- the HTTP route only (routers/execution.py) — canary-probed in the tests.
 GRANT INSERT ON TABLE
   app.score_ledger_entries, app.award_claims, app.submission_flag_results,
   app.leaderboard_snapshots, app.artifact_objects, app.artifact_materializations,
@@ -195,7 +197,7 @@ GRANT INSERT ON TABLE
   TO evaluator_app;
 GRANT UPDATE ON TABLE
   app.workspace_state, app.submission_artifacts, app.stages, app.teams,
-  app.advisory_jobs, app.advisory_budget
+  app.advisory_jobs, app.advisory_budget, app.execution_sessions
   TO evaluator_app;
 GRANT DELETE ON TABLE app.award_claims TO evaluator_app;
 REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA app FROM evaluator_app;
@@ -234,6 +236,7 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT, INSERT, UPDATE, DELETE ON T
 ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO admin_api;
 ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO evaluator_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT USAGE, SELECT ON SEQUENCES TO evaluator_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA gt REVOKE ALL ON TABLES FROM gt_author;
 -- W23-R1-a MINOR m2: gt_author deliberately gets NO default privileges on
 -- future gt tables (unlike gt_admin's legacy auto-grant): a new gt table must
 -- go through an explicit grant review, so the authoring surface cannot

@@ -94,9 +94,7 @@ def init_staff_gt_engine(
     if gt_violations:
         for v in gt_violations:
             log.critical("startup config violation: %s", v)
-        raise RuntimeError(
-            "Refusing to start with an insecure GT configuration: " + "; ".join(gt_violations)
-        )
+        raise RuntimeError("Refusing to start with an insecure GT configuration: " + "; ".join(gt_violations))
     init_gt_engine(url, application_name)
     return True
 

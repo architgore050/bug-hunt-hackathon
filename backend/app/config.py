@@ -12,7 +12,7 @@ import os
 import re
 import sys
 from functools import lru_cache
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -322,7 +322,15 @@ _DEV_ONLY_SENTINELS = {
 # W23-R1-b M2: every runtime role's dev password is a production sentinel —
 # a production boot on ANY of them (participant, staff, evaluator, either GT
 # identity) is refused.
-_DEV_DB_ROLE_PASSWORDS = {"app_api_dev", "gt_admin_dev", "admin_api_dev", "evaluator_app_dev", "gt_reader_dev", "gt_author_dev"}
+_DEV_DB_ROLE_PASSWORDS = {
+    "app_api_dev",
+    "gt_admin_dev",
+    "admin_api_dev",
+    "evaluator_app_dev",
+    "gt_reader_dev",
+    "gt_author_dev",
+    "scheduler_dev",
+}
 _DEV_DB_URL_FIELDS = ("database_url_app",)
 # Dev-default GT DSN (pre-split Settings default) — sentinel for the
 # process-specific GT settings (validate_gt_dsn_for_production).
@@ -429,7 +437,9 @@ def validate_app_dsn_for_production(url: str, *, process_name: str) -> list[str]
     if settings.environment != "production":
         return violations
     if url == _DEV_ONLY_SENTINELS["database_url_app"]:
-        violations.append(f"{process_name}: database_url_app is still the dev-only default; override it for production.")
+        violations.append(
+            f"{process_name}: database_url_app is still the dev-only default; override it for production."
+        )
     credential = _url_credential(url)
     if credential in _DEV_DB_ROLE_PASSWORDS or any(f":{p}@" in url for p in _DEV_DB_ROLE_PASSWORDS):
         violations.append(
@@ -439,11 +449,26 @@ def validate_app_dsn_for_production(url: str, *, process_name: str) -> list[str]
 
 
 def _dsn_role(url: str) -> str:
-    """Return the username/role of a DSN, or '' when unparseable."""
+    """Return the username/role of a DSN (percent-decoded), or '' when
+    unparseable. W23-R2-a M1: decoding matters because a percent-encoded
+    username must still compare equal to the pinned role."""
     try:
-        return urlsplit(url).username or ""
+        username = urlsplit(url).username or ""
     except ValueError:
         return ""
+    return unquote(username)
+
+
+def dsn_has_identity_override(url: str) -> bool:
+    """True when the DSN query string carries user/username — psycopg lets a
+    ``?user=`` parameter override the connect role, which would silently
+    bypass role pinning (W23-R2-a M1). Such DSNs are rejected outright by the
+    identity-pinned entrypoints."""
+    try:
+        query = parse_qsl(urlsplit(url).query, keep_blank_values=True)
+    except ValueError:
+        return True  # unparseable query: fail closed
+    return any(key.lower() in ("user", "username") for key, _value in query)
 
 
 def validate_gt_dsn_for_production(url: str, *, process_name: str) -> list[str]:

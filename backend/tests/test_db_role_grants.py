@@ -82,14 +82,16 @@ EVALUATOR_INSERT_ONLY = {
 # UPDATE row locks. submission_artifacts is INSERT+UPDATE (W23-R1-a B1 /
 # W23-R1-b M1): the L3/L4 auto-submit leader path INSERTs it
 # (worker.py:156 -> auto_submit.py:157 -> level_domain.py:149).
-# execution_sessions is deliberately ABSENT everywhere: sessions are admitted
-# via the HTTP route only (routers/execution.py) — canary-probed below.
+# execution_sessions: UPDATE only (W23-R2-a B1 — destroy_sessions_for_
+# workspace in the leader cycle); INSERT stays denied (HTTP-route admissions,
+# canary-probed below).
 EVALUATOR_UPDATE_ONLY = {
     "workspace_state",
     "stages",
     "teams",
     "advisory_jobs",
     "advisory_budget",
+    "execution_sessions",
 }
 # DELETE: exactly one traced statement - the REM-011 award-claim release.
 EVALUATOR_DELETE_ONLY = {"award_claims"}
@@ -573,8 +575,9 @@ def test_default_privileges_mirror_the_explicit_grants(_test_db):
         for priv in ("SELECT", "INSERT", "UPDATE", "DELETE"):
             expected.add(("admin_api", "app", objtype, priv))
         expected.add(("evaluator_app", "app", objtype, "SELECT"))
-        for priv in ("SELECT", "INSERT", "UPDATE"):
-            expected.add(("gt_author", "gt", objtype, priv))
+        # gt_author gets NO default privileges in gt (W23-R2 B2): future gt
+        # tables require an explicit grant review; the REVOKE in the scripts
+        # also cleans stale ACLs on kept dev volumes.
         for role in ("admin_api", "evaluator_app", "gt_author"):
             for priv in ("INSERT", "SELECT"):
                 expected.add((role, "audit", objtype, priv))

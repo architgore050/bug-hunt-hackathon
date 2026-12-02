@@ -561,10 +561,9 @@ def test_route_scan_detects_mounted_subapplication():
     not be blind to Mount objects — direct mounts, mounts nested INSIDE an
     included router, and bare Router/Host objects are all violations even
     though no top-level route path starts with /v1/admin."""
+    from app.routers import admin  # privileged router available in the test process
     from fastapi import APIRouter, FastAPI
     from starlette.routing import Router
-
-    from app.routers import admin  # privileged router available in the test process
 
     # (a) direct mount under an arbitrary prefix
     victim = FastAPI()
@@ -646,7 +645,7 @@ def test_forbidden_env_scan_uses_token_boundaries():
     monkeypatch_env = {**os.environ}
     for name in ("TARGET", "PGTZ", "PGTARGETSESSIONATTRS"):
         monkeypatch_env.pop(name, None)
-    monkeypatch_env.update({k: v for k, v in base.items()})
+    monkeypatch_env.update(base)
     original = os.environ.copy()
     try:
         os.environ.clear()
@@ -698,3 +697,43 @@ def test_staff_app_refuses_dev_gt_credential_in_production(monkeypatch):
         assert violations == [], f"legit production GT DSN refused: {violations}"
     finally:
         monkeypatch.setattr(config.settings, "environment", "development", raising=False)
+
+
+# --- W23-R2-a M1 / W23-R2-b: evaluator identity pinning regression tests ----
+
+
+def test_evaluator_pinning_rejects_wrong_app_role(monkeypatch):
+    """The evaluator entrypoint must refuse a DATABASE_URL_APP whose role is
+    not evaluator_app (e.g. the broad app_api credential)."""
+    import evaluator_worker
+
+    class _S:
+        database_url_app = "postgresql+psycopg://app_api:pw@127.0.0.1:5499/bughunt"
+        database_url_gt = "postgresql+psycopg://gt_reader:pw@127.0.0.1:5499/bughunt"
+
+    # evaluator_worker imported the function into its own namespace — patch
+    # THAT reference (patching the source module would not affect it).
+    monkeypatch.setattr(evaluator_worker, "get_evaluator_settings", lambda: _S())
+    with pytest.raises(SystemExit, match="identity pinning failed"):
+        evaluator_worker.main()
+
+
+def test_evaluator_pinning_rejects_identity_override_query(monkeypatch):
+    """A ?user= query parameter overrides the psycopg connect role and would
+    silently bypass pinning — such DSNs are rejected outright (W23-R2-a M1)."""
+    from app.config import dsn_has_identity_override
+
+    assert dsn_has_identity_override("postgresql://evaluator_app:pw@h/db?user=app_api")
+    assert dsn_has_identity_override("postgresql://evaluator_app:pw@h/db?username=app_api")
+    assert not dsn_has_identity_override("postgresql://evaluator_app:pw@h/db?options=-c%20timezone%3DUTC")
+    assert not dsn_has_identity_override("postgresql://evaluator_app:pw@h/db")
+
+
+def test_evaluator_pinning_decodes_percent_encoded_roles():
+    """A percent-encoded username must still compare equal to the pinned
+    role (no false positives from encoding)."""
+    from app.config import _dsn_role
+
+    assert _dsn_role("postgresql+psycopg://evaluator%5Fapp:pw@h/db") == "evaluator_app"
+    assert _dsn_role("postgresql+psycopg://app%5Fapi:pw@h/db") == "app_api"
+    assert _dsn_role("not a url") == ""
