@@ -349,18 +349,16 @@ def test_gt_process_split_readiness_item_is_evidence_derived():
 
 def test_this_file_is_referenced_by_ci():
     """The ci.yml shard guard (REM-081) fails the build when a
-    backend/tests/test_*.py file is not referenced by the workflow. This
-    file is new in Wave 5 and ci.yml is lead-owned: until the lead adds the
-    reference, this test SKIPs with the instruction (the guard itself will
-    fail CI in the meantime, which is the intended escalation); once the
-    reference exists it turns into a hard pin against silent removal."""
+    backend/tests/test_*.py file is not referenced by the workflow. The
+    reference now exists (process-isolation job, added with this file):
+    PR final R3 (reviewer 3 F-6) hardened the pre-wiring SKIP into a hard
+    ASSERT so the test can never pass vacuously — removing the ci.yml
+    reference (or this file's listing) fails here, not only in the guard."""
     ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    if "test_adversarial_isolation.py" not in ci:
-        pytest.skip(
-            "test_adversarial_isolation.py is not yet referenced by .github/workflows/ci.yml — the "
-            "REM-081 shard guard will fail CI until the LEAD adds it (natural home: the process-"
-            "isolation job; this file runs without a database)"
-        )
+    assert "test_adversarial_isolation.py" in ci, (
+        "test_adversarial_isolation.py must stay listed in .github/workflows/ci.yml "
+        "(process-isolation job) — the REM-081 shard guard and this pin both fail otherwise"
+    )
 
 
 @pytest.mark.parametrize(

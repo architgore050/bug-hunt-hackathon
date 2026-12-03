@@ -18,7 +18,7 @@ Code locations:
 | GT boundary | `backend/app/db_gt.py` (engine), `app/routers/admin_gt.py` + `app/gt_authoring.py` (authoring), `app/config_staff.py` / `app/config_evaluator.py` (process settings) | Import allowlist-enforced (tests/test_process_isolation.py) |
 | Models | `backend/app/models_app.py` | SQLAlchemy 2.0 (models_gt.py is dead weight behind the boundary; the evaluator uses raw SQL) |
 | Evaluator worker | `backend/evaluator_worker.py` | Identity-pinned entrypoint (evaluator_app + gt_reader); reuses the job loop extracted into `worker.py` (`run_loop`) |
-| Migrations | Ordered SQL files in `backend/migrations/` (0001 through 0011) | Applied by `scripts/migrate.sh`, tracked in `app.schema_migrations` |
+| Migrations | Ordered SQL files in `backend/migrations/` (0001 through 0026) | Applied by `scripts/migrate.sh`, tracked in `app.schema_migrations` |
 | Seed | `backend/seed.py` | Dev-only demo data (tenant, event, stage, challenge files, ground truth); operator workflow, never a runtime container |
 | Frontend | `frontend/` | React 19 + Vite + TypeScript + Tailwind 4, TanStack Query polling; TWO build artifacts (participant + staff) |
 | Challenge app | `challenge-app/` | Node 22.5+ / Express 4 / `node:sqlite`, 10 planted bugs (275 points) + 2 flags (60 points) |
@@ -154,7 +154,7 @@ The outbox table (`app.outbox_events`) is written in the submission transaction 
 
 ## 7. Frontend architecture
 
-React 19.3 + Vite 8 + TypeScript, Tailwind 4 via `@tailwindcss/vite`, TanStack Query 5 for server state, react-router-dom 7. 29 source files under `frontend/src/`. Art direction: the "Case File" system in `docs/FRONTEND_DESIGN_DIRECTION.md` (ink/paper palette, hairline borders, bespoke SVG icons in `ui/icons.tsx`, no shadow/gradient decoration).
+React 19.3 + Vite 8 + TypeScript, Tailwind 4 via `@tailwindcss/vite`, TanStack Query 5 for server state, react-router-dom 7. 138 source files under `frontend/src/` (split build: `dist/participant` + `dist/staff`, REM-002 Wave 4). Art direction: the "Case File" system in `docs/FRONTEND_DESIGN_DIRECTION.md` (ink/paper palette, hairline borders, bespoke SVG icons in `ui/icons.tsx`, no shadow/gradient decoration).
 
 REM-002 Wave 4 split the frontend into TWO build artifacts (no lazy chunks; the import graph IS the boundary):
 

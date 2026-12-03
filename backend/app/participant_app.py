@@ -88,6 +88,29 @@ async def lifespan(app: FastAPI):
         raise RuntimeError(
             "Refusing to start the participant app with GT/privileged access present: " + "; ".join(violations)
         )
+    # PR final R3 (reviewer 1 F-1): identity PINNING for the participant app
+    # DSN, mirroring evaluator_worker.py / staff_app.py. The env-NAME check
+    # above proves no DATABASE_URL_GT variable exists, but a GT-capable
+    # credential placed under the ALLOWED name DATABASE_URL_APP (legacy
+    # gt_admin, gt_reader, gt_author) would otherwise boot this internet-
+    # facing process with a live GT-capable connection pool (spec §4
+    # invariant 1: "or equivalent secret"). All shipped manifests already
+    # use app_api, so a refusal here is always a misconfiguration. Names
+    # only, never values, in the error.
+    from .config import _dsn_role, dsn_has_identity_override
+
+    app_url = settings.database_url_app
+    if dsn_has_identity_override(app_url):
+        raise RuntimeError(
+            "Participant identity pinning failed: a user=/username= query parameter would override "
+            "the connect role; configure the DSN role in the userinfo, not the query"
+        )
+    app_role = _dsn_role(app_url)
+    if app_role != "app_api":
+        raise RuntimeError(
+            "Participant identity pinning failed: the app DSN must use the app_api role "
+            f"(got {app_role or 'an unparseable DSN'})"
+        )
     log.info(
         "starting Bug Hunt CTF participant API profile=%s environment=%s",
         settings.profile,

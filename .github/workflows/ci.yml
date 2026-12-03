@@ -109,6 +109,7 @@ jobs:
           - group: participant
             tests: >-
               tests/test_participant_challenges.py
+              tests/test_participant_surface.py
               tests/test_participant_leaderboard_results.py
               tests/test_participant_public_state.py
               tests/test_participant_review_announcements.py
@@ -267,7 +268,7 @@ jobs:
           pattern: coverage.*
           path: coverage-data
           merge-multiple: true
-      - name: Combine coverage and enforce the 65% gate
+      - name: Combine coverage and enforce the 80% gate
         run: |
           python -m coverage combine coverage-data
           python -m coverage report --fail-under=80

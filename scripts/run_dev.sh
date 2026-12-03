@@ -52,7 +52,16 @@ mkdir -p "$REPO_ROOT/logs"
 # boot with any of them set, and dev must exercise that boundary, not bypass
 # it. This is the reduced-env equivalent of the compose `api` service and
 # /etc/bughunt/bughunt.env.
+# PR final R3 (reviewer 4 F-10): strip the GT role password vars a developer
+# shell may still carry from the compose usage variables (GT_*_PASSWORD=...
+# docker compose up). The remaining forbidden names — most notably the retired
+# acknowledgment variable — are intentionally NOT named here (the
+# check_no_evaluator_split.sh guard enforces zero occurrences of its string in
+# manifests): the participant app's own fail-closed startup refuses to boot
+# with ANY forbidden name present, by design, and the error names the
+# variable.
 (cd "$REPO_ROOT/backend" && nohup env -u PYTHONPATH -u DATABASE_URL_GT -u DATABASE_URL_ADMIN \
+  -u GT_ADMIN_PASSWORD -u GT_READER_PASSWORD -u GT_AUTHOR_PASSWORD \
   "$PYTHON" -m uvicorn app.participant_app:app --host 127.0.0.1 --port 8100 > "$REPO_ROOT/logs/api.log" 2>&1 &)
 # Staff/admin API (admin origin): own credential pair (admin_api + gt_author),
 # explicit DSNs (defaults match the roles dev_db.sh creates on the dev

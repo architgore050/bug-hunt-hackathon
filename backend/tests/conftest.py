@@ -220,10 +220,17 @@ class _GatewayDispatch:
     as agent B fills the staff routers, with no hardcoded prefix list to
     drift. Everything else (including OPTIONS preflights, which both apps'
     identical CORS stacks answer before routing) goes to the participant
-    app. Lifespan events run ONLY the staff app's lifespan (W1-R1-b MAJOR-2):
-    the participant app's fail-closed module check cannot run in this process
-    (staff modules are legitimately loaded for other test fixtures) and is
-    covered by the subprocess isolation tests instead.
+    app.
+
+    Lifespan: NONE runs in this process (PR final R3, reviewer 3 F-3 —
+    corrected from the earlier "staff lifespan runs" claim). The ``client``
+    fixture yields the TestClient WITHOUT entering its context manager, so
+    starlette never sends ASGI lifespan messages and neither app's startup
+    validation (production config, identity pinning, fail-closed isolation
+    checks) executes here; the lifespan scope is answered with an immediate
+    startup.complete for safety should any future caller enter the context.
+    Boot coverage lives in the subprocess tests (test_process_isolation.py)
+    and the CI process-isolation job.
     """
 
     def __init__(self, participant_app, staff_app) -> None:
@@ -241,27 +248,25 @@ class _GatewayDispatch:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
-            await self._composite_lifespan(scope, receive, send)
+            await self._no_lifespan(scope, receive, send)
             return
         target = self.staff_app if self._staff_handles(scope) else self.participant_app
         await target(scope, receive, send)
 
-    async def _composite_lifespan(self, scope, receive, send):
-        # W1-R1-b MAJOR-2: ONLY the staff lifespan runs here — the participant
-        # app's fail-closed checks cannot run inside the pytest process (it
-        # legitimately has staff/evaluator modules loaded for other fixtures);
-        # they are covered by the subprocess tests in test_process_isolation.py.
-        from contextlib import AsyncExitStack
-
-        async with AsyncExitStack() as stack:
-            await stack.enter_async_context(self.staff_app.router.lifespan_context(self.staff_app))
-            while True:
-                message = await receive()
-                if message["type"] == "lifespan.startup":
-                    await send({"type": "lifespan.startup.complete"})
-                elif message["type"] == "lifespan.shutdown":
-                    await send({"type": "lifespan.shutdown.complete"})
-                    return
+    async def _no_lifespan(self, scope, receive, send):
+        # PR final R3 (reviewer 3 F-3): no app lifespan runs inside the pytest
+        # process — neither app's startup validation is safe here (staff/
+        # evaluator modules are legitimately loaded for other fixtures, and
+        # the DSN identity pins would refuse the shared test DSNs by design).
+        # Boot validation is owned by the subprocess tests in
+        # test_process_isolation.py and the CI process-isolation job.
+        while True:
+            message = await receive()
+            if message["type"] == "lifespan.startup":
+                await send({"type": "lifespan.startup.complete"})
+            elif message["type"] == "lifespan.shutdown":
+                await send({"type": "lifespan.shutdown.complete"})
+                return
 
 
 @pytest.fixture(scope="session")
@@ -280,6 +285,9 @@ def client(seeded_db, _clear_rate_limits, _gateway_app):
     ``client.app`` is the composite ASGI gateway, so helpers that rebuild a
     TestClient on it (organizer_client / participant_client below) keep
     working and every request is dispatched per the staff route table.
+    Yielded WITHOUT entering the TestClient context: no lifespan runs in
+    this process (see _GatewayDispatch — PR final R3); boot validation is
+    owned by the subprocess isolation tests.
     """
     yield TestClient(_gateway_app)
 
@@ -302,11 +310,24 @@ def participant_app_client(seeded_db, _clear_rate_limits):
 
 
 @pytest.fixture()
-def staff_client(seeded_db, _clear_rate_limits, _gt_engine):
-    """Staff-app-only client with a constructor-injected GT URL (never env)."""
+def staff_client(seeded_db, _clear_rate_limits, _gt_engine, monkeypatch):
+    """Staff-app-only client with a constructor-injected GT URL (never env).
+
+    Entering the TestClient context RUNS the staff lifespan — including the
+    app-DSN identity pin (PR final R3) — so the app DSN is first pointed at
+    the bounded admin_api test credential: the process-wide DATABASE_URL_APP
+    is the participant app_api DSN, which the staff pin must (and does)
+    refuse. The engine itself is NOT rebound (handlers keep using the shared
+    app-schema engine); only the pin's view of the setting changes.
+    """
+    from app import config
     from app.config_staff import get_staff_settings
     from app.staff_app import create_staff_app
 
+    admin_app_url = (
+        f"postgresql+psycopg://admin_api:admin_api_dev@127.0.0.1:{PGPORT}/{TEST_DB}?options=-c%20timezone%3DUTC"
+    )
+    monkeypatch.setattr(config.settings, "database_url_app", admin_app_url, raising=False)
     staff_app = create_staff_app(get_staff_settings(database_url_gt=GT_URL))
     with TestClient(staff_app) as c:
         yield c

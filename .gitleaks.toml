@@ -20,15 +20,28 @@
 # process-isolation test fixture (backend/tests/test_process_isolation.py,
 # test_participant_app_boots_in_production_config): dummy filler env assigned
 # only within an ephemeral subprocess to prove the participant app boots in
-# production without ground-truth variables. No real credential; scoped to
-# that exact literal, same rationale as tok-journey-1234567890.
+# production without ground-truth variables. No real credential. PR final R3
+# (reviewer 3 F-7): allowlisted in a SEPARATE entry with condition = "AND" —
+# the literal AND the backend/tests/ path must BOTH match — so the exact
+# literal appearing in any other file of the repository still fails the scan
+# (verified: a keyword-shaped copy of the fixture line outside backend/tests/ is flagged).
 [extend]
 useDefault = true
 
 [[rules]]
 id = "generic-api-key"
-[rules.allowlist]
+
+# Global (content-shaped) allowlist: applies to any file.
+[[rules.allowlists]]
 condition = "OR"
 regexTarget = "match"
-regexes = ['(?i)idempotency[-_]?key', 'bughunt-rekey-v1', 'tok-journey-1234567890', 'prod-secret-0123456789abcdef0123456789abcdef']
+regexes = ['(?i)idempotency[-_]?key', 'bughunt-rekey-v1', 'tok-journey-1234567890']
 paths = ['^organizer/sidequest-flags\.json$']
+
+# Path-scoped (PR final R3): the synthetic prod-secret test-fixture literal
+# is tolerated ONLY inside backend/tests/ (condition AND, not OR).
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "match"
+regexes = ['prod-secret-0123456789abcdef0123456789abcdef']
+paths = ['^backend/tests/']

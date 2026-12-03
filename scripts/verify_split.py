@@ -36,14 +36,19 @@ Checks:
                                scripts/check_participant_bundle.sh finds no
                                staff marker in the emitted participant bytes.
   [g] DB role matrix           (needs a reachable PostgreSQL; SKIPs loudly
-                               otherwise) app_api is gt-denied, gt_reader is
-                               SELECT-only on exactly the four evaluator
-                               tables, gt_author can INSERT/UPDATE the five
-                               authoring tables and is denied DELETE/TRUNCATE/
-                               CREATE/app-schema. DSNs come from PGHOST/PGPORT/
-                               PGDATABASE (or DB) and APP_API_PASSWORD/
-                               GT_READER_PASSWORD/GT_AUTHOR_PASSWORD, with the
-                               scripts/dev_db.sh dev defaults as fallback.
+                               otherwise) 50 live probes covering the full
+                               shipped matrix (PR final R3): app_api AND
+                               admin_api are denied every gt table (all six);
+                               gt_reader is SELECT-only on exactly the four
+                               evaluator tables and denied UPDATE/DELETE/
+                               INSERT/TRUNCATE on each of them; gt_author can
+                               INSERT/UPDATE the five authoring tables and is
+                               denied DELETE/TRUNCATE/CREATE/app-schema.
+                               DSNs come from PGHOST/PGPORT/PGDATABASE (or
+                               DB) and APP_API_PASSWORD/ADMIN_API_PASSWORD/
+                               GT_READER_PASSWORD/GT_AUTHOR_PASSWORD, with
+                               the scripts/dev_db.sh dev defaults as
+                               fallback.
 
 Usage:
     python3 scripts/verify_split.py                 # write EVIDENCE.md
@@ -164,9 +169,15 @@ def _forbidden_env_names() -> list[str]:
 
 
 def _run_subprocess(code: str, env: dict[str, str], timeout: int = 120) -> subprocess.CompletedProcess:
+    # PR final R3 (reviewer 1 F-4): run from BACKEND, not the repo root — the
+    # real participant app boots with cwd=backend (systemd WorkingDirectory,
+    # Dockerfile WORKDIR), so its dotenv fail-closed channel scans backend/.env
+    # (the file .env.example tells developers to create). Running the boot/
+    # import subprocesses from the repo root scanned a DIFFERENT .env and the
+    # readiness evidence would not exercise the deployed boot channel.
     return subprocess.run(
         [sys.executable, "-c", code],
-        cwd=str(REPO_ROOT),
+        cwd=str(BACKEND),
         env=env,
         capture_output=True,
         text=True,
@@ -345,34 +356,56 @@ def _db_probes() -> tuple[list[tuple[str, str, str, str]], str] | None:
         return None
 
     app_dsn, _ = _role_dsn("app_api", "APP_API_PASSWORD", "app_api_dev", host, port, dbname)
+    admin_dsn, _ = _role_dsn("admin_api", "ADMIN_API_PASSWORD", "admin_api_dev", host, port, dbname)
     reader_dsn, _ = _role_dsn("gt_reader", "GT_READER_PASSWORD", "gt_reader_dev", host, port, dbname)
     author_dsn, _ = _role_dsn("gt_author", "GT_AUTHOR_PASSWORD", "gt_author_dev", host, port, dbname)
 
+    # PR final R3 (reviewer 1 F-5): the probe matrix now covers the FULL GT
+    # table set per role (the CI grant test asserts the exact catalog matrix;
+    # this deploy-time evidence tool must catch the same drift on a real
+    # deployment) and adds the admin_api role (staff app identity) that was
+    # not probed at all before.
+    all_gt_tables = ("gt_bugs", "gt_aliases", "gt_locations", "gt_flags", "gt_test_cases", "gt_revisions")
     probes: list[tuple[str, str, str, str]] = [
-        # app_api: works on the app schema, denied everything gt.
+        # app_api: works on the app schema, denied every GT table.
         ("app_api app-schema sanity SELECT", app_dsn, "SELECT count(*) FROM app.events", "ok"),
-        ("app_api denied gt.gt_bugs SELECT", app_dsn, "SELECT count(*) FROM gt.gt_bugs", "denied"),
-        ("app_api denied gt.gt_flags SELECT", app_dsn, "SELECT count(*) FROM gt.gt_flags", "denied"),
+    ]
+    for table in all_gt_tables:
+        probes.append((f"app_api denied gt.{table} SELECT", app_dsn, f"SELECT count(*) FROM gt.{table}", "denied"))
+    probes.append(
         (
             "app_api denied gt.gt_aliases INSERT",
             app_dsn,
             "INSERT INTO gt.gt_aliases SELECT * FROM gt.gt_aliases WHERE false",
             "denied",
-        ),
-    ]
+        )
+    )
+    # admin_api: the staff API app-side identity — same app DML, no GT access.
+    probes.append(("admin_api app-schema sanity SELECT", admin_dsn, "SELECT count(*) FROM app.events", "ok"))
+    for table in all_gt_tables:
+        probes.append((f"admin_api denied gt.{table} SELECT", admin_dsn, f"SELECT count(*) FROM gt.{table}", "denied"))
     # gt_reader: SELECT-only on exactly the four evaluator tables.
     for table in GT_READER_TABLES:
         probes.append((f"gt_reader SELECT gt.{table}", reader_dsn, f"SELECT count(*) FROM gt.{table}", "ok"))
+    # Write denial on EVERY reader table (a drifted deployment granting
+    # gt_reader UPDATE on gt_flags/gt_aliases/gt_locations must not PASS).
+    for table in GT_READER_TABLES:
+        probes.append(
+            (f"gt_reader denied gt.{table} UPDATE", reader_dsn, f"UPDATE gt.{table} SET id = id WHERE false", "denied")
+        )
+        probes.append(
+            (f"gt_reader denied gt.{table} DELETE", reader_dsn, f"DELETE FROM gt.{table} WHERE false", "denied")
+        )
+        probes.append(
+            (
+                f"gt_reader denied gt.{table} INSERT",
+                reader_dsn,
+                f"INSERT INTO gt.{table} (id) SELECT id FROM gt.{table} WHERE false",
+                "denied",
+            )
+        )
+        probes.append((f"gt_reader denied gt.{table} TRUNCATE", reader_dsn, f"TRUNCATE gt.{table}", "denied"))
     probes += [
-        ("gt_reader denied gt.gt_bugs UPDATE", reader_dsn, "UPDATE gt.gt_bugs SET title = title WHERE false", "denied"),
-        ("gt_reader denied gt.gt_bugs DELETE", reader_dsn, "DELETE FROM gt.gt_bugs WHERE false", "denied"),
-        (
-            "gt_reader denied gt.gt_bugs INSERT",
-            reader_dsn,
-            "INSERT INTO gt.gt_bugs (id) SELECT id FROM gt.gt_bugs WHERE false",
-            "denied",
-        ),
-        ("gt_reader denied gt.gt_bugs TRUNCATE", reader_dsn, "TRUNCATE gt.gt_bugs", "denied"),
         ("gt_reader denied CREATE TABLE in gt", reader_dsn, "CREATE TABLE gt.verify_split_probe (id int)", "denied"),
         ("gt_reader denied gt.gt_test_cases SELECT", reader_dsn, "SELECT count(*) FROM gt.gt_test_cases", "denied"),
         ("gt_reader denied gt.gt_revisions SELECT", reader_dsn, "SELECT count(*) FROM gt.gt_revisions", "denied"),
@@ -447,7 +480,7 @@ CHECKS: list[tuple[str, str, object]] = [
     ("d", "staff app constructs + registers GT-authoring routes", check_staff_app_routes),
     ("e", "retired acknowledgment absent from manifests (guard)", check_retired_acknowledgment_absent),
     ("f", "participant frontend artifact scan", check_frontend_artifacts),
-    ("g", "DB role matrix (app_api / gt_reader / gt_author)", check_db_role_matrix),
+    ("g", "DB role matrix (app_api / admin_api / gt_reader / gt_author)", check_db_role_matrix),
 ]
 
 
@@ -460,7 +493,20 @@ def _git_description() -> str:
             text=True,
             timeout=10,
         )
-        return sha.stdout.strip() if sha.returncode == 0 else "unknown (git unavailable)"
+        if sha.returncode != 0:
+            return "unknown (git unavailable)"
+        # PR final R3 verifier B F-4: a dirty tree must be visible in the
+        # evidence header — results produced by uncommitted changes must not
+        # masquerade as belonging to the HEAD revision.
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        suffix = "+dirty" if dirty.returncode == 0 and dirty.stdout.strip() else ""
+        return sha.stdout.strip() + suffix
     except Exception:  # noqa: BLE001 - best-effort metadata only
         return "unknown (git unavailable)"
 

@@ -246,7 +246,18 @@ class RegisterIn(BaseModel):
     password: str = Field(min_length=12, max_length=200)
 
 
-@router.post("/auth/register", status_code=201)
+# PR final R3 (reviewer 2 F-2): staff registration is admin-only
+# (require_admin + step_up) — a privileged account-creation route must not
+# ride the shared auth router onto the PUBLIC participant app. It now lives
+# on this staff-only router, mounted exclusively by app.staff_app; the
+# participant surface keeps the shared login/logout/refresh/step-up families
+# (also mounted staff-side so staff log in on their own origin). The exact
+# route tuple is pinned forbidden on the participant app by
+# config.FORBIDDEN_PARTICIPANT_ROUTES.
+staff_router = APIRouter(tags=["auth"])
+
+
+@staff_router.post("/auth/register", status_code=201)
 def register(
     body: RegisterIn,
     request: Request,

@@ -9,8 +9,17 @@ import { ShieldIcon } from '../ui/icons'
 // chrome ships in the PUBLIC participant artifact, so it carries
 // PARTICIPANT-ONLY navigation. The reviewer/admin nav lives in
 // src/staff/chrome.tsx (staff-only import graph) and the admin sidebar in
-// src/admin/AdminShell.tsx. Never add a staff route or label here: the CI
-// participant-artifact scan greps the built bytes for staff markers.
+// src/admin/AdminShell.tsx.
+//
+// PR final R3 (reviewer 4 F-7) — what the CI participant-artifact scan
+// (scripts/check_participant_bundle.sh) actually enforces on the built
+// bytes: the module markers pages/admin, pages/review, AdminShell,
+// GroundTruth, ground-truth, staff-main, StaffApp, admin.html, the API path
+// markers /v1/review and /v1/admin (allowlist-gated), the SPA route markers
+// /review and /admin, and sourceMappingURL. Do not add any of those here; do
+// not add staff routes or labels — roleLabel's generic role names
+// ('Reviewer'/'Organizer'/'Admin') are display strings, not routes, and stay
+// allowed by policy.
 
 export function Wordmark({ to = '/' }: { to?: string }) {
   return (

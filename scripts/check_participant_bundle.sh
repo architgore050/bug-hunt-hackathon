@@ -50,6 +50,14 @@ MARKERS=(
   "GroundTruth"
   "ground-truth"
   "/v1/review"
+  # PR final R3 (reviewer 4 F-7): SPA route markers — the staff console paths
+  # moved to the staff-only import graph (src/staff/paths.ts), so the exact
+  # quoted route literals must never appear in the public participant bytes.
+  # The quotes matter: they anchor the string LITERAL (what a route constant
+  # compiles to) and cannot collide with the allowlist-gated /v1/admin API
+  # path marker, which is unquoted.
+  "\"/review\""
+  "\"/admin\""
   "staff-main"
   "StaffApp"
   "admin.html"
@@ -162,7 +170,11 @@ run_self_test() {
   check_case "clean artifact" pass
 
   local marker
-  for marker in "pages/admin" "AdminShell" "GroundTruth" "ground-truth" "/v1/review" "staff-main" "StaffApp" "/v1/admin"; do
+  # PR final R3 round-2 (verifier A F-2): the loop covers every MARKERS
+  # entry incl. the two quoted SPA-route markers added in PR final R3
+  # (pages/review and admin.html are byte-substring cases of the same class
+  # and covered by the MARKERS scan itself).
+  for marker in "pages/admin" "AdminShell" "GroundTruth" "ground-truth" "/v1/review" "staff-main" "StaffApp" "/v1/admin" '"/review"' '"/admin"'; do
     new_case
     echo "var x=\"$marker\"" >>"$tmp/case/assets/index-x.js"
     check_case "marker: $marker" fail

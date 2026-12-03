@@ -1,4 +1,4 @@
-Status: describes the implementation as of 2026-12-02
+Status: describes the implementation as of 2026-12-05 (REM-002 Waves 1-5: seven-role model, process split)
 
 # Security Architecture
 
@@ -100,7 +100,7 @@ Full detail in `GROUND_TRUTH_ISOLATION.md`. Summary: the answer key lives in sch
 ## 12. Secrets handling
 
 - `JWT_SECRET` is the root of the per-family key chain: JWT signing, workspace session-lease JWTs, successor-token encryption, receipt codes, flag hashes, IP hashes, the audit-chain HMAC and the signed execution attempt receipts all derive their keys from it through `security.key_material(family, version)`, with retired secrets listed oldest first in `jwt_secret_rotated`. It defaults to a dev-only string that `config.py` marks as never-for-production; production must inject it via environment and rejects dev, placeholder, or secrets shorter than 32 bytes at settings load. `tests/conftest.py` sets a test-specific secret.
-- Database credentials (`app_api`, `gt_admin`) are dev constants in `scripts/dev_db.sh`; D1 must replace them and keep the two roles distinct. No secrets are embedded in the frontend bundle (verified: the SPA only talks same-origin `/v1`).
+- Database credentials are dev constants in `scripts/dev_db.sh` for the seven-role model (REM-002 Wave 3): `app_api` (participant API), `admin_api` + `gt_author` (staff API), `evaluator_app` + `gt_reader` (evaluator worker), plus the frozen legacy `gt_admin`/`scheduler`. D1 must replace each per-process pair — every entrypoint identity-pins its DSN role at boot (participant: `app_api`; staff: `admin_api` + `gt_author`; evaluator: `evaluator_app` + `gt_reader`), so a swapped credential refuses to boot instead of silently running over-privileged (see the RUNBOOK §6.1 credential table). No secrets are embedded in the frontend bundle (verified: the SPA only talks same-origin `/v1`).
 - Flag plaintexts exist in exactly two places: `backend/seed.py` (dev seed, HMACs only are persisted) and the organizer-held `challenge-app/ORGANIZER_ANSWER_KEY.md` (never ingested by the platform).
 
 ## 13. REM-002: Ground-truth credential boundary (open item)

@@ -92,6 +92,8 @@ pa.create_participant_app()
 forbidden_prefixes = ("app.routers.admin", "app.evaluator")
 forbidden_exact = {
     "app.db_gt",
+    "app.config_staff",
+    "app.config_evaluator",
     "app.models_gt",
     "app.routers.review",
     "app.routers.workspace_admin",
@@ -388,9 +390,18 @@ def _iter_import_targets(tree: ast.AST, rel: str):
 
 
 def _module_file(dotted: str):
-    """Map a dotted module name to its backend source file, if it exists."""
+    """Map a dotted module name to its backend source file, if it exists.
+
+    PR final R3 (reviewer 3 F-8): packages resolve to their ``__init__.py``
+    so a future refactor of a privileged module into a package (e.g.
+    ``app/routers/admin_gt/``) keeps the import-graph walker traversing INTO
+    it instead of silently stopping at the directory boundary.
+    """
     candidate = BACKEND / (dotted.replace(".", "/") + ".py")
-    return candidate if candidate.is_file() else None
+    if candidate.is_file():
+        return candidate
+    package_init = BACKEND / dotted.replace(".", "/") / "__init__.py"
+    return package_init if package_init.is_file() else None
 
 
 def _local_import_graph(entry_rel: str) -> set[str]:
@@ -454,7 +465,12 @@ def test_gt_authoring_isolated_from_participant_and_admin_modules():
 
 
 def _route_signatures(app) -> set[tuple[str, str]]:
-    """All registered (method, path) signatures, lazy includes resolved."""
+    """All registered (method, path) signatures, lazy includes resolved.
+
+    PR final R3: websocket signatures carry the include_router prefix (the
+    served path) — the FastAPI >= 0.165 lazy-include shape surfaces websocket
+    candidates with an empty path and only the unprefixed original route.
+    """
     return set(config.iter_route_signatures(app))
 
 
@@ -477,10 +493,13 @@ _FRAMEWORK_DOC_ROUTES = frozenset(
     }
 )
 
-# Committed PARTICIPANT route inventory (REM-002 Wave 4; 78 signatures in
-# development mode). Exact equality is asserted: adding, moving or removing
-# ANY route on the public participant surface requires updating this set in
-# the same PR — the participant mount list is frozen (WAVE_PLAN §3.4) and
+# Committed PARTICIPANT route inventory (REM-002 Wave 4; 76 signatures in
+# development mode — PR final R3 moved the admin-only auth/register and the
+# organizer step-up official-run-signature to the staff app, and re-pinned
+# the WS signature to its served /v1 path). Exact equality is asserted:
+# adding, moving or removing ANY route on the public participant surface
+# requires updating this set in the same PR — the participant mount list is
+# frozen (WAVE_PLAN §3.4) and
 # changes need lead review plus a matching update here.
 _PARTICIPANT_ROUTE_INVENTORY = frozenset(
     {
@@ -537,13 +556,11 @@ _PARTICIPANT_ROUTE_INVENTORY = frozenset(
         ("POST", "/v1/auth/login"),
         ("POST", "/v1/auth/logout"),
         ("POST", "/v1/auth/refresh"),
-        ("POST", "/v1/auth/register"),
         ("POST", "/v1/auth/step-up"),
         ("POST", "/v1/execution/practice"),
         ("POST", "/v1/execution/practice/{job_id}/cancel"),
         ("POST", "/v1/execution/sessions"),
         ("POST", "/v1/execution/sessions/lease"),
-        ("POST", "/v1/execution/submissions/{submission_id}/official-run-signature"),
         ("POST", "/v1/levels/{level_no}/recover"),
         ("POST", "/v1/levels/{level_no}/submit"),
         ("POST", "/v1/levels/{level_no}/tests/run"),
@@ -561,14 +578,19 @@ _PARTICIPANT_ROUTE_INVENTORY = frozenset(
         ("POST", "/v1/workspaces/{workspace_id}/submit"),
         ("PUT", "/v1/drafts/{challenge_id}"),
         ("PUT", "/v1/levels/{level_no}/draft"),
-        ("WS", "/workspaces/{workspace_id}/notify"),
+        # PR final R3: the WS signature carries the include prefix — this is
+        # the actually served path (frontend notifications.ts connects to
+        # /v1/workspaces/{id}/notify), fixing the pinned drift from the
+        # FastAPI >= 0.165 lazy-include prefix drop.
+        ("WS", "/v1/workspaces/{workspace_id}/notify"),
     }
 )
 
-# Committed STAFF route inventory (REM-002 Wave 4; 103 signatures in
+# Committed STAFF route inventory (REM-002 Wave 4; 104 signatures in
 # development mode — PR #67's reviewer claim-release flow added
-# POST /v1/review/items/{item_id}/release at the #71/#67 merge). Same
-# contract on the staff side: any change to the staff
+# POST /v1/review/items/{item_id}/release at the #71/#67 merge; PR final R3
+# added the §13.3 official-run-signature moved from the participant
+# surface). Same contract on the staff side: any change to the staff
 # surface (a new admin/review/GT-authoring route, a moved testing route)
 # must consciously update this set in the same PR.
 _STAFF_ROUTE_INVENTORY = frozenset(
@@ -668,6 +690,10 @@ _STAFF_ROUTE_INVENTORY = frozenset(
         ("POST", "/v1/auth/register"),
         ("POST", "/v1/auth/step-up"),
         ("POST", "/v1/execution/jobs/{job_id}/cancel"),
+        # PR final R3 (reviewer 2 F-1): the §13.3 organizer/admin step-up
+        # signature moved verbatim from the participant router to
+        # execution_admin.py — staff surface only.
+        ("POST", "/v1/execution/submissions/{submission_id}/official-run-signature"),
         ("POST", "/v1/me/acceptances"),
         ("POST", "/v1/review/items/{item_id}/claim"),
         ("POST", "/v1/review/items/{item_id}/decision"),
@@ -684,7 +710,8 @@ _STAFF_ROUTE_INVENTORY = frozenset(
 # leaderboard staff branch is server-side JWT role, no GT). Anything else
 # appearing on both surfaces is drift and fails the test.
 _DUAL_MOUNT_ALLOWED_PREFIXES = (
-    "/v1/auth/",  # login/logout/refresh/register/step-up on both origins
+    "/v1/auth/",  # login/logout/refresh/step-up on both origins (PR final
+    # R3: admin-only register moved to the staff-only auth.staff_router)
     "/v1/me",  # shared account surface (profile, sessions, acceptances)
     "/v1/leaderboard/",  # role-branched server-side, no GT access
     "/v1/results/",
@@ -934,6 +961,186 @@ def test_route_scan_detects_mounted_subapplication():
     from app import participant_app as pa_module
 
     assert config.iter_nonstandard_route_objects(pa_module.app) == []
+
+
+def test_route_scan_flags_privileged_websocket_inside_included_router():
+    """PR final R3 (reviewers 2 F-3 / 3 F-1): the fail-closed route scan must
+    not be blind to WebSocket routes. Under FastAPI >= 0.165 lazy includes, a
+    websocket candidate surfaces with an empty path and only the UNPREFIXED
+    original route — before the walker composed the include prefix, a WS
+    route declared at /admin/... inside a /v1-included router was scanned as
+    /admin/... and matched no forbidden prefix, so the boot would NOT fail
+    closed. Regression shape (realistic: no router-level prefix)."""
+    from fastapi import APIRouter, FastAPI
+
+    smuggler = APIRouter()
+
+    @smuggler.websocket("/admin/gt-feed")
+    async def _ws():  # pragma: no cover - never connected, only registered
+        pass  # pragma: no cover
+
+    victim = FastAPI()
+    victim.include_router(smuggler, prefix="/v1")
+
+    # (a) the walker reports the SERVED path (include prefix composed) ...
+    signatures = config.iter_route_signatures(victim)
+    assert ("WS", "/v1/admin/gt-feed") in signatures, signatures
+    # (b) ... so the fail-closed startup check flags it.
+    violations = config.validate_participant_startup(victim)
+    assert any("privileged route registered on participant app: /v1/admin/gt-feed" in v for v in violations), violations
+
+
+def test_participant_ws_signature_is_the_served_path():
+    """PR final R3: the committed participant inventory's WS entry must be
+    the actually served path (the frontend connects to
+    /v1/workspaces/{id}/notify), not the prefix-dropped lazy-include form."""
+    import app.participant_app as pa
+
+    assert ("WS", "/v1/workspaces/{workspace_id}/notify") in _route_signatures(pa.app)
+
+
+def test_participant_app_pins_app_dsn_role():
+    """PR final R3 (reviewer 1 F-1): the participant app refuses to boot when
+    DATABASE_URL_APP carries a GT-capable role (legacy gt_admin, gt_reader,
+    gt_author) or a user= identity override — the env-NAME check alone cannot
+    catch a GT credential hidden under the allowed variable name."""
+    code = """\
+import sys
+sys.path.insert(0, '.')
+import os
+os.environ["DATABASE_URL_APP"] = "postgresql+psycopg://gt_admin:real-pass@db.internal:5432/bughunt"
+os.environ["JWT_SECRET"] = "prod-random-secret-" + "a" * 40
+from fastapi.testclient import TestClient
+import app.participant_app as pa
+try:
+    with TestClient(pa.app):
+        pass
+except RuntimeError as e:
+    assert "Participant identity pinning failed" in str(e), str(e)
+    assert "app_api" in str(e), str(e)
+    print("REFUSED")
+else:
+    raise SystemExit("participant app booted on a GT-capable app DSN")
+"""
+    result = _run(code)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "REFUSED" in result.stdout
+
+
+def test_participant_app_pins_app_dsn_identity_override():
+    """PR final R3 (reviewer 1 F-1): a ?user= query parameter that would
+    override the connect role is refused even when the userinfo role is
+    correct (mirrors the evaluator/staff pins)."""
+    code = """\
+import sys
+sys.path.insert(0, '.')
+import os
+os.environ["DATABASE_URL_APP"] = (
+    "postgresql+psycopg://app_api:real-pass@db.internal:5432/bughunt?user=gt_admin"
+)
+os.environ["JWT_SECRET"] = "prod-random-secret-" + "a" * 40
+from fastapi.testclient import TestClient
+import app.participant_app as pa
+try:
+    with TestClient(pa.app):
+        pass
+except RuntimeError as e:
+    assert "user=/username=" in str(e), str(e)
+    print("REFUSED")
+else:
+    raise SystemExit("participant app booted on a user= identity override")
+"""
+    result = _run(code)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "REFUSED" in result.stdout
+
+
+def test_staff_app_pins_app_dsn_role():
+    """PR final R3 (reviewer 1 F-3): the staff app refuses to boot when its
+    app-schema DSN is not the bounded admin_api role (a legacy gt_admin or
+    evaluator_app credential under DATABASE_URL_APP must not boot silently),
+    and accepts the pinned pair (admin_api app DSN + gt_author GT DSN)."""
+    code = """\
+import sys
+sys.path.insert(0, '.')
+import os
+os.environ["DATABASE_URL_APP"] = "postgresql+psycopg://app_api:real-pass@db.internal:5432/bughunt"
+os.environ["JWT_SECRET"] = "prod-random-secret-" + "a" * 40
+from fastapi.testclient import TestClient
+from app.staff_app import create_staff_app
+try:
+    with TestClient(create_staff_app()):
+        pass
+except RuntimeError as e:
+    assert "Staff identity pinning failed" in str(e), str(e)
+    assert "admin_api" in str(e), str(e)
+    print("REFUSED")
+else:
+    raise SystemExit("staff app booted on a non-admin_api app DSN")
+"""
+    result = _run(code)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "REFUSED" in result.stdout
+
+
+def test_staff_app_boots_on_pinned_role_pair():
+    """PR final R3: the staff app boots cleanly on the pinned pair
+    (admin_api app DSN + gt_author GT DSN) — the pin is a guard, not a
+    deadlock (mirrors the participant production-boot proof)."""
+    code = """\
+import sys
+sys.path.insert(0, '.')
+import os
+os.environ["DATABASE_URL_APP"] = "postgresql+psycopg://admin_api:prod-pass@db.internal:5432/bughunt"
+os.environ["JWT_SECRET"] = "prod-random-secret-" + "a" * 40
+from app.config_staff import StaffSettings
+from fastapi.testclient import TestClient
+from app.staff_app import create_staff_app
+staff_settings = StaffSettings(
+    database_url_gt="postgresql+psycopg://gt_author:prod-pass@db.internal:5432/bughunt"
+)
+with TestClient(create_staff_app(staff_settings)):
+    pass
+print("BOOTED")
+"""
+    result = _run(code)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "BOOTED" in result.stdout
+
+
+def test_legacy_worker_pins_gt_reader_role():
+    """PR final R3 (reviewer 1 F-2, D-004 amendment): the legacy worker.main()
+    entrypoint refuses a GT DSN whose role is not gt_reader (muscle-memory
+    `python worker.py` must not resurrect a broad-credential evaluator)."""
+    import worker as worker_module
+
+    class _FakeEvaluatorSettings:
+        database_url_gt = "postgresql+psycopg://gt_admin:real-pass@db.internal:5432/bughunt"
+
+    real_get = worker_module.get_evaluator_settings
+    worker_module.get_evaluator_settings = lambda: _FakeEvaluatorSettings()
+    try:
+        with pytest.raises(SystemExit, match="Legacy evaluator identity pinning failed"):
+            worker_module.main()
+    finally:
+        worker_module.get_evaluator_settings = real_get
+
+
+def test_legacy_worker_pins_gt_dsn_identity_override():
+    """PR final R3 (reviewer 1 F-2): worker.main() refuses a ?user= override
+    even when the userinfo role is the pinned gt_reader."""
+    import worker as worker_module
+
+    class _FakeEvaluatorSettings:
+        database_url_gt = "postgresql+psycopg://gt_reader:real-pass@db.internal:5432/bughunt?user=gt_admin"
+
+    real_get = worker_module.get_evaluator_settings
+    worker_module.get_evaluator_settings = lambda: _FakeEvaluatorSettings()
+    try:
+        with pytest.raises(SystemExit, match="user=/username="):
+            worker_module.main()
+    finally:
+        worker_module.get_evaluator_settings = real_get
 
 
 def test_staff_gt_engine_wiring_refuses_dev_credential_in_production(monkeypatch):

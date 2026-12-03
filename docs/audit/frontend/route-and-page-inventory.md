@@ -10,7 +10,7 @@
 > `App.tsx` below are the 2026-12-01 pre-split snapshot. The emitted
 > participant artifact is scanned in CI (`scripts/check_participant_bundle.sh`)
 > for any staff marker; the committed backend route inventories live in
-> `backend/tests/test_process_isolation.py` (participant 78 / staff 102
+> `backend/tests/test_process_isolation.py` (participant 76 / staff 104
 > signatures). Pre-split known issues (dead `/app/workspace` CTA, the
 > `Participants.tsx` twin-page confusion) were carried into the split artifacts
 > unchanged unless noted here later.

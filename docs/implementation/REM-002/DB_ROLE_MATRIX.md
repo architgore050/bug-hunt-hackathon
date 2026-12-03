@@ -2,7 +2,7 @@
 
 **Status: FINAL.** This matrix matches the shipped grant SQL byte-for-byte. Source of truth for grants = `scripts/dev_db.sh` + `scripts/ci_bootstrap_db.sh` (the two Wave-3 grant blocks are byte-identical; roles are bootstrap-level, never in migrations). `backend/tests/test_db_role_grants.py` asserts every cell of this matrix against a real PostgreSQL (CI service containers); `backend/tests/test_gt_isolation.py` and `backend/tests/test_seed_reset_safety.py` cover the app_api/gt denials and the legacy-role invariants. Any change to a grant is a change to THIS document plus both scripts plus the tests, in the same PR.
 
-Roles are created (and passwords synced) by the bootstrap scripts from `APP_API_PASSWORD`, `GT_ADMIN_PASSWORD`, `SCHEDULER_PASSWORD`, `ADMIN_API_PASSWORD`, `EVALUATOR_APP_PASSWORD`, `GT_READER_PASSWORD`, `GT_AUTHOR_PASSWORD` (defaults `*_dev`). The bootstrap order is: schemas + roles → `scripts/migrate.sh` (idempotent) → grant block, so the per-table grants apply to the tables the migrations actually create on a fresh database.
+Roles are created by both bootstrap scripts; passwords are synced from `ADMIN_API_PASSWORD`, `EVALUATOR_APP_PASSWORD`, `GT_READER_PASSWORD`, `GT_AUTHOR_PASSWORD` (defaults `*_dev`) in BOTH scripts, while `APP_API_PASSWORD`/`GT_ADMIN_PASSWORD`/`SCHEDULER_PASSWORD` are honored only by `scripts/ci_bootstrap_db.sh` (the dev cluster's `dev_db.sh` creates those three legacy roles with hardcoded `*_dev` constants). The bootstrap order is: schemas + roles → `scripts/migrate.sh` (idempotent) → grant block, so the per-table grants apply to the tables the migrations actually create on a fresh database.
 
 ## Runtime role map
 
@@ -53,7 +53,7 @@ A migration that adds a write-set table must extend the explicit INSERT/UPDATE l
 | Participant API (`app.participant_app`) | `DATABASE_URL_APP` → `app_api` | — (forbidden by startup) | unchanged |
 | Staff API (`app.staff_app`) | `DATABASE_URL_APP` → `admin_api` (Wave 4 wiring) | `DATABASE_URL_GT` → `gt_author` | two sessions, explicit two-phase boundary |
 | Evaluator worker (`backend/evaluator_worker.py`) | `DATABASE_URL_APP` → `evaluator_app` (bound via `db.init_app_engine`) | `DATABASE_URL_GT` → `gt_reader` | real entrypoint since W3; fails fast without either DSN |
-| Legacy combined worker (`backend/worker.py`) | import-time default (`app_api`) | `DATABASE_URL_GT` → `gt_admin` | transitional until Wave 4 removes it |
+| Legacy combined worker (`backend/worker.py`) | import-time default (`app_api`) | `DATABASE_URL_GT` → `gt_reader` (PR final R3: identity-pinned, refuses any other role and `?user=` overrides) | legacy rollback entrypoint — wired into NO manifest since Wave 4 (D-004); `main()` is kept only until the legacy-role revocation sign-off, then deleted |
 | Seed (operator only, spec §5.5) | app DSN (`app_api`/explicit) | derived `gt_author` (env-overridable) | `--reset` cleanup (app TRUNCATEs + gt DELETEs + audit re-provisioning) runs on the `DATABASE_URL_ADMIN` owner connection |
 
 ## Retirement (Wave 5, after owner sign-off)

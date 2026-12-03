@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Wordmark } from '../../components/chrome'
 import { Panel, Button, Field, ErrorBanner } from '../../ui/components'
-import { useAuth, homePathFor } from '../../lib/auth'
+import { useAuth } from '../../lib/auth'
+import { staffHomePathFor } from '../../staff/paths'
 import { ApiRequestError } from '../../lib/api'
 import { ShieldIcon } from '../../ui/icons'
 
@@ -22,13 +23,14 @@ export default function AdminLogin() {
       const res = await login(email.trim(), password)
       // REM-002 Wave 4: this is the STAFF artifact's only sign-in page, so it
       // admits every staff role: reviewers land on /review, organizers and
-      // admins on /admin (homePathFor). Participants sign in on the public
-      // participant artifact instead.
+      // admins on /admin (staffHomePathFor — staff-only import graph, PR
+      // final R3). Participants sign in on the public participant artifact
+      // instead.
       if (res.user.role !== 'admin' && res.user.role !== 'organizer' && res.user.role !== 'reviewer') {
         setError(new ApiRequestError({ code: 'AUTH_FORBIDDEN', serverMessage: 'This account does not have staff access.' }))
         return
       }
-      navigate(homePathFor(res.user.role), { replace: true })
+      navigate(staffHomePathFor(res.user.role), { replace: true })
     } catch (err) {
       setError(err instanceof ApiRequestError ? err : new ApiRequestError({ code: 'UNKNOWN', serverMessage: 'Sign in failed. Try again.' }))
     } finally {

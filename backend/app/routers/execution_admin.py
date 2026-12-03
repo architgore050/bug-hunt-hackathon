@@ -6,22 +6,26 @@ dependencies, status codes and handler bodies): organizer job
 cancellation/requeue (§12.3, plan-review B1 — ``POST /v1/execution/jobs/{id}/cancel``
 is organizer-only), the §15.5 health view, toolchain profile registry,
 per-challenge allowlist registry, fallback heartbeat, judging receipt
-verification, and the ``/testing/*`` harness diagnostics. The participant
-practice surface stays in ``routers/execution.py``; this router must only be
-mounted in the staff app.
+verification, the §13.3 step-up official-run signature (PR final R3,
+reviewer 2 F-1: organizer/admin step-up operation moved verbatim from the
+participant router — same path string, decorator, dependencies, status code
+and handler body), and the ``/testing/*`` harness diagnostics. The
+participant practice surface stays in ``routers/execution.py``; this router
+must only be mounted in the staff app.
 """
 
 from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
+from ..audit import audit_write
 from ..config import settings
 from ..db import app_session, db_now
-from ..deps import Principal, require_organizer
+from ..deps import Principal, require_organizer, step_up_verified
 from ..errors import ApiError
 from ..execution import control, judging, practice
 from ..execution import health as exec_health
@@ -181,6 +185,56 @@ def fallback_heartbeat(p: Principal = Depends(require_organizer)):
     with app_session() as s:
         control.record_worker_heartbeat(s, "fallback-vm")
     return {"heartbeat": "recorded", "interval_s": settings.execution_heartbeat_interval_s}
+
+
+# --- official-run signature (§13.3; organizer/admin step-up) ------------------------
+
+
+@router.post("/execution/submissions/{submission_id}/official-run-signature", status_code=200)
+def official_run_signature(submission_id: str, request: Request, p: Principal = Depends(step_up_verified)):
+    """§13.3 (finding: official-run signature route): the organizer/admin
+    signature that releases feedback. ``judging.sign_official_run`` enforces
+    BOTH accepted passes and the finalized runtime verdict; the signature is
+    audited like every organizer transition.
+
+    PR final R3 (reviewer 2 F-1): moved verbatim from routers/execution.py —
+    an organizer/admin step-up operation does not belong on the public
+    participant origin (REM-002 spec §5.1/§5.2); the exact route tuple is
+    pinned forbidden on the participant app by config.FORBIDDEN_PARTICIPANT_ROUTES.
+
+    Security invariants: the reviewer identity is ALWAYS the authenticated
+    principal (never a client-supplied field), the route sits behind the same
+    step-up gate as the release-results transition, the submission is scoped
+    to the principal's tenant (foreign-tenant submissions read as 404), and
+    the audit row carries the real middleware request id."""
+    sid = _uuid(submission_id, "submission_id")
+    with app_session() as s:
+        # REM-001 tenant scope: join the submission to its event and keep only
+        # rows whose event belongs to the organizer's tenant; anything else is
+        # a non-enumerating 404.
+        row = s.execute(
+            text(
+                "SELECT s.event_id FROM app.submissions s JOIN app.events e ON e.id = s.event_id "
+                "WHERE s.id = CAST(:s AS uuid) AND e.tenant_id = CAST(:t AS uuid)"
+            ),
+            {"s": sid, "t": p.tenant_id},
+        ).first()
+        if row is None:
+            raise ApiError("NOT_FOUND")
+        event_id = row[0]
+        result = judging.sign_official_run(s, sid, reviewer_id=p.id)
+        audit_write(
+            s,
+            actor_id=p.id,
+            actor_role=p.role,
+            action="judging.official_run_signed",
+            entity_type="submission",
+            entity_id=sid,
+            request_id=request.state.request_id,
+            details={"reviewer_id": p.id, "feedback_released": True},
+            event_scope=f"event:{event_id}" if event_id else None,
+        )
+    return result
 
 
 # --- harness testing endpoints (same double gate as app.testing_faults) -------------

@@ -19,9 +19,12 @@ is real, not just configured:
   to the STAFF base — staff authenticate on their own origin (WAVE_PLAN
   section 4.2), never on the participant origin;
 - every staff route family 404s on the PARTICIPANT base (/v1/admin sample,
-  /v1/review sample, /v1/ops/flags, /v1/testing sample, and the staff-owned
-  POST /v1/execution/jobs/{id}/cancel inside an otherwise participant family)
-  — 404 by construction, never 401/403 which would prove the route exists;
+  /v1/review sample, /v1/ops/flags, /v1/testing sample, the staff-owned
+  POST /v1/execution/jobs/{id}/cancel inside an otherwise participant family,
+  and — PR final R3 relocations — POST /v1/execution/submissions/{id}/
+  official-run-signature and POST /v1/auth/register, both staff-app-only
+  routes outside the family prefixes) — 404 by construction, never 401/403
+  which would prove the route exists;
 - the participant /health?detail=full carries no staff-only worker/queue
   signals, while the STAFF base serves that branch (401 without a staff
   token).
@@ -437,15 +440,19 @@ def main() -> int:
         # With a split stack the participant origin must NOT serve staff
         # route families at all (spec REM-002 4.3: 404 by construction, not
         # 401/403 which would prove the route exists). One representative
-        # probe per family, plus the sneaky one: POST
+        # probe per family, plus the sneaky ones: POST
         # /v1/execution/jobs/{id}/cancel is a STAFF route living inside an
-        # otherwise-participant family (WAVE_PLAN amendment 1).
+        # otherwise-participant family (WAVE_PLAN amendment 1), and the two
+        # PR-final-R3 relocations (official-run-signature, admin-only
+        # register) are staff-app-only routes outside the family prefixes.
         for method, path in (
             ("GET", "/v1/admin/events"),
             ("GET", "/v1/review/queue"),
             ("GET", "/v1/ops/flags"),
             ("GET", "/v1/testing/health"),
             ("POST", f"/v1/execution/jobs/{uuid.uuid4()}/cancel"),
+            ("POST", f"/v1/execution/submissions/{uuid.uuid4()}/official-run-signature"),
+            ("POST", "/v1/auth/register"),
         ):
             probe = c.request(method, f"{BASE}{path}")
             check(

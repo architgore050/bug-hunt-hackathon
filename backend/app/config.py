@@ -497,9 +497,14 @@ FORBIDDEN_PARTICIPANT_ENV_EXACT = (
 
 # (b) Modules that must never be loaded in a participant process (checked in
 # sys.modules AFTER the app is created, so the check covers the full import
-# graph the factory pulled in).
+# graph the factory pulled in). app.config_staff / app.config_evaluator are
+# the GT/staff settings surfaces (spec §6: keep gt_reader and gt_author
+# settings out of anything the participant app imports) — PR final R3: the
+# docstring on config_staff claimed this was enforced; now it actually is.
 FORBIDDEN_PARTICIPANT_MODULES = (
     "app.db_gt",
+    "app.config_staff",
+    "app.config_evaluator",
     "app.routers.admin",
     "app.routers.admin_levels",
     "app.routers.admin_malpractice",
@@ -522,6 +527,16 @@ FORBIDDEN_PARTICIPANT_ROUTE_PREFIXES = (
 FORBIDDEN_PARTICIPANT_ROUTES = {
     # Amendment 1: the job cancel route belongs to the staff execution surface.
     ("POST", "/v1/execution/jobs/{job_id}/cancel"),
+    # PR final R3 (reviewer 2 F-1): the organizer/admin step-up signature that
+    # releases feedback is a STAFF operation — it lives in execution_admin.py
+    # (staff app only). Exact tuple so a regression re-adding it to the
+    # participant router fails the startup scan (it sits under /v1/execution,
+    # which no forbidden PREFIX covers).
+    ("POST", "/v1/execution/submissions/{submission_id}/official-run-signature"),
+    # PR final R3 (reviewer 2 F-2): admin-only staff registration is staff-app
+    # only; the participant auth router keeps the shared login/refresh/logout/
+    # step-up families.
+    ("POST", "/v1/auth/register"),
 }
 
 
@@ -590,22 +605,40 @@ def iter_route_signatures(app) -> list[tuple[str, str]]:
     pass vacuously. This resolves lazy includes (and stays compatible with
     eager-route FastAPI versions) and also reports websockets as
     ``("WS", path)``. Used by ``validate_participant_startup`` and the
-    process-isolation tests.
+    process-isolation tests. PR-R3: websocket signatures carry the
+    ``include_router`` prefix (the served path) on every FastAPI version.
     """
     from starlette.routing import WebSocketRoute
 
     signatures: list[tuple[str, str]] = []
 
-    def _walk(routes, prefix: str = "") -> None:
+    def _walk(routes, prefix: str = "", include_prefix: str = "") -> None:
         for route in routes:
             effective = getattr(route, "effective_candidates", None)
             if effective is not None:  # lazy include container (FastAPI >= 0.165)
-                _walk(effective(), prefix)
+                # PR-R3 (WS prefix): the container knows the include_router
+                # prefix; websocket candidates surface with an EMPTY ``path``
+                # and only the unprefixed original_route, so the prefix must
+                # be composed here or the reported signature is NOT the served
+                # path (and the fail-closed prefix scan goes blind to
+                # privileged WS paths declared inside included routers).
+                container = getattr(route, "include_context", None)
+                inc_prefix = getattr(container, "prefix", None) or ""
+                _walk(effective(), prefix, inc_prefix)
                 continue
             original = getattr(route, "original_route", None)
             target = original if original is not None else route
-            path = getattr(route, "path", None) or getattr(target, "path", None)
-            if path is None:
+            own_path = getattr(route, "path", None)
+            fallback_path = getattr(target, "path", None)
+            if own_path:
+                # HTTP candidates under lazy includes already carry the
+                # include prefix in ``path`` (as do eager-version routes).
+                path = own_path
+            elif fallback_path is not None:
+                # Empty own path: the websocket lazy-include shape — compose
+                # the include prefix so the signature equals the served path.
+                path = (include_prefix or "") + fallback_path
+            else:
                 continue
             full_path = prefix + path
             # Mounts (sub-applications) are recursed with their prefix so a

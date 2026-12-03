@@ -309,6 +309,27 @@ def main() -> None:
         raise SystemExit(
             "Refusing to start the evaluator worker with an insecure GT configuration: " + "; ".join(gt_violations)
         )
+    # PR final R3 (reviewer 1 F-2): interim identity PINNING for the legacy
+    # entrypoint (D-004 amendment — main() is kept until the legacy-role
+    # revocation sign-off, but muscle-memory `python worker.py` must not be
+    # able to resurrect a broad-credential evaluator either). The evaluator
+    # only ever SELECTs from the gt schema, so gt_reader is sufficient even
+    # for rollback; a wrong-but-present DSN (gt_admin, gt_author) must not
+    # boot silently — same standard as evaluator_worker.py (W23-R1-a M1).
+    from app.config import _dsn_role, dsn_has_identity_override
+
+    if dsn_has_identity_override(gt_url):
+        raise SystemExit(
+            "Legacy evaluator identity pinning failed: a user=/username= query parameter would override "
+            "the connect role (W23-R2-a M1); configure the DSN role in the userinfo, not the query"
+        )
+    gt_role = _dsn_role(gt_url)
+    if gt_role != "gt_reader":
+        raise SystemExit(
+            "Legacy evaluator identity pinning failed: the GT DSN must use the gt_reader role "
+            f"(got {gt_role or 'an unparseable DSN'}); use backend/evaluator_worker.py for the "
+            "identity-pinned evaluator entrypoint"
+        )
     init_gt_engine(gt_url, "bughunt-evaluator")
     # REM-002 Wave 3: the app side stays on the import-time default engine
     # (app_api DSN from the environment) in THIS legacy entrypoint; the real

@@ -131,6 +131,26 @@ def create_staff_app(staff_settings: StaffSettings | None = None) -> FastAPI:
             for v in violations:
                 log.critical("startup config violation: %s", v)
             raise RuntimeError("Refusing to start in production with insecure configuration: " + "; ".join(violations))
+        # PR final R3 (reviewer 1 F-3): identity PINNING for the staff app's
+        # app-schema DSN, mirroring the GT-side pin below and the evaluator's
+        # dual pinning. The staff process must use the bounded admin_api role
+        # for app-schema work (spec §7 role table); a legacy gt_admin or
+        # evaluator_app credential under DATABASE_URL_APP must not boot
+        # silently. Names only, never values, in the error.
+        from .config import _dsn_role, dsn_has_identity_override
+
+        staff_app_url = settings.database_url_app
+        if dsn_has_identity_override(staff_app_url):
+            raise RuntimeError(
+                "Staff identity pinning failed: a user=/username= query parameter would override "
+                "the connect role; configure the DSN role in the userinfo, not the query"
+            )
+        staff_app_role = _dsn_role(staff_app_url)
+        if staff_app_role != "admin_api":
+            raise RuntimeError(
+                "Staff identity pinning failed: the app DSN must use the admin_api role "
+                f"(got {staff_app_role or 'an unparseable DSN'})"
+            )
         effective_gt_url = staff_settings.database_url_gt if staff_settings is not None else None
         if init_staff_gt_engine(
             effective_gt_url,
@@ -160,6 +180,10 @@ def create_staff_app(staff_settings: StaffSettings | None = None) -> FastAPI:
     configure_http_stack(app)
     for router in STAFF_ROUTERS:
         app.include_router(router.router, prefix="/v1")
+    # PR final R3 (reviewer 2 F-2): the admin-only registration route rides a
+    # dedicated staff-only router (auth.staff_router) — mounted HERE only, so
+    # POST /v1/auth/register is served on the admin origin exclusively.
+    app.include_router(auth.staff_router, prefix="/v1")
     add_health_endpoint(app, staff_detail=True)
     add_ops_flags_endpoint(app)
     add_readyz_endpoint(app)

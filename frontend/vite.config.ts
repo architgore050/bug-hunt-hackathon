@@ -20,9 +20,17 @@ const staffProxy = {
   '/v1/review': { target: 'http://127.0.0.1:8101', changeOrigin: false },
   '/v1/ops': { target: 'http://127.0.0.1:8101', changeOrigin: false },
   '/v1/testing': { target: 'http://127.0.0.1:8101', changeOrigin: false },
-  // Staff-only route OUTSIDE the /v1/admin prefix (W1-R2-a MINOR-1): vite
+  // Staff-only routes OUTSIDE the /v1/admin prefix (W1-R2-a MINOR-1): vite
   // treats a '^'-prefixed key as a regex (http-proxy context matching).
+  // PR final R3: the §13.3 organizer step-up signature and the admin-only
+  // registration moved to the staff app — the gateway contract (RUNBOOK
+  // §6.4/§6.6) routes both to the admin origin, so the dev proxy mirrors it.
   '^/v1/execution/jobs/[^/]+/cancel$': { target: 'http://127.0.0.1:8101', changeOrigin: false },
+  '^/v1/execution/submissions/[^/]+/official-run-signature$': {
+    target: 'http://127.0.0.1:8101',
+    changeOrigin: false,
+  },
+  '^/v1/auth/register$': { target: 'http://127.0.0.1:8101', changeOrigin: false },
 }
 const participantProxy = {
   '/v1': { target: 'http://127.0.0.1:8100', changeOrigin: false },

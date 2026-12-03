@@ -8,8 +8,8 @@
 | Implementation branch | `fix/rem-002-process-isolation` |
 | Implementation PR | https://github.com/devansh1012007/bug-hunt-hackathon/pull/71 (living PR; all waves land on it) |
 | Related but SEPARATE PRs | #67 (scoring/admin workstream — untouched), #68 (REM-002 docs assignment), #69 (DB-4 docs) |
-| Current wave | Waves 0-5 CLOSED + post-merge integration DONE + PR FINAL REVIEW COMPLETE (round 1: reviewer 1 SATISFIED, fixes in 8e0b343; round 2: reviewer 2 SATISFIED, all 7 round-1 fixes VERIFIED, MINOR-B1 fixed). Review records: reviews/PR_R1_reviewer.md, reviews/PR_R2_reviewer.md |
-| Next action | Owner: (1) restore GitHub Actions — no run has been created for ANY branch since 2026-12-01T21:28Z (run 46749153241 is a re-run stuck `queued` with zero jobs; pushes to main 2026-12-03 also trigger nothing) — then let CI validate 9f781c1; (2) run scripts/verify_split.py in the deployment environment (zero FAIL, zero SKIP); (3) close D-003/D-004 decisions; (4) mark the TODO entry per its written criteria. Nothing further pending from the implementation side |
+| Current wave | Waves 0-5 CLOSED + post-merge integration DONE + PR FINAL REVIEW round 3 COMPLETE (4 fresh-context reviewers, 27 findings: 5 MAJOR / 16 MINOR / 6 NIT (4 MAJOR code-fixed; the fifth — CI unexecuted — resolved by the Actions restoration); transcripts: reviews/PR_R3_reviewer1-4.md). GitHub Actions RESTORED 2026-12-03: full suite (21 checks incl. all REM-002 jobs) green on af87d85; gitleaks false positives cleared (commit af87d85) |
+| Next action | (1) CI validation of the PR-R3 fix commit (Actions restored; af87d85 already fully green, the R3 fix commit re-runs the same suite); (2) run scripts/verify_split.py in the deployment environment (zero FAIL, zero SKIP — the local embedded-PG run now also reaches 7 PASS/0 SKIP); (3) close D-003/D-004 owner decisions; (4) mark the TODO entry per its written criteria. Nothing further pending from the implementation side |
 
 ## Wave state
 

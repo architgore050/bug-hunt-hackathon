@@ -10,9 +10,16 @@ export function homePathFor(role: Role): string {
   // arena prototype; every other build - flag unset or false - must never
   // route real participants into sample data, so they get the server-driven
   // Dashboard.
+  //
+  // REM-002 PR final R3 (reviewer 4 F-7): staff console paths ('/review',
+  // '/admin') no longer live in this SHARED module (it ships in the public
+  // participant artifact): the participant SPA has no such routes, and staff
+  // users on the public origin get the landing page — their consoles live on
+  // the ADMIN origin. The staff entry computes its own paths via
+  // staffHomePathFor (src/staff/paths.ts, staff-only import graph), and the
+  // CI participant-artifact scan bans the literals outright.
   if (role === 'participant') return DEMO_MODE ? '/arena/overview' : '/dashboard'
-  if (role === 'reviewer') return '/review'
-  return '/admin'
+  return '/'
 }
 
 interface AuthContextValue {

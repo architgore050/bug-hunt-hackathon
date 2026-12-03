@@ -4,9 +4,9 @@
 
 | Field | Value |
 |---|---|
-| Generated | 2026-12-03 05:07 UTC |
-| Repo revision | `8e0b343` |
-| Verdict | **CLEAN** — 6 PASS / 0 FAIL / 1 SKIP |
+| Generated | 2026-12-03 16:31 UTC |
+| Repo revision | `af87d85` |
+| Verdict | **CLEAN** — 7 PASS / 0 FAIL / 0 SKIP |
 
 ## Results
 
@@ -14,11 +14,11 @@
 |---|---|---|---|
 | a | participant env purity (boot in current env) | **PASS** | participant app boots (full lifespan) with the current environment; no forbidden GT env name present |
 | b | participant import graph GT-free | **PASS** | participant import graph clean (no app.db_gt / admin* / evaluator* / review / models_gt module loaded) |
-| c | participant route registry (no staff paths/mounts) | **PASS** | 78 routes, 0 staff paths, 0 non-standard route objects (Mount/Host/bare Router) |
-| d | staff app constructs + registers GT-authoring routes | **PASS** | 103 staff routes registered incl. all GT-authoring paths (constructed with no GT url) |
+| c | participant route registry (no staff paths/mounts) | **PASS** | 76 routes, 0 staff paths, 0 non-standard route objects (Mount/Host/bare Router) |
+| d | staff app constructs + registers GT-authoring routes | **PASS** | 104 staff routes registered incl. all GT-authoring paths (constructed with no GT url) |
 | e | retired acknowledgment absent from manifests (guard) | **PASS** | check_no_evaluator_split.sh --compose-check green (no EVALUATOR_SPLIT in manifests/shipped code; compose model asserted) |
 | f | participant frontend artifact scan | **PASS** | check_participant_bundle.sh green (no staff marker, no /v1/admin, no source maps in dist/participant; dist/staff present) |
-| g | DB role matrix (app_api / gt_reader / gt_author) | **SKIP** | NO PostgreSQL reachable at 127.0.0.1:5499 — the DB role matrix was NOT verified. Start the dev cluster (scripts/dev_db.sh), or export PGHOST/PGPORT/PGDATABASE/PGPASSWORD-free *_PASSWORD vars for the deployment database, and re-run. A SKIP here is not evidence: the gt_process_split readiness item stays unchecked. |
+| g | DB role matrix (app_api / gt_reader / gt_author) | **PASS** | all 50 role probes hold at postgresql://<role>:***@127.0.0.1:5434/bughunt (app_api gt-denied; gt_reader SELECT-only on the 4 evaluator tables; gt_author I/U on the 5 authoring tables, denied DELETE/TRUNCATE/CREATE/app) |
 
 ## How to regenerate
 
@@ -46,8 +46,4 @@ Exit status 0 = no FAIL. A SKIP is not evidence: the run that certifies the
   segmentation between services, and the production cutover are recorded
   separately (docs/implementation/REM-002/DECISIONS.md, DEPLOYMENT_RUNBOOK §6).
 - Legacy role revocation (gt_admin/scheduler) is owner-gated and not asserted here.
-
-## Skipped checks in THIS run
-
-- **DB role matrix (app_api / gt_reader / gt_author)**: NO PostgreSQL reachable at 127.0.0.1:5499 — the DB role matrix was NOT verified. Start the dev cluster (scripts/dev_db.sh), or export PGHOST/PGPORT/PGDATABASE/PGPASSWORD-free *_PASSWORD vars for the deployment database, and re-run. A SKIP here is not evidence: the gt_process_split readiness item stays unchecked.
 
