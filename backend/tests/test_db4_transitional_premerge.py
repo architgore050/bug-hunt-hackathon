@@ -53,9 +53,14 @@ def _event_scoped_keys_present() -> bool:
     inserts) are superseded by fully independent per-event rows, proven by
     test_db4_multi_event_isolation.py instead.
     """
-    dsn = os.environ.get("ADMIN_URL") or os.environ.get(
-        "DATABASE_URL_ADMIN", "postgresql+psycopg://pgadmin@127.0.0.1:5434/bughunt_test"
-    ).replace("+psycopg", "")
+    # Conftest-consistent resolution: DATABASE_URL_ADMIN (set by conftest to the
+    # actual PGPORT/TEST_DB of the run) first; only as a dead-default fallback
+    # mirror conftest's shape (127.0.0.1:$PGPORT/$TEST_DB with its defaults).
+    port = os.environ.get("PGPORT", "5434")
+    test_db = os.environ.get("TEST_DB", "bughunt_test")
+    dsn = (os.environ.get("DATABASE_URL_ADMIN") or f"postgresql://pgadmin@127.0.0.1:{port}/{test_db}").replace(
+        "+psycopg", ""
+    )
     import psycopg
 
     try:

@@ -311,8 +311,14 @@ deliverables were produced in Wave 0 and remain the complete gated packet:
   independent content+version — the leg that was red without his migration; manual submit in A
   leaves B untouched; auto-submit in A leaves B untouched; recovery in A leaves B's pointer).
 - `test_flow_uniqueness_event_scope.py` (Archit's own): **7/7 PASSED**.
-- Full regression on the integrated state: part 1 = **154 passed** (flow/worker/auth/seed/
-  gt-isolation/catalog incl. 11 catalog tests); part 2 = **152 passed + 3 failed** where the 3
+- Full regression on the integrated state: part 1 = **154 passed** (files: test_flow_gates,
+  test_flow_submissions, test_flow_auto_submit, test_flow_repo_lock, test_flow_uploads,
+  test_worker_flow, test_worker_auto_submit, test_auth, test_auth_http_lifecycle,
+  test_seed_reset_safety, test_gt_isolation, test_db4_catalog_integrity); part 2 = **152 passed
+  + 3 failed** (files: test_review_claim_release, test_participant_public_state,
+  test_admin_levels, test_release_barrier_and_late_mutations, test_security_dependencies,
+  test_participant_challenges, test_participant_submission_responses, test_submission_fence,
+  test_execution_queue, test_workspace_service, test_db4_transitional_premerge) where the 3
   failures are exactly the transitional pre-merge tests — the documented retirement path: under
   the new keys the multi-membership user's inserts SUCCEED, so the old-keys 4xx expectations are
   obsolete (PLAN §7 test 2b "retire or fold when the new keys land").
@@ -327,6 +333,29 @@ deliverables were produced in Wave 0 and remain the complete gated packet:
 - The PR branch stays keyed to the current fork main (old keys): transitional tests guard the
   window; multi-event tests key-gated; conflict-target flip rides his PR (auto-merged cleanly on
   the integration branch — no action needed from us; recorded).
-- The integration branch is deleted after evidence capture; the evidence lives here.
+- The integration branch `tmp/db4-w5-integration` is RETAINED locally until the Wave-6
+  close-out (it is the reproducible artifact for his eventual merge; never pushed; deleted
+  at Wave 6 close). The evidence lives in this file.
 
 ### Review iterations (pending)
+
+### Wave 5 review iterations + gate
+
+- Iter 1 R1 (REVIEW_W5_ITER1_R1.md): SATISFIED — 0/0/2 minors (branch-retention wording;
+  stray cosmetic on tmp branch). Full from-scratch activation reproduction on a fresh 27-chain
+  DB; dual-behavior proof; gate names cross-checked against his SQL.
+- Iter 1 R2 (REVIEW_W5_ITER1_R2.md): SATISFIED-WITH-NITS — 0/0/4 minors (ADMIN_URL-first
+  hazard; branch claim as-written; partition precision; dead default DSN). Live both-direction
+  proofs; honest-claims audit passed.
+- Folds: WAVE_LOG retention wording + full file lists; gate DSN made conftest-consistent
+  (DATABASE_URL_ADMIN primary, +psycopg stripped, PGPORT/TEST_DB fallback; the ADMIN_URL-first
+  branch removed); interim format violation found and fixed (ruff format).
+- Iter 2 R1 (REVIEW_W5_ITER2_R1.md): SATISFIED on substance — 0/1 major (the DSN line length
+  failing the CI-required `ruff format --check`) + 2 minors. Reproduced the 154/152 partition
+  bit-exactly on a faithful integration sim.
+- Iter 2 R2 (REVIEW_W5_ITER2_R2.md): SATISFIED — 0/0/2 minors (same format line; record
+  stub). Re-verified PR #93 OPEN online, head unchanged; dual behavior re-proved.
+- Final folds: ruff format applied (line split; suite re-run 4 passed); this record filled.
+- **Gate result: PASSED — Wave 5 closed.** The integration evidence stands: when Archit's PR
+  #93 merges, the tree needs NO further DB-4 changes to activate (conflict target flip rides
+  his commit; the multi-event tests un-skip; the transitional module retires itself).
