@@ -35,12 +35,48 @@ from missing configuration.
 from __future__ import annotations
 
 import json
+import os
 import uuid
 
 import pytest
 from app.db import app_session
 from flow_helpers import flow_client, go_live
 from sqlalchemy import text
+
+
+def _event_scoped_keys_present() -> bool:
+    """True when Archit's 0025 event-scoped uniqueness keys are live.
+
+    These tests guard the pre-merge window (old per-user keys). The moment the
+    event-scoped keys land, that window closes and this file retires: the
+    multi-membership behaviors it pins (deterministic 4xx from swallowed
+    inserts) are superseded by fully independent per-event rows, proven by
+    test_db4_multi_event_isolation.py instead.
+    """
+    dsn = os.environ.get("ADMIN_URL") or os.environ.get(
+        "DATABASE_URL_ADMIN", "postgresql+psycopg://pgadmin@127.0.0.1:5434/bughunt_test"
+    ).replace("+psycopg", "")
+    import psycopg
+
+    try:
+        with psycopg.connect(dsn) as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT count(*) = 3 FROM pg_constraint WHERE conname IN ("
+                "'ux_participant_pointers_event_user',"
+                "'ux_participant_progress_event_user_level',"
+                "'ux_level_drafts_event_author_level')"
+            )
+            return bool(cur.fetchone()[0])
+    except (psycopg.OperationalError, OSError):  # DB unreachable: treat as old keys
+        return False
+
+
+if _event_scoped_keys_present():
+    pytest.skip(
+        "pre-merge transitional window closed: Archit's 0025 event-scoped keys are live "
+        "(covered instead by test_db4_multi_event_isolation.py)",
+        allow_module_level=True,
+    )
 
 MULTI_EMAIL = "p1.team1@example.com"
 CONTROL_EMAIL = "p2.team1@example.com"

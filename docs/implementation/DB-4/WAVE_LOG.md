@@ -288,3 +288,45 @@ deliverables were produced in Wave 0 and remain the complete gated packet:
   amendment.
 - **Gate result: PASSED — Wave 3 closed as correctly-blocked (zero activation-adjacent leakage;
   owner packet complete; activation awaits Q1/Q2 answers).**
+
+---
+
+## Wave 5 — Archit integration + activation (throwaway local branch; his PR #93 still OPEN, head unchanged `281b8a6117`)
+
+### Integration mechanics (per PLAN Wave 5 rules)
+
+- Throwaway branch `tmp/db4-w5-integration` = our `74e920a` + merge of his
+  `fix/migration-0003-event-id-uniqueness` @ `281b8a6117`. **Never pushed; not PR head.**
+- Merge conflicts resolved per the F7 rules: TODO.md (both hunks preserved: our Devansh
+  assignment wording + his "Landed 2026-12-02 migration-0003 slice" note + his attribution);
+  levels.py auto-merged with BOTH preserved (our 14 event-scoped predicates + his conflict-target
+  flip at :485); ci.yml auto-merged (all four DB-4/flow test files in shards incl. his
+  test_flow_uniqueness_event_scope.py).
+- Fresh-DB chain on the integration branch: **27 migrations** (0025_event_scoped_flow_uniqueness
+  applies before 0025_level_ticket_results — `e` < `l` — and before 0026; all three coexist).
+
+### Activation evidence (the moment the multi-event tests stop skipping)
+
+- `test_db4_multi_event_isolation.py`: **6/6 PASSED** (gate reads event-scoped; drafts
+  independent content+version — the leg that was red without his migration; manual submit in A
+  leaves B untouched; auto-submit in A leaves B untouched; recovery in A leaves B's pointer).
+- `test_flow_uniqueness_event_scope.py` (Archit's own): **7/7 PASSED**.
+- Full regression on the integrated state: part 1 = **154 passed** (flow/worker/auth/seed/
+  gt-isolation/catalog incl. 11 catalog tests); part 2 = **152 passed + 3 failed** where the 3
+  failures are exactly the transitional pre-merge tests — the documented retirement path: under
+  the new keys the multi-membership user's inserts SUCCEED, so the old-keys 4xx expectations are
+  obsolete (PLAN §7 test 2b "retire or fold when the new keys land").
+- Retirement implemented on the PR branch: `test_db4_transitional_premerge.py` gained a
+  module-level key-gate (queries the three ux_ constraint names; skips with the window-closed
+  reason when live). Dual behavior proven: old-keys chain → 4 tests run and pass (pre-merge
+  guard intact); new-keys chain → module skip (verified against the integrated DB before
+  re-provisioning).
+
+### PR-branch state after Wave 5
+
+- The PR branch stays keyed to the current fork main (old keys): transitional tests guard the
+  window; multi-event tests key-gated; conflict-target flip rides his PR (auto-merged cleanly on
+  the integration branch — no action needed from us; recorded).
+- The integration branch is deleted after evidence capture; the evidence lives here.
+
+### Review iterations (pending)
