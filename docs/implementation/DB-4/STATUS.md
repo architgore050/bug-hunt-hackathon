@@ -69,3 +69,13 @@ from WAVE_LOG's final entries and DECISIONS.md's pending questions.
   owner Q1/Q2. CI remains "executor of record" the moment the account unblocks — no changes
   needed to any workflow to resume: push events, manual dispatch and the queued rerun all
   stand ready.
+
+## Renumber addendum (2026-12-03, second merge)
+
+Main's rename `0025_level_ticket_results.sql` → `0026_level_ticket_results.sql` (merged via
+`9ed58ca`) took the 0026 slot; the DB-4 hardening migration renumbered to
+`0027_db4_constraint_hardening.sql` (content unchanged). The first post-merge push's CI
+failure (all nine backend jobs, `relation "app.level_ticket_results" does not exist`) was
+this numbering collision applying the REVOKE before the table — resolved by the renumber;
+see WAVE_LOG's second-merge addendum and DECISIONS D-3. Current chain tail:
+`0025_event_scoped_flow_uniqueness` → `0026_level_ticket_results` → `0027_db4_constraint_hardening`.

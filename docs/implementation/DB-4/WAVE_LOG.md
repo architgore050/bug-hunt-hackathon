@@ -565,4 +565,22 @@ spec (never by side-picking):
   (next free number; content byte-unchanged). All 35 live references updated (TODO, catalog
   test, DECISIONS D-3/D-5, MIGRATION_RUNBOOK, PLAN, SCHEMA_MAP, WAVE_LOG); dated REVIEW_*
   evidence records keep their historical citations. Archit's 0025 untouched, never renumbered.
-  DECISIONS D-3 carries the full renumber rationale.
+  DECISIONS D-3 carries the full renumber rationale. (Count correction: the reference
+  sweep spanned more than the first-merge 35 — R3-RENUMBER caught seed.py:645 and
+  DATA_MODEL.md ×5 among the residues; all folded in the same commit, see the R3 record
+  below.)
+
+- R3-RENUMBER (fresh-context reviewer on the renumber commit): CHANGES_REQUIRED → all
+  findings folded. BLOCKER: seed.py stale "migration 0026" comment → 0027. MAJORs:
+  DATA_MODEL.md five `(0026, DB-4)` cites → 0027; MIGRATION_RUNBOOK §2 chain description
+  rewritten (pre-merge → post-rename chain, load-bearing glob-order note); SCHEMA_MAP §4
+  ordering diagram rewritten (pre-merge / PR-93-lands / main-renames / DB-4-adds lines +
+  load-bearing note); SOURCE_MATRIX "two 0025 coexist" claims corrected (one 0025 + one 0026
+  post-rename; cosmetic header item resolved upstream). MINORs: db4 catalog-test
+  docstrings/messages re-phrased 0026→0027 (executable logic already used constants);
+  PLAN.md authoring-time justification annotated with the renumber addendum; 0027 header
+  grant-history comment made accurate (upstream already narrowed the grant to the DML
+  quartet — REVOKE is a fresh-bootstrap no-op, belt-and-braces for upgrade DBs). NIT:
+  STATUS.md carries the renumber note. Dated REVIEW_*.md records intentionally keep
+  historical citations. Chain verified: 0025_event_scoped (Archit) → 0026_level_ticket
+  (creates table) → 0027_db4 (hardens grants after) — the CI failure mode is eliminated.

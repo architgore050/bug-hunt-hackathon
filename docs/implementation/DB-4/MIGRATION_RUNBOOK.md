@@ -9,13 +9,13 @@ this against production or user data without explicit owner authorization.**
 Run before every constraint-adding migration; all preflights are fail-closed:
 
 ```sql
--- gt_revisions integrity (0026)
+-- gt_revisions integrity (0027)
 SELECT count(*) FROM gt.gt_revisions r
   LEFT JOIN app.challenge_versions cv ON cv.id = r.challenge_version_id
   WHERE cv.id IS NULL;                                  -- orphans (FK blockers)
 SELECT challenge_version_id, revision_no, count(*)
   FROM gt.gt_revisions GROUP BY 1,2 HAVING count(*) > 1; -- duplicates (unique blockers)
--- execution plane (0026); execution_leases PK is lease_id (0019:180),
+-- execution plane (0027); execution_leases PK is lease_id (0019:180),
 -- execution_workers PK is worker_id TEXT (0019:10)
 SELECT count(*) FROM app.execution_leases l
   LEFT JOIN app.execution_workers w ON w.worker_id = l.worker_id
@@ -33,17 +33,21 @@ DO-block pre-check refuses to run over dirty data (0004/0005 convention).
 
 - Runner: `scripts/migrate.sh` — transactional per file, advisory-lock serialized, applied
   in lexicographic filename order; tracking via `app.schema_migrations`.
-- Sequence on a DB that already has the live chain (…0025_level_ticket_results):
-  1. `0025_event_scoped_flow_uniqueness.sql` (Archit's, when his PR merges) — expand/
+- Sequence on a DB that already has the live chain (post-merge 2026-12-03: …
+  `0025_event_scoped_flow_uniqueness` → `0026_level_ticket_results` → `0027_db4_constraint_hardening`):
+  1. `0025_event_scoped_flow_uniqueness.sql` (Archit's — LANDED via PR #93 + PR #99) — expand/
      contract of the three participant keys; idempotent; duplicate pre-check.
-  2. `0027_db4_constraint_hardening.sql` (Devansh's) — gt_revisions FK+unique,
+  2. `0026_level_ticket_results.sql` (main; renamed from 0025_level_ticket_results.sql —
+     idempotent re-apply for DBs that recorded the old filename) — creates
+     `app.level_ticket_results` with the DML-quartet grant.
+  3. `0027_db4_constraint_hardening.sql` (Devansh's; drafted as 0026_db4_constraint_hardening.sql,
+     renumbered to 0027 after main took the 0026 slot — see DECISIONS D-3) — gt_revisions FK+unique,
      execution_leases.worker_id / execution_results.lease_id FKs, review_items status
      index; all guarded (pg_constraint / IF NOT EXISTS); RESTRICT/NO ACTION; nullability
-     preserved.
-  - The two 0025_* files are DDL-disjoint from each other and from 0026; duplicate numbering
-    follows the repo's intentional 0005_* convention and is order-neutral. 0026 additionally
-    narrows a runtime-role GRANT on the one table 0025_level_ticket_results created (the
-    F-D-06/07 drift, DECISIONS D-5) — a grant-level touch, not a DDL collision.
+     preserved; narrows the runtime-role grant on `app.level_ticket_results` (the F-D-06/07
+     drift, DECISIONS D-5) AFTER that table exists — the lexicographic order is now
+     load-bearing, which is exactly why the renumber was required.
+  - Renumber note: `0025_event_scoped_flow_uniqueness.sql` (Archit's) is never renumbered.
 - Deploy order constraint (code ↔ schema):
   - Wave 2 query predicates are event-scoped in code FIRST — they are correct under both
     old and new participant keys (old keys reject second-event rows; new keys allow them;

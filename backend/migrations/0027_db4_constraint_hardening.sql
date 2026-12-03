@@ -36,7 +36,7 @@
 -- participant_progress / level_drafts — old and new constraints, indexes, any
 -- renumbering) are Archit's upstream PR #93 (0025_event_scoped_flow_uniqueness.sql);
 -- this file never touches them, nor any 0003/0025_* DDL object — the DDL sets are
--- disjoint; the one grant-level touch on the 0025_level_ticket_results table is the
+-- disjoint; the one grant-level touch on the 0026_level_ticket_results table is the
 -- F-D-06/07 drift remediation, DECISIONS.md D-5 (MIGRATION_RUNBOOK.md §2,
 -- SCHEMA_MAP.md §4). Forward-only, expand-only: no row
 -- is deleted or rewritten. Applied by scripts/migrate.sh as pgadmin inside its
@@ -144,11 +144,14 @@ CREATE INDEX IF NOT EXISTS ix_app_review_items_active_queue
 
 -- Adjacent-finding remediation (recorded in DECISIONS.md D-5 / WAVE_LOG.md; required by the
 -- PLAN §7 regression list, which includes test_seed_reset_safety):
--- 0025_level_ticket_results.sql:36 granted ALL on app.level_ticket_results to
+-- The level-ticket migration originally granted ALL on app.level_ticket_results to
 -- app_api, which violates the F-D-06/07 (DB-5) invariant the seed-reset-safety
 -- suite enforces: the runtime role holds DML only — never TRUNCATE (ledger/
 -- workspace append-only guards are trigger-based, so TRUNCATE would bypass
--- them), REFERENCES or TRIGGER. This migration restores the invariant for that
--- one table; gt_admin and scheduler keep ALL on app tables by policy
--- (scripts/dev_db.sh grant block). REVOKE is naturally idempotent.
+-- them), REFERENCES or TRIGGER. Upstream has since narrowed that migration's own
+-- grant to the DML quartet (0026_level_ticket_results.sql), so on fresh
+-- bootstraps this REVOKE is a no-op; it remains the belt-and-braces for upgrade
+-- databases that applied the original GRANT-ALL era file. gt_admin and scheduler
+-- keep ALL on app tables by policy (scripts/dev_db.sh grant block).
+-- REVOKE is naturally idempotent.
 REVOKE TRUNCATE, REFERENCES, TRIGGER ON app.level_ticket_results FROM app_api;

@@ -642,7 +642,7 @@ def main(reset: bool) -> None:
         # statements must not run on the runtime roles, and the roles cannot
         # share a transaction. A crash mid-reset leaves a partially cleared
         # dev database; recovery is simply running --reset again.
-        # DB-4 (migration 0026): gt.gt_revisions now carries an ON DELETE
+        # DB-4 (migration 0027): gt.gt_revisions now carries an ON DELETE
         # RESTRICT FK to app.challenge_versions, so the gt rows must clear
         # BEFORE the app rows they reference. Deleting gt first is also safe
         # in the other direction: no app table carries an FK into gt.*.
