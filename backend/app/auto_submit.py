@@ -101,9 +101,9 @@ def _auto_payload_for(
         session.execute(
             text(
                 "SELECT payload FROM app.level_drafts "
-                "WHERE author_id = CAST(:u AS uuid) AND level_no = :l AND event_id = CAST(:e AS uuid)"
+                "WHERE author_id = CAST(:u AS uuid) AND event_id = CAST(:e AS uuid) AND level_no = :l"
             ),
-            {"u": user_id, "l": level_no, "e": str(member["event_id"])},
+            {"u": user_id, "e": str(member["event_id"]), "l": level_no},
         )
         .mappings()
         .first()
@@ -155,8 +155,9 @@ def _auto_payload_for(
             None,
             note,
         )
-    # Levels 3-4: compute the diff of the saved workspace against the frozen base
-    diff = _compute_diff_from_draft(session, user_id, level_no, challenge_version_id)
+    # Levels 3-4: compute the diff of the saved workspace against the frozen base.
+    # Event-scoped like the router path: the draft lookup keys on (author, event, level).
+    diff = _compute_diff_from_draft(session, user_id, str(member["event_id"]), level_no, challenge_version_id)
     if diff.strip():
         meta = _stage_computed_diff(session, member, user_id, level_no, diff)
         payload = {

@@ -496,3 +496,52 @@ deliverables were produced in Wave 0 and remain the complete gated packet:
   21:28:05Z CodeQL run + the permanently-queued rerun) — event ingestion remains dead at
   session close, exactly as the root-cause record states. The final push of this line is
   itself the last canary of the session; a resuming agent re-checks with `gh run list`.
+
+### Merge addendum — PR #70 conflict resolution (2026-12-03, fresh session)
+
+Trigger: PR #70 reported `mergeable: CONFLICTING / mergeState: DIRTY` against `main` (tip
+`76d75be`, which had absorbed Archit's PR #93 + PR #99 follow-ups, PR #68/#69 spec merges,
+PR #96/#97/#98/#99 CI/e2e/grant work). A throwaway resolution branch `pr70-resolve` merged
+`origin/main` into the PR branch head `9d25bd7` with conflict resolution by logic/correctness/
+spec (never by side-picking):
+
+- `backend/app/auto_submit.py` (1 hunk): draft-read predicate/param order — adopted main's
+  form (`event_id AND level_no` ordering, named binds `{"u","e","l"}`); semantically identical.
+- `backend/app/level_submissions.py` (1 hunk): adopted main's explicit-event signature
+  `_compute_diff_from_draft(s, user_id, event_id, level_no, challenge_version_id)` — REQUIRED,
+  because the auto-merged call sites (`auto_submit.py`, `routers/levels.py`) pass
+  `str(member["event_id"])`; the PR's subquery variant would have broken the signature.
+  The DB-4 authority comment was adapted (server-derived membership event, never HTTP input).
+- `backend/app/routers/levels.py` (4 hunks): adopted main's draft predicate ordering +
+  0025 comment; CRITICAL correctness fact: the PR branch's `ON CONFLICT (author_id, level_no)`
+  would ERROR under 0025's keys ("no unique or exclusion constraint matching the ON CONFLICT
+  specification") — main's `ON CONFLICT (event_id, author_id, level_no)` flip was mandatory.
+- `TODO.md` (1 hunk): main had a DUPLICATE DB-4 checklist entry (assignment item + terse
+  restatement). Deduped into ONE entry: assignment/scope paragraphs + Archit's landed-facts
+  paragraph (0025 via PR #93 + PR #99, attribution preserved) + the PR-70 implementation-status
+  paragraph (stale "rides Archit's open PR #93" corrected — it merged).
+- Auto-merged verification (3 fresh-context reviewers — R-CODE / R-OVERLAP / R-SPEC, all
+  VERDICT: SATISFIED, zero blockers/majors): PR's deterministic D-2 membership resolution
+  (replacing main's unscoped `LIMIT 1` anti-pattern in `scan_and_submit`) preserved;
+  `flow.py` untouched by main (PR's event-scoped version intact); ci.yml union complete
+  (workflow_dispatch + 0025 shard entry + DB-4 shards); seed.py reset-order fix + main's
+  quality fixes coexist; 0025 migration + tests byte-identical to main; DATA_MODEL.md both
+  syncs coexist; 27-migration chain (two 0025 prefixes coexist by filename in
+  `schema_migrations`, per DECISIONS D-3).
+- Doc-only follow-ups folded: QUERY_MAP.md merge-status banner, STATUS.md next-action update,
+  SOURCE_MATRIX row 8 → RESOLVED, TODO §6 invariant-note supersession pointer, seed reset-order
+  attribution fix. AUD-008/AUD-009 checkbox state left exactly as main (PR #69 reconciliation)
+  set them — trunk's deliberate reopen respected, not overridden by the merge.
+- Known limitation recorded honestly: sandbox lacks psycopg/sqlalchemy, so the full suite
+  could not be re-run locally post-merge (pre-merge baseline 309 passed + 1 key-gate skip
+  remains the recorded local evidence; py_compile + ast parse + 268-test collection minus
+  49 env-missing import errors verified). R-SPEC notes the post-merge count differs
+  predictably (multi-event module +6 activated, transitional module self-retires at
+  collection) — to be re-measured on provisioned PG by the owner/resuming agent.
+- Sidequest manifest disclosure (caught by R2-FINAL, the second fresh-context reviewer):
+  the merge's modify/delete case for `organizer/sidequest-flags.json` (main tip `76d75be`
+  deliberately untracked the generated hash manifest; PR side never modified it) left the
+  working-tree copy behind, which was then staged by the bulk `git add`. Resolved in the
+  amended merge commit by deleting the file — main's tip decision honored (CI regenerates
+  the manifest via `build_marina_challenge.py --flags-only` before every consumer), no
+  regenerated hashes or local fingerprints baked into shared history.

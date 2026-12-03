@@ -21,7 +21,7 @@
 - Fork PR #67 (`feature/devansh-scoring-admin-console`, Devansh's scoring/admin workstream) — MERGED at `22dadfe` = current fork main HEAD. Out of DB-4 scope; workstream kept separate.
 - Fork PR #69 (`spec/db-4-event-scoped-state`) — OPEN, docs-only TODO ownership assignment (Devansh owns DB-4 remainder; Archit preserved). Not the implementation PR.
 - Fork PR #68 (`spec/rem-002-process-isolation`) — OPEN, out of scope (REM-002).
-- **Archit's DB-4 slice exists: upstream `architgore050/bug-hunt-hackathon` PR #93 (OPEN)** — see `ARCHIT_STATUS.md` for the full integration record.
+- **Archit's DB-4 slice exists: upstream `architgore050/bug-hunt-hackathon` PR #93 (OPEN at time of recording — MERGED into fork main 2026-12-02/03; see the merge addendum below and `ARCHIT_STATUS.md`)** — see `ARCHIT_STATUS.md` for the full integration record.
 - Upstream repo is the fork parent (`architgore050/bug-hunt-hackathon`); upstream PR #67 is a different PR from fork PR #67. Fork main last synced with upstream at upstream `e04def4` (PR #94 secret-hygiene-flags merged).
 
 ## Current wave
@@ -39,15 +39,18 @@
 ## Next action
 
 For the owner/reviewer: answer Q1/Q2 (email identity + login tenant context) to unblock Wave 3
-activation; merge or comment on upstream PR #93 (Archit's slice) — when it lands on fork main,
-this PR needs no further changes to activate (integration evidence in WAVE_LOG Wave 5). For a
-resuming agent: everything needed is in this directory; start from WAVE_LOG's final entries and
-DECISIONS.md's pending questions.
+activation. (2026-12-03 merge addendum: Archit's upstream PR #93 + review follow-ups PR #99 have
+MERGED into fork main; the PR-70 merge resolution adopted his 0025 migration and conflict-target
+flip byte-identically — integration evidence in WAVE_LOG Wave 5 is now realized, no further
+changes needed to activate.) For a resuming agent: everything needed is in this directory; start
+from WAVE_LOG's final entries and DECISIONS.md's pending questions.
 
 ## Continuation addendum (2026-12-03, post-close-out)
 
 - Resumed in a fresh session from this directory only; state re-verified (branch @ `7f20946`,
-  PR #70 OPEN, tree clean, waves 0-6 per WAVE_LOG; upstream PR #93 still OPEN).
+  PR #70 OPEN, tree clean, waves 0-6 per WAVE_LOG; upstream PR #93 still OPEN at that time —
+  superseded 2026-12-03: PR #93 + PR #99 have MERGED into fork main; see the merge addendum
+  at the end of this file and in WAVE_LOG).
 - CI-plane forensics completed (full evidence in WAVE_LOG's continuation entries): fork
   Actions dead since 2026-12-01T21:28Z at a plane BELOW repository settings — event
   ingestion (zero runs on any push/PR event), workflow_dispatch (422 "Actions has been

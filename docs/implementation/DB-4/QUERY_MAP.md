@@ -1,5 +1,18 @@
 # QUERY_MAP.md — DB-4 Problem A call-site inventory (event-scoped participant state)
 
+> **Merge addendum 2026-12-03 (post-merge status of this snapshot):** every "Required change /
+> Change needed" row below has been EXECUTED on `fix/db-4-event-scoped-state-integrity` (Wave 2)
+> and verified in the merged tree with `origin/main` (PR #70 resolution commit): all draft
+> reads/locks/updates key `(event_id, author_id, level_no)`; `flow.*` helpers take `event_id`;
+> `_pending_participants` joins `ptr.event_id = pp.event_id`; the `_auto_payload_for` draft
+> lookup is event-keyed via `member["event_id"]`; and the diff helper now carries the explicit
+> event parameter `_compute_diff_from_draft(s, user_id, event_id, level_no, challenge_version_id)`
+> (main's PR-#99 form, adopted by the merge — the pre-merge subquery variant and the old 3-arg
+> call sites are gone). Archit's PR #93 + follow-ups PR #99 have LANDED on `main`; the merge
+> adopted his `ON CONFLICT (event_id, author_id, level_no)` conflict target verbatim, so the
+> "does NOT yet contain his conflict-target commit" note below is historical (true when
+> recorded, superseded by the merge). The table body is retained as the dated Wave 0/1 record.
+
 **Workstream:** DB-4 / AUD-040, Wave 0/1 query mapping (read-only agent W0-G4)
 **Branch inspected:** `fix/db-4-event-scoped-state-integrity`
 **Purpose:** complete inventory of every read/write/lock/conflict-target/join touching
