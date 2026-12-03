@@ -48,10 +48,20 @@ DECISIONS.md's pending questions.
 
 - Resumed in a fresh session from this directory only; state re-verified (branch @ `7f20946`,
   PR #70 OPEN, tree clean, waves 0-6 per WAVE_LOG; upstream PR #93 still OPEN).
-- CI-plane forensics sharpened: fork Actions dead since 2026-12-01T21:28Z (zero runs; upstream
-  healthy today; workflow files byte-verified valid; permissions enabled) — fork-account-scoped
-  event-processing failure. Full evidence in WAVE_LOG's continuation entry.
-- Repair attempted in-session: workflow disable→enable toggle + `workflow_dispatch:` added to
-  ci.yml (this PR) + push/dispatch probes. Results recorded in WAVE_LOG.
+- CI-plane forensics completed (full evidence in WAVE_LOG's continuation entries): fork
+  Actions dead since 2026-12-01T21:28Z at a plane BELOW repository settings — event
+  ingestion (zero runs on any push/PR event), workflow_dispatch (422 "Actions has been
+  disabled for this repository") and runner allocation (rerun created but permanently queued,
+  zero jobs) are all dead, while repo permissions are enabled (fully cycled off/on), workflow
+  states active, workflow files byte-verified valid, and the upstream repo runs healthily.
+  Pattern matches an account-level hold (most likely billing/payment). NOT repo-fixable.
+- Repair actions taken: workflow disable→enable toggle; full repo-permission off/on cycle;
+  `workflow_dispatch:` added to this PR's ci.yml (permanent manual-trigger escape hatch);
+  push/dispatch/rerun probes with results recorded.
+- Owner action required (outside code): check github.com/settings/billing (payment method /
+  spending limit); if clean, contact GitHub Support to lift the Actions hold. Queued rerun
+  `46749153241` is the live canary.
 - Workstream remains complete per plan; nothing re-opened. Wave 3 still correctly gated on
-  owner Q1/Q2.
+  owner Q1/Q2. CI remains "executor of record" the moment the account unblocks — no changes
+  needed to any workflow to resume: push events, manual dispatch and the queued rerun all
+  stand ready.

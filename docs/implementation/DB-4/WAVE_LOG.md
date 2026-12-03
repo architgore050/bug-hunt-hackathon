@@ -447,3 +447,34 @@ deliverables were produced in Wave 0 and remain the complete gated packet:
   3. Probe A (event processing): this commit's push = pull_request synchronize event probe.
   4. Probe B (runner/account plane): manual `gh workflow run` dispatch on this branch head.
 - Probe results: RECORDED IN THE FOLLOW-UP ENTRY (kept honest and separate from the plan).
+
+### Continuation follow-up — probe results and root-cause conclusion
+
+- Probe A (event processing, post workflow-state toggle): the push of `0f28ef1` (which added
+  the `workflow_dispatch:` trigger) created NO run — checked at +60s and via raw runs API.
+  Event ingestion remains dead.
+- Probe B (manual dispatch): HTTP 422 — "Actions has been disabled for this repository" —
+  unchanged by the workflow-state toggle AND by a full repo-level permission cycle
+  (enabled=false verified → enabled=true verified).
+- Probe C (rerun of an old completed run, a different creation path): the rerun WAS created
+  (run `46749153241`, run_started_at 2026-12-03T04:27:18Z) but sits permanently QUEUED with
+  zero jobs scheduled (jobs API returns empty; still queued 4+ minutes in). The runner
+  allocation plane is dead as well.
+- Full repo-level permission cycle performed cleanly (state verified at each step); it has
+  no effect on any probe. Workflow states remain "active".
+- Root-cause conclusion (combined evidence): GitHub has Actions suspended for this
+  account/repo at a plane BELOW repository settings — event ingestion, dispatch and runner
+  allocation are all dead while every API-visible setting says enabled, the workflow files are
+  byte-verified valid, and the upstream repo (same workflow family) runs healthily today.
+  The 422 wording plus the permanently-queued-with-no-jobs pattern matches a billing/payment
+  hold on the account (GitHub disables Actions account-wide on failed payment — public repos
+  included) or an equivalent account-level support-lifted flag.
+- Owner action required (outside code): check github.com/settings/billing (payment method /
+  spending limit); if clean, contact GitHub Support to lift the Actions hold. The queued
+  rerun `46749153241` is the live canary — when it starts executing, the account is unblocked.
+- Standing canaries after this session: queued rerun `46749153241` (auto-executes when
+  unblocked); `workflow_dispatch:` now on this PR's ci.yml (manual trigger available the
+  moment the account unblocks); push events resume automatically once ingestion returns.
+- CI honesty: NO CI execution of the DB-4 branch has been possible from 2026-12-01T21:28Z
+  onward (account-level, not repo-fixable). The 309-pass local-PG evidence recorded above
+  remains the verification of record; no false CI claims are made anywhere in this corpus.
