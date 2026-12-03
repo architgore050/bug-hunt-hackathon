@@ -750,6 +750,7 @@ def main(
                 "DELETE FROM app.review_items",
                 "DELETE FROM app.disputes",
                 "DELETE FROM app.submission_flag_results",
+                "DELETE FROM app.submission_ticket_results",
                 "DELETE FROM app.submission_scores",
                 "DELETE FROM app.runner_evaluations",
                 "DELETE FROM app.submissions",
@@ -1240,7 +1241,7 @@ def _seed_ground_truth(gt_session_, challenge_id: str, base_dir: Path, bugs: lis
         gt_session_.execute(
             text(
                 "INSERT INTO gt.gt_bugs (id, challenge_version_id, code, title, severity, category, points, "
-                "root_cause_group, explanation, level) VALUES (CAST(:i AS uuid), CAST(:c AS uuid), :code, :t, :sev, :cat, :pts, :rcg, :expl, :lvl)"
+                "root_cause_group, explanation, level, ticket) VALUES (CAST(:i AS uuid), CAST(:c AS uuid), :code, :t, :sev, :cat, :pts, :rcg, :expl, :lvl, :ticket)"
             ),
             {
                 "i": bug_id,
@@ -1253,6 +1254,9 @@ def _seed_ground_truth(gt_session_, challenge_id: str, base_dir: Path, bugs: lis
                 "rcg": bug["root_cause_group"],
                 "expl": bug["explanation"],
                 "lvl": bug.get("level"),
+                # Manifest bugs carry the repair-set ticket id that Levels 3/4
+                # score (expansion spec 6.1); legacy tuple fixtures have none.
+                "ticket": bug.get("ticket"),
             },
         )
         for loc in bug["locations"]:

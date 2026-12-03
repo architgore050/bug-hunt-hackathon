@@ -1,22 +1,15 @@
-"""Level-submission domain helpers shared by the HTTP router and the worker
-(AUD-017 / REM-050, baseline 7.5).
+"""Level submission domain module (AUD-017 / REM-050).
 
-This module owns the level-submission contract that both the participant
-router (``routers/levels.py``) and the deadline worker (``auto_submit.py``)
-must agree on: the flag payload models and their validation against the
-frozen repo version, the location cap, and the draft-to-diff artifact
-staging. Both import from here; neither imports the other's internals.
+The flag contract, its validation rules and the server-side draft/diff
+artifact helpers are shared by the participant HTTP surface
+(`routers/levels.py`) and the deadline auto-submit worker
+(`auto_submit.py`). They are domain logic, not router logic, so they live
+here and BOTH callers import from this module.
 
-The names keep their historical router spelling (leading underscores
-included) so existing importers keep working unchanged. Helper behavior
-and docstrings are behavior-identical to the router's last event-scoped
-definitions (the deadline and router paths share one event-scoped
-_compute_diff_from_draft since PR 99's follow-ups); this is a move, not a
-redesign.
-
-This module never touches the gt schema and never decides verdicts:
-validation is structural (taxonomy, spans, file existence), and evaluation
-stays in the evaluator workers.
+Import-boundary rule (AUD-017): this module must never import anything from
+``app.routers`` - the dependency direction is router -> domain, never the
+reverse. `tests/test_import_boundaries.py` parses this file with the AST and
+fails if the boundary regresses.
 """
 
 from __future__ import annotations
@@ -108,6 +101,24 @@ def _validate_flag(s: Session, flag: FlagIn, level_no: int, challenge_version_id
     }
 
 
+# --- payload models -----------------------------------------------------------
+
+
+class FlagLocation(BaseModel):
+    file_path: str = Field(max_length=500)
+    line_start: int = Field(ge=1, le=100000)
+    line_end: int = Field(ge=1, le=100000)
+
+
+class FlagIn(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    category: str
+    description: str = Field(min_length=1, max_length=2000)
+    evidence: str | None = Field(default=None, max_length=2000)
+    claimed_severity: str | None = Field(default=None, pattern="^(low|medium|high|critical)$")
+    locations: list[FlagLocation] = Field(default_factory=list, max_length=MAX_LOCATIONS)
+
+
 def _compute_diff_from_draft(s: Session, user_id: str, event_id: str, level_no: int, challenge_version_id: str) -> str:
     """Unified diff between the frozen base repo and the participant's server
     draft for this level. Computed on the server from authoritative copies."""
@@ -176,21 +187,3 @@ def _stage_computed_diff(s: Session, member: dict, user_id: str, level_no: int, 
         "size_bytes": saved["size_bytes"],
         "storage_key": saved["storage_key"],
     }
-
-
-# --- payload models -----------------------------------------------------------
-
-
-class FlagLocation(BaseModel):
-    file_path: str = Field(max_length=500)
-    line_start: int = Field(ge=1, le=100000)
-    line_end: int = Field(ge=1, le=100000)
-
-
-class FlagIn(BaseModel):
-    title: str = Field(min_length=1, max_length=120)
-    category: str
-    description: str = Field(min_length=1, max_length=2000)
-    evidence: str | None = Field(default=None, max_length=2000)
-    claimed_severity: str | None = Field(default=None, pattern="^(low|medium|high|critical)$")
-    locations: list[FlagLocation] = Field(default_factory=list, max_length=MAX_LOCATIONS)

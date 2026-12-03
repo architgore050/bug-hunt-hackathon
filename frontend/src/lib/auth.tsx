@@ -1,15 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { DEMO_MODE } from '../arena/config'
 import { api, isSessionRevoked, onSessionRevoked, refreshSession, refreshSessionFromBroadcast, setAccessToken } from './api'
 import type { Me, LoginResponse, Role } from './types'
 
 export function homePathFor(role: Role): string {
-  // Demo builds (VITE_ARENA_DEMO explicitly true) land participants in the
-  // arena prototype; every other build - flag unset or false - must never
-  // route real participants into sample data, so they get the server-driven
-  // Dashboard.
+  // Participants land on the server-driven Dashboard; the former demo arena
+  // prototype (VITE_ARENA_DEMO) was removed from the module graph entirely,
+  // so no build path can route real participants into sample data.
   //
   // REM-002 PR final R3 (reviewer 4 F-7): staff console paths ('/review',
   // '/admin') no longer live in this SHARED module (it ships in the public
@@ -18,7 +16,7 @@ export function homePathFor(role: Role): string {
   // the ADMIN origin. The staff entry computes its own paths via
   // staffHomePathFor (src/staff/paths.ts, staff-only import graph), and the
   // CI participant-artifact scan bans the literals outright.
-  if (role === 'participant') return DEMO_MODE ? '/arena/overview' : '/dashboard'
+  if (role === 'participant') return '/dashboard'
   return '/'
 }
 

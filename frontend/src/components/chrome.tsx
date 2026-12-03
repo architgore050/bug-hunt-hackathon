@@ -1,6 +1,5 @@
 import { NavLink, Link, Outlet, Navigate, useLocation, useNavigationType } from 'react-router-dom'
 import { useEffect, type ReactNode } from 'react'
-import { DEMO_MODE } from '../arena/config'
 import { useAuth, homePathFor } from '../lib/auth'
 import { Button, LoadingShell, Panel, Chip } from '../ui/components'
 import { ShieldIcon } from '../ui/icons'
@@ -117,9 +116,10 @@ export function SiteFooter() {
 
 // Participant console navigation (the only nav in the shared chrome).
 const PARTICIPANT_NAV: { to: string; label: string }[] = [
-  // Demo builds land on the arena prototype; production builds on the real
-  // server-driven dashboard. Never route participants into sample data.
-  { to: DEMO_MODE ? '/arena/overview' : '/dashboard', label: DEMO_MODE ? 'Workspace' : 'Dashboard' },
+  // Participants land on the server-driven dashboard; the demo arena
+  // prototype was removed from the module graph entirely (v3.6 component 3),
+  // so no build path can route participants into sample data.
+  { to: '/dashboard', label: 'Dashboard' },
   { to: '/app/submissions', label: 'Submissions' },
   { to: '/app/results', label: 'Results' },
   { to: '/app/leaderboard', label: 'Leaderboard' },

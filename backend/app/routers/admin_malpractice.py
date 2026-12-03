@@ -18,8 +18,8 @@ from ..db import app_session, uuid7
 from ..deps import Principal, require_admin, require_organizer, step_up_verified
 from ..errors import ApiError
 from ..scoring import add_ledger_entry
+from ..snapshot import refresh_public_snapshot_if_published
 from ..tenancy import require_event_in_tenant
-from .admin import refresh_public_snapshot_if_published
 
 router = APIRouter(tags=["malpractice"])
 TYPES = (
