@@ -1,14 +1,13 @@
-Status: sharded backend test workflow on 2026-11-28; upstream `main` run [#95](https://github.com/architgore050/bug-hunt-hackathon/actions/runs/46141529709) was green on the previous six-job workflow at `05796da64df844e8156dea4ad2b740397dd4e4b8`. This branch's run is pending. Advisory CodeQL workflow added on 2026-11-30; it has no GitHub run evidence yet.
+Status: sharded backend test workflow described as of 2026-12-05 (REM-002 Waves 1-5 added the process-isolation and split-stack e2e jobs and the frontend artifact scan). Upstream `main` run [#95](https://github.com/architgore050/bug-hunt-hackathon/actions/runs/46141529709) was green on the previous six-job workflow at `05796da64df844e8156dea4ad2b740397dd4e4b8`; runs for the current job set must be checked on the exact commit. Advisory CodeQL workflow added on 2026-11-30; it has no GitHub run evidence yet.
 
 # CI/CD Pipeline
 
 Ownership note: the CI workflow is owned by the orchestrator track. This document describes the required workflow at `.github/workflows/ci.yml` and the advisory CodeQL workflow at `.github/workflows/codeql.yml`.
 
-Deployment reality (verified 2026-11-28 from the repository only):
+Deployment reality (verified from the repository only):
 
-- The workflow file exists and defines seven logical jobs. Eight of them are the separate runner jobs expanded from the `backend-test-shards` matrix, so fourteen runners appear on a GitHub Actions run.
-- Upstream `main` run [#95](https://github.com/architgore050/bug-hunt-hackathon/actions/runs/46141529709) completed successfully on commit `05796da64df844e8156dea4ad2b740397dd4e4b8` across the previous six-job workflow. That is not evidence that the sharded workflow or this branch is green; the exact commit's run must be checked.
-- The job list below matches the committed file. A remote run is not implied by the job definitions.
+- The workflow file defines TEN logical jobs. Eight of the runner jobs are the `backend-test-shards` matrix expansion, so sixteen+ runners appear on a GitHub Actions run.
+- A remote run is not implied by the job definitions: check the exact commit's run on GitHub before treating anything here as evidence (OPS-02).
 
 ## 1. Workflow contract: `.github/workflows/ci.yml`
 
@@ -29,37 +28,45 @@ Runs `ruff check .`, `ruff format --check .`, `bandit -q -r backend/app -ll` and
 
 ### Job 3: backend-test-shards (eight matrix runners)
 
-Purpose: run the pytest suite against a real PostgreSQL 17, because the suite's isolation and idempotency guarantees are database-enforced (unique constraints, role grants, SKIP LOCKED claims). The suite reseeds the database before every test, so it cannot share one database across parallel processes. The matrix gives each file group its own PostgreSQL service and its own `bughunt_test` database. `fail-fast` is off, so one failing shard does not hide the others.
+Purpose: run the pytest suite against a real PostgreSQL 17, because the suite's isolation and idempotency guarantees are database-enforced (unique constraints, role grants, SKIP LOCKED claims). The suite reseeds the database before every test, so it cannot share one database across parallel processes. The matrix gives each file group its own PostgreSQL service and its own `bughunt_test` database. `fail-fast` is off, so one failing shard does not hide the others. A guard step fails the required check when any `backend/tests/test_*.py` file is not referenced by the matrix (REM-081).
 
 Each runner:
 
 1. Checks out, sets up Python 3.12, and restores the cached backend virtualenv (`backend/.venv`, keyed on `backend/requirements*.txt`, shared with the quality and e2e jobs); the install step runs only on a cache miss.
 2. Starts a PostgreSQL 17 service container on `127.0.0.1:5433` with trust auth and a health check.
-3. Creates `bughunt_test`, the three schemas and the `app_api` / `gt_admin` / `scheduler` roles plus grants via the shared `scripts/ci_bootstrap_db.sh` (single source of truth with the e2e job).
+3. Creates `bughunt_test`, the three schemas and the REM-002 role set (`app_api`, `admin_api`, `evaluator_app`, `gt_reader`, `gt_author`, plus frozen legacy `gt_admin`/`scheduler`) via the shared `scripts/ci_bootstrap_db.sh` (single source of truth with the e2e job and compose db-init).
 4. Applies `backend/migrations/` in order with `scripts/migrate.sh` once. The session fixture in `tests/conftest.py` skips its own `dev_db.sh` + `migrate.sh` bootstrap when `CI_PREPARED_DB=1` (set by this job), so migrations are no longer applied twice per runner.
 5. Runs `python -m pytest <shard paths> -q --cov=app --cov-branch --timeout=120` from `backend/`. `COVERAGE_FILE` is `coverage.<group>` so each runner writes its own data file, uploaded as a `coverage.<group>` artifact.
    - `tests/conftest.py` sets a test-only `JWT_SECRET` and dev role passwords for the throwaway database, so no repository secrets are needed for these runners.
-   - The shard paths are literals in the workflow `include` list and cover every `backend/tests/test_*.py` file at least once. Coverage is not exclusive: `tests/test_malpractice.py` and `tests/test_virtual_paths.py` each run in two shards (a pre-existing duplicate from the Bug 6 shard split), so those two files execute twice per run. Adding a test file requires adding it to a shard.
+   - The shard paths are literals in the workflow `include` list and cover every `backend/tests/test_*.py` file at least once; the REM-081 guard enforces that. Adding a test file requires adding it to a shard (or the process-isolation job) in the same PR.
 
 ### Job 4: backend-tests (coverage gate, required check)
 
-This job keeps the original `Backend tests (pytest + coverage)` check name so branch protection does not need a new entry for every shard. It runs even when a shard fails (`if: !cancelled()`) and fails immediately when any shard result is `failure` or `cancelled`. Otherwise it downloads the eight coverage artifacts, runs `coverage combine` and enforces `coverage report --fail-under=80` on the combined data. The gate is 4 points below the 84% combined total measured by a local full-suite `--cov=app --cov-branch` run over the same tests. A per-shard threshold would be wrong here because each group covers only part of `app`.
+This job keeps the original `Backend tests (pytest + coverage)` check name so branch protection does not need a new entry for every shard. It runs even when a shard fails (`if: !cancelled()`) and fails immediately when any shard result is `failure` or `cancelled`. Otherwise it downloads the eight coverage artifacts, runs `coverage combine` and enforces `coverage report --fail-under=80` on the combined data.
 
-### Job 5: backend-e2e
+### Job 5: process-isolation (REM-002, no database)
 
-PostgreSQL 17 service on port 5433, the shared `scripts/ci_bootstrap_db.sh` for roles and schemas and `scripts/migrate.sh` for migrations as in the shard runners (same cached virtualenv), `python seed.py --reset`, API on `127.0.0.1:8100` and `worker.py`, a health wait loop, then `python scripts/e2e_journey.py`. The script exits nonzero when a check fails. The job is active, not a future item.
+Runs `python -m pytest tests/test_process_isolation.py` (plus the Wave 5 adversarial file once wired) with NO postgres service: the structural participant/GT process-isolation tests (fail-closed startup in subprocesses, import graph, route inventories, allowlists, compose/systemd manifest assertions) need no database. The job also runs `bash scripts/check_no_evaluator_split.sh --compose-check` — the retired-acknowledgment grep guard plus YAML/Dockerfile structural assertions of the split stack (api = participant app with no GT env; staff-api with no published port; worker = evaluator_worker.py on evaluator_app+gt_reader).
 
-### Job 6: frontend-quality
+### Job 6: backend-e2e (split stack)
 
-Node 22: `npm ci`, `npm audit --audit-level=high`, `npm run lint`, `npm test` and `npm run build` (`tsc -b && vite build`) in `frontend/`.
+PostgreSQL 17 service on port 5433, the shared `scripts/ci_bootstrap_db.sh` for roles and schemas and `scripts/migrate.sh` for migrations as in the shard runners (same cached virtualenv), `python seed.py --reset`, then the THREE-process stack mirroring production: participant API on `127.0.0.1:8100` (app_api, GT/admin env stripped), staff API on `:8101` (admin_api + gt_author), evaluator `evaluator_worker.py` (evaluator_app + gt_reader). A health wait loop on both origins, then `python scripts/e2e_journey.py --base http://127.0.0.1:8100 --staff-base http://127.0.0.1:8101`: the journey routes organizer/admin/reviewer steps to the staff origin and asserts every staff route family 404s on the participant base. The script exits nonzero when a check fails. The job is active, not a future item.
 
-### Job 7: source-hygiene
+### Job 7: frontend-quality
+
+Node 22: `npm ci`, `npm audit --audit-level=high`, `npm run lint`, `npm test` and `npm run build` in `frontend/` — the build produces BOTH REM-002 artifacts (`dist/participant` from `index.html` and `dist/staff` from `admin.html`), then `scripts/check_participant_bundle.sh` greps the emitted participant bytes for staff markers (admin/review pages, AdminShell, GT-authoring strings, `/v1/admin`, `/v1/review`, staff entry references, source maps) and fails on any hit.
+
+### Job 8: option-b-tests / Job 9: challenge-parity
+
+Challenge Option B (FastAPI) pytest suite and the fixed HTTP scenario parity check between the two challenge apps (challenge-content concerns, not platform runtime).
+
+### Job 10: source-hygiene
 
 Greps for em dashes in frontend source and for TODO/Lorem/XXX in platform code. The placeholder ban deliberately excludes the challenge-app vendor product, which keeps its documented TODO.
 
 ### E2E journey gate
 
-The e2e journey needs the API, worker and a seeded database; Job 5 provides them. Treat its 46 checks as a required gate before event readiness. It currently exercises the v1 journey; the four-level flow is not yet in the journey script.
+The e2e journey needs the split stack (participant API, staff API, evaluator) and a seeded database; Job 6 provides them. Treat its checks as a required gate before event readiness.
 
 ### Advisory CodeQL workflow: `.github/workflows/codeql.yml`
 
@@ -69,7 +76,7 @@ Actions are pinned to full commit SHAs with version comments, matching `ci.yml`:
 
 ## 2. Secrets needed
 
-- No repository secrets are required by the seven required jobs or the advisory CodeQL workflow. The secret scan and CodeQL read the automatically provided `GITHUB_TOKEN`; backend test shards use the conftest-provided test secret and dev role credentials scoped to their own throwaway service database; frontend jobs need nothing.
+- No repository secrets are required by the required jobs or the advisory CodeQL workflow. The secret scan and CodeQL read the automatically provided `GITHUB_TOKEN`; backend test shards use the conftest-provided test secret and dev role credentials scoped to their own throwaway service database; frontend jobs need nothing.
 - If deployment automation is added later (image build/push, Pages deploy, SSH to the VM), introduce exactly the tokens those steps need (`GH_TOKEN`/deploy key, Cloudflare API token, registry credentials) as GitHub Actions secrets, least-privilege, and never echo them.
 - Secret hygiene (SEC-04 area): no production JWT secret in CI; the production `JWT_SECRET` lives only in the VM env file.
 
@@ -85,14 +92,14 @@ Actions are pinned to full commit SHAs with version comments, matching `ci.yml`:
 The first real CI run MUST be verified on GitHub, not assumed from the committed workflow:
 
 1. `.github/workflows/ci.yml` is committed; on any change to it, observe the next Actions run on the exact commit.
-2. Open the Actions tab; all seven logical jobs must be green on the actual runner (Ubuntu-latest). Confirm that fourteen runner jobs appear: eight shard runners plus secret scan, backend quality, coverage gate, e2e, frontend quality and source hygiene.
+2. Open the Actions tab; all logical jobs must be green on the actual runner (Ubuntu-latest): secret scan, backend quality, the eight backend test shards, the backend coverage gate, process isolation, backend e2e (split stack), frontend quality (both builds + participant artifact scan), option-b tests, challenge parity and source hygiene.
    - Common first-run failures to expect and fix: service-container health timing, Node/Python version mismatches, linter strictness differences, missing `psql` in the backend jobs, coverage artifacts not uploaded or not combining.
 3. Record the green run URL and date in the readiness evidence alongside `runbooks`.
    - The master docs' rule applies: the live event must never be the first full run of any pipeline.
-4. Branch protection: once green, require all seven logical jobs (secret scan, backend quality, the eight backend test shards, the backend coverage gate, backend e2e, frontend quality and source hygiene) before merging to main, so the event branch cannot regress silently. The sharded runners are separate check names; the coverage gate keeps the original backend tests check name. Do not add the three advisory `CodeQL (advisory) / Analyze (...)` checks to the required list.
+4. Branch protection: once green, require all logical jobs before merging to main, so the event branch cannot regress silently. The sharded runners are separate check names; the coverage gate keeps the original backend tests check name. Do not add the three advisory `CodeQL (advisory) / Analyze (...)` checks to the required list.
 
 ## 5. Release flow (manual, documented)
 
-- CI green -> tag/branch -> deploy per `DEPLOYMENT_RUNBOOK.md` Section 2 (compose pull/up on the VM, migrate.sh as owner, health + role tests + e2e journey against the deployment, THEN go live).
+- CI green -> tag/branch -> deploy per `DEPLOYMENT_RUNBOOK.md` Section 2 (compose pull/up on the VM, migrate.sh as owner, health + role tests + e2e journey against the deployment, `python3 scripts/verify_split.py` with the deployment database for the REM-002 evidence report, THEN go live).
 - Immutable artifacts: pin image digests once images exist; never `latest` (master guide requirement).
 - Change freeze during active rounds (OPS-03): CI may keep running, but deploys during a round are forbidden except emergency kill-switch env changes.

@@ -1,6 +1,6 @@
 # REM-002 / AUD-038 — Implementation STATUS
 
-**Last updated:** 2026-12-05 (Wave 4 closed; Wave 5 in progress)
+**Last updated:** 2026-12-05 (Wave 5 implementation complete; review round + ci.yml wiring pending)
 
 | Item | Value |
 |---|---|
@@ -8,9 +8,9 @@
 | Implementation branch | `fix/rem-002-process-isolation` |
 | Implementation PR | https://github.com/devansh1012007/bug-hunt-hackathon/pull/71 (living PR; all waves land on it) |
 | Related but SEPARATE PRs | #67 (scoring/admin workstream — untouched), #68 (REM-002 docs assignment), #69 (DB-4 docs) |
-| Current wave | Wave 5 — adversarial verification, readiness evidence, docs, TODO closure |
-| Next action | verify_split.py + derived readiness item + adversarial test file + docs/TODO final updates; then final review round and PR reconciliation |
-| Blockers | None. Owner decisions pending (DECISIONS.md D-003): admin hostname/Cloudflare Access availability, production cutover date, gt_admin/scheduler revocation sign-off — deployment gates stay closed until answered |
+| Current wave | Wave 5 — adversarial verification, readiness evidence, docs, TODO closure — implementation DONE (agent W5-A); lead owes ci.yml shard-guard wiring + the >=2-reviewer review round |
+| Next action | LEAD: add `backend/tests/test_adversarial_isolation.py` to ci.yml (REM-081 guard currently fails on exactly that file — natural home: the process-isolation job, no DB needed), then run the Wave 5 review cycles; owner decisions (DECISIONS.md D-003) stay open (admin hostname/D-001, cutover date, gt_admin/scheduler revocation) — deployment gates stay closed until answered |
+| Blockers | None code-side. ci.yml shard guard WILL FAIL until the lead lists test_adversarial_isolation.py (simulated locally: exactly one missing file) |
 
 ## Wave state
 
@@ -21,7 +21,7 @@
 | 2 — Staff/GT authoring separation | DONE | Commit 71bbf93. 2 review iterations (W23-R1/R2, both SATISFIED). admin_gt.py + gt_authoring.py, verbatim AST-verified |
 | 3 — Evaluator + DB roles | DONE | Commits bb7c1cb, 959bae0, 1806eee. 3 review iterations; both verifiers SATISFIED (W23-R3). Roles admin_api/evaluator_app/gt_reader/gt_author; identity-pinned evaluator_worker.py; grant tests (CI/PG) |
 | 4 — Frontend split + deployment | DONE | Commits bfc8e60, a07cb7d. 2 review iterations: reviewer 1 SATISFIED both rounds; reviewer 2's blocker+major fixed and verified (R2-b sandbox died mid-run; lead executed its remaining verification items directly: organizer/ diff empty, no generated files in branch, both artifacts built + scan CLEAN, ci.yml parses with all scripts present, ordering repro 40 passed, 928 collected) |
-| 5 — Adversarial verification + docs | IN PROGRESS | Remaining: test_adversarial_isolation.py, verify_split.py, readiness item derived from evidence, legacy-role revoke prep (owner-gated), final docs (SYSTEM_ARCHITECTURE etc.), TODO.md closure, final review round |
+| 5 — Adversarial verification + docs | IMPLEMENTATION DONE (agent W5-A) | scripts/verify_split.py (local run 6 PASS/0 FAIL/1 SKIP -> CLEAN; EVIDENCE.md committed); seed.py gt_process_split item evidence-derived (label + note + unchecked, pinned by test); test_adversarial_isolation.py (12 items, no DB, green except the ci-reference skip); dead code removed (validate_combined_app_production_config; guard count 7->3 + verify_split allowlist); SYSTEM_ARCHITECTURE/CI_CD_PIPELINE/TESTING_STRATEGY/ONBOARDING_GUIDE/RELEASE_PLAN_D1/PRODUCT_SPEC_WEBSECTIONS/route-and-page-inventory updated; TODO.md entry honest (implementation complete, deployment evidence + owner decisions open); WAVE_LOG has the full record. PENDING: lead ci.yml wiring (REM-081), Wave 5 review cycles, deployment-environment evidence (owner-gated) |
 
 ## Review contract state
 
@@ -30,6 +30,7 @@ Every wave has ≥2 complete review/fix iterations with 2 independent fresh-cont
 ## Environment notes for any restarted agent
 
 - Repo: /home/z/my-project/work/bug-hunt-hackathon; `gh` at /home/z/my-project/bin/gh (auth as devansh1012007; `gh auth setup-git` done). NEVER commit organizer/sidequest-flags.json (generated state; conftest re-bakes it when untracked manifests are missing).
-- No PostgreSQL locally: no-DB battery `cd backend && PGPORT=5499 python3 -m pytest tests/test_matching.py tests/test_config.py tests/test_argon2_bound.py tests/test_virtual_paths.py tests/test_flag_hygiene.py tests/test_storage_adapter.py tests/test_rate_limit_eviction.py tests/test_evaluator_matching.py tests/test_auth_security_primitives.py tests/test_process_isolation.py -q`. Full suite + grant tests + split-stack e2e run in CI (PG 17 containers).
-- frontend: node_modules present; `npm run build` emits dist/participant + dist/staff; scan via scripts/check_participant_bundle.sh.
-- ruff (check+format) must stay clean repo-wide from backend/.
+- No PostgreSQL locally: no-DB battery `cd backend && PGPORT=5499 python3 -m pytest tests/test_matching.py tests/test_config.py tests/test_argon2_bound.py tests/test_virtual_paths.py tests/test_flag_hygiene.py tests/test_storage_adapter.py tests/test_rate_limit_eviction.py tests/test_evaluator_matching.py tests/test_auth_security_primitives.py tests/test_process_isolation.py tests/test_adversarial_isolation.py -q`. Full suite + grant tests + split-stack e2e run in CI (PG 17 containers).
+- frontend: node_modules present; `npm run build` emits dist/participant + dist/staff; scan via scripts/check_participant_bundle.sh. dist/ is gitignored — verify_split check [f] SKIPs on a fresh checkout until the build runs.
+- ruff (check+format) must stay clean repo-wide from the REPO ROOT (the backend-quality job lints `.` — scripts/ included).
+- `python3 scripts/verify_split.py` is the split evidence tool; a local run has DB checks SKIP (not evidence). The certifying run must come from the deployment environment with zero FAIL and zero SKIP.

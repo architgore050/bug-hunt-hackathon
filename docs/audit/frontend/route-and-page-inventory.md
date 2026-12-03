@@ -1,5 +1,20 @@
 # Route and Page Inventory — Frontend SPA
 
+> **REM-002 Wave 5 update (2026-12-05):** the single SPA this audit inventoried
+> was split into TWO build artifacts in Wave 4. The tables below remain the
+> route-by-route record, but ownership is now: `frontend/src/ParticipantApp.tsx`
+> (entry `index.html` -> `dist/participant`, public origin) owns the public,
+> auth and participant routes; `frontend/src/StaffApp.tsx` (entry
+> `admin.html` -> `dist/staff`, admin origin only) owns the reviewer and admin
+> routes. `frontend/src/App.tsx` no longer exists. Line references to
+> `App.tsx` below are the 2026-12-01 pre-split snapshot. The emitted
+> participant artifact is scanned in CI (`scripts/check_participant_bundle.sh`)
+> for any staff marker; the committed backend route inventories live in
+> `backend/tests/test_process_isolation.py` (participant 78 / staff 102
+> signatures). Pre-split known issues (dead `/app/workspace` CTA, the
+> `Participants.tsx` twin-page confusion) were carried into the split artifacts
+> unchanged unless noted here later.
+
 Round: 2026-12-01. Router: `frontend/src/App.tsx` on `BrowserRouter` (`main.tsx:34`). Auth levels: **public** (no guard), **participant** (`RequireRole(['participant'])`), **reviewer**, **organizer/admin** (`RequireRole(['organizer','admin'])`, dev-preview bypass with `?preview=admin` in DEV builds, `chrome.tsx:141-144`). Status: **complete** (real APIs, all states handled), **partial** (works but with noted gaps), **placeholder** (local sample store only), **dead** (redirect/dead code).
 
 ## Public routes

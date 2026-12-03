@@ -839,15 +839,16 @@ def test_participant_app_boots_in_production_config():
 
 
 def test_evaluator_split_acknowledgment_is_dead_code():
-    """Wave 4: the EVALUATOR_SPLIT acknowledgment is dead — nothing live reads it.
+    """Wave 4+5: the EVALUATOR_SPLIT acknowledgment is dead — nothing live reads it.
 
     W1-R1-a/b MAJOR-1 kept the acknowledgment gate alive on the transitional
-    combined shim; Wave 4 deleted the shim, so the gate must now be unreachable
-    from every deployment entrypoint. validate_production_config (the gate
-    both split factories call) must not require it, app/main.py must stay
-    deleted, and no entrypoint module may reference the variable or the
-    orphaned combined gate (only config.py — removal scheduled with Wave 5's
-    legacy cleanup — and its direct tests may still name it).
+    combined shim; Wave 4 deleted the shim, and Wave 5 removed the orphaned
+    combined gate (config.validate_combined_app_production_config) entirely.
+    validate_production_config (the gate both split factories call) must not
+    require it, app/main.py must stay deleted, and no entrypoint module may
+    reference the variable or the removed combined gate (only config.py's
+    fail-closed forbid list — which names the variable precisely to reject it
+    — its deletion-history docstrings, and tests may still name it).
     """
     import inspect
 
@@ -855,13 +856,18 @@ def test_evaluator_split_acknowledgment_is_dead_code():
     assert 'os.environ.get("EVALUATOR_SPLIT"' not in src, (
         "participant/staff production gate must not require the acknowledgment"
     )
+    # Wave 5 dead-code removal: the orphaned combined gate is gone for good.
+    assert not hasattr(config, "validate_combined_app_production_config"), (
+        "config.validate_combined_app_production_config exists: the gate was orphaned when Wave 4 "
+        "deleted the app.main shim and removed in the Wave 5 legacy cleanup — do not resurrect it"
+    )
     # The combined shim stays deleted: a re-created app/main.py would be a
     # combined GT-holding entrypoint again.
     assert not (BACKEND / "app" / "main.py").exists(), (
         "backend/app/main.py exists again: the transitional combined shim was deleted in Wave 4 "
         "and must not return (the split factories are the only entrypoints)"
     )
-    # No live entrypoint may wire the legacy acknowledgment gate (or read the
+    # No live entrypoint may wire a legacy acknowledgment gate (or read the
     # variable) back in. seed.py is exempt from the blunt string check only:
     # its gt_process_split readiness item's DESCRIPTION names the retired
     # acknowledgment ("boots without the EVALUATOR_SPLIT acknowledgment") —
@@ -876,7 +882,8 @@ def test_evaluator_split_acknowledgment_is_dead_code():
     for rel in entrypoints:
         source = (BACKEND / rel).read_text()
         assert "validate_combined_app_production_config" not in source, (
-            f"{rel} wires the legacy combined-app production gate: that gate died with the app.main shim in Wave 4"
+            f"{rel} wires the legacy combined-app production gate: that gate died with the app.main shim in Wave 4 "
+            "and was removed in Wave 5"
         )
         assert 'os.environ.get("EVALUATOR_SPLIT"' not in source, (
             f"{rel} reads the EVALUATOR_SPLIT environment variable: the acknowledgment "

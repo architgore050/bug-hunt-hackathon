@@ -66,9 +66,9 @@ def _clean_production_settings(monkeypatch):
     """Point the module settings singleton at a fully valid production config
     (jwt_secret pinned explicitly so this helper does not depend on the
     conftest value), so each test below flips exactly one field and isolates
-    its violation. The transitional shim's REM-002 gate reads the
-    EVALUATOR_SPLIT env var directly (Wave 1: the field left Settings), so a
-    clean production config acknowledges it via the env, as deployments do."""
+    its violation. REM-002 Wave 5: no EVALUATOR_SPLIT acknowledgment is set —
+    the combined gate that required it was removed with the deleted shim
+    (validate_production_config must never read it again)."""
     monkeypatch.setattr(config.settings, "environment", "production")
     monkeypatch.setattr(config.settings, "profile", "d1-free-vm")
     monkeypatch.setattr(config.settings, "jwt_secret", VALID_SECRET)
@@ -77,7 +77,6 @@ def _clean_production_settings(monkeypatch):
         "database_url_app",
         "postgresql+psycopg://app_api:strong-app-pass@postgres:5432/bughunt",
     )
-    monkeypatch.setenv("EVALUATOR_SPLIT", "1")
     monkeypatch.setattr(config.settings, "frontend_origin", "https://ctf.example.com")
 
 
@@ -158,7 +157,7 @@ def test_production_allows_remote_hosts_that_merely_mention_localhost(monkeypatc
     assert not any("localhost origin" in v for v in violations), violations
 
 
-# --- REM-002 Wave 1: deleted GT fields + transitional shim gate -----------------
+# --- REM-002: deleted GT fields + retired acknowledgment ------------------------
 
 
 def test_settings_have_no_gt_or_admin_fields():
@@ -168,33 +167,68 @@ def test_settings_have_no_gt_or_admin_fields():
     assert not fields & forbidden, f"GT/admin fields still on shared Settings: {sorted(fields & forbidden)}"
 
 
-def test_production_shim_refuses_to_boot_without_evaluator_split(monkeypatch):
-    """Today's semantics, preserved for the transitional shim only: production
-    without the EVALUATOR_SPLIT acknowledgment is a violation of the COMBINED
-    gate (W1 review MAJOR-1: the acknowledgment moved from
-    validate_production_config to validate_combined_app_production_config so
-    the isolated participant/staff factories can boot in production)."""
-    _clean_production_settings(monkeypatch)
-    monkeypatch.delenv("EVALUATOR_SPLIT", raising=False)
+def test_evaluator_split_is_referenced_nowhere_in_shipped_code_paths():
+    """Wave 5 dead-code removal: the retired acknowledgment has no code path.
 
-    combined = config.validate_combined_app_production_config()
-    isolated = config.validate_production_config()
+    The combined gate that read EVALUATOR_SPLIT
+    (validate_combined_app_production_config) was orphaned when Wave 4 deleted
+    the app/main.py shim and is now removed entirely. The variable may be
+    NAMED in exactly two descriptive places (the Settings deletion-history
+    comment and the validate_production_config docstring) plus the ONE live
+    reference that must exist: the participant fail-closed forbid list, which
+    names the variable precisely in order to reject it. No shipped code path
+    READS it as a gate anymore.
+    """
+    import inspect
 
-    assert any("EVALUATOR_SPLIT" in v for v in combined), combined
-    # The isolated factories' gate must NOT carry the acknowledgment at all.
-    assert not any("EVALUATOR_SPLIT" in v for v in isolated), isolated
+    # The orphaned combined gate is gone from the shipped module.
+    assert not hasattr(config, "validate_combined_app_production_config"), (
+        "config.validate_combined_app_production_config returned: the combined shim that called it "
+        "was deleted in Wave 4; the gate is dead code and must not be resurrected"
+    )
+    # The split factories' production gate must not require the acknowledgment.
+    src = inspect.getsource(config.validate_production_config)
+    assert 'os.environ.get("EVALUATOR_SPLIT"' not in src, (
+        "participant/staff production gate must not require the acknowledgment"
+    )
+    # Exactly one executable reference remains: the forbid-list entry
+    # (config.FORBIDDEN_PARTICIPANT_ENV_EXACT) that makes the participant app
+    # fail closed when the variable is set. AST-exact: every string constant
+    # in the module that EQUALS the variable name is an element of that tuple
+    # (docstrings merely describing the history may mention it in prose), and
+    # no identifier/attribute named EVALUATOR_SPLIT exists anywhere.
+    import ast as _ast
+    import pathlib as _pathlib
 
-
-@pytest.mark.parametrize("value", ["1", "true", "yes", "on"])
-def test_production_shim_accepts_evaluator_split_acknowledgment(monkeypatch, value):
-    """The acknowledgment still gates the merged app exactly as the deleted
-    Settings field did (pydantic-style truthy values)."""
-    _clean_production_settings(monkeypatch)
-    monkeypatch.setenv("EVALUATOR_SPLIT", value)
-
-    violations = config.validate_combined_app_production_config()
-
-    assert not any("EVALUATOR_SPLIT" in v for v in violations), violations
+    module_src = _pathlib.Path(config.__file__).read_text()
+    tree = _ast.parse(module_src)
+    exact_refs = [
+        node for node in _ast.walk(tree) if isinstance(node, _ast.Constant) and node.value == "EVALUATOR_SPLIT"
+    ]
+    assert len(exact_refs) == 1, (
+        "EVALUATOR_SPLIT must be string-referenced exactly once in config.py "
+        f"(the forbid-list entry); found {len(exact_refs)}"
+    )
+    forbidden_tuple_refs = [
+        node
+        for node in _ast.walk(tree)
+        if isinstance(node, _ast.Assign)
+        and any(getattr(t, "id", None) == "FORBIDDEN_PARTICIPANT_ENV_EXACT" for t in node.targets)
+    ]
+    assert len(forbidden_tuple_refs) == 1
+    forbid_elts = [e.value for e in forbidden_tuple_refs[0].value.elts if isinstance(e, _ast.Constant)]
+    assert "EVALUATOR_SPLIT" in forbid_elts, "the forbid list must NAME the variable to reject it"
+    named = [n.id for n in _ast.walk(tree) if isinstance(n, _ast.Name) and n.id == "EVALUATOR_SPLIT"]
+    assert not named, "no identifier named EVALUATOR_SPLIT may exist in shipped config code"
+    # Setting it is refused by the participant startup check, in production
+    # and in development alike.
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setenv("EVALUATOR_SPLIT", "1")
+    try:
+        violations = config.validate_participant_startup()
+    finally:
+        monkeypatch.undo()
+    assert any("EVALUATOR_SPLIT" in v for v in violations), violations
 
 
 def test_participant_startup_env_check_names_variables_never_values(monkeypatch):

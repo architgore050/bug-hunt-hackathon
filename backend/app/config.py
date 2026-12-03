@@ -78,12 +78,12 @@ class Settings(BaseSettings):
     security_audit_chain_key_version: int | None = None
     security_execution_receipt_key_version: int | None = None
     # REM-002 Wave 1: gt_credential_required and evaluator_split_acknowledged
-    # (EVALUATOR_SPLIT) are DELETED from the shared settings object. The
-    # participant app fails closed on any GT environment variable instead
-    # (validate_participant_startup); the transitional combined shim
-    # (app/main.py) still honors the EVALUATOR_SPLIT acknowledgment via a
-    # direct environment read inside validate_production_config (amendment 3:
-    # no new production deploy cliff) until Wave 4 deletes the shim.
+    # are DELETED from the shared settings object. The participant app fails
+    # closed on any GT environment variable instead
+    # (validate_participant_startup); the combined shim that still honored
+    # the EVALUATOR_SPLIT acknowledgment was deleted in Wave 4, and its
+    # orphaned gate (validate_combined_app_production_config) was removed
+    # with the Wave 5 legacy cleanup.
 
     # --- auth ----------------------------------------------------------------
     # DEV ONLY DEFAULTS. A live deployment MUST override all of these.
@@ -371,10 +371,11 @@ def validate_production_config() -> list[str]:
     and refuse to start.  We never silently run a production process on
     development secrets, dev database URLs, or an empty CORS allow-list.
 
-    REM-002 Wave 1 review (W1-R1-a/b MAJOR-1): the legacy EVALUATOR_SPLIT
-    acknowledgment is NOT checked here — it applies only to the TRANSITIONAL
-    combined shim (app/main.py) via validate_combined_app_production_config.
-    The participant app rejects the variable outright
+    REM-002 Wave 1 review (W1-R1-a/b MAJOR-1): the pre-split EVALUATOR_SPLIT
+    acknowledgment is NOT checked here. The combined gate that required it
+    (validate_combined_app_production_config) died with the app/main.py shim
+    deleted in Wave 4 and was removed in the Wave 5 legacy cleanup; the
+    participant app rejects the variable outright
     (validate_participant_startup), and the staff/evaluator processes hold a
     GT credential BY DESIGN, so requiring the acknowledgment from either
     factory would deadlock the isolated processes in production.
@@ -402,30 +403,6 @@ def validate_production_config() -> list[str]:
         violations.append("cookie_domain should be a host-only ('') or a dot-prefixed domain.")
     if settings.access_token_ttl_s > 3600:
         violations.append("access_token_ttl_s exceeds 1 hour; tighten for production.")
-    return violations
-
-
-def validate_combined_app_production_config() -> list[str]:
-    """Production gate for the TRANSITIONAL combined shim (app/main.py) only.
-
-    REM-002 (amendment 3, binding): TODAY'S semantics are preserved for the
-    combined shim until Wave 4 deletes it — a production boot of the merged
-    app still requires the explicit EVALUATOR_SPLIT=1 acknowledgment, because
-    that app holds the GT credential in one process. This is a plain
-    environment read, NOT a Settings field, so the participant-safe Settings
-    object stays GT-free and the participant app itself rejects the variable
-    outright (see validate_participant_startup). Pydantic-style truthy values
-    are accepted to match the deleted field's parsing ("1", "true", "yes",
-    "on"). The isolated participant/staff factories must NOT call this —
-    they have their own, stronger checks.
-    """
-    violations = validate_production_config()
-    if os.environ.get("EVALUATOR_SPLIT", "").strip().lower() not in ("1", "true", "yes", "on"):
-        violations.append(
-            "REM-002: this TRANSITIONAL combined app still holds the GT credential in the API process; "
-            "boot the isolated entrypoints (app.participant_app:app / app.staff_app:app) or acknowledge "
-            "the merged layout with EVALUATOR_SPLIT=1 (removed in Wave 4)."
-        )
     return violations
 
 

@@ -45,21 +45,32 @@ fail() {
 # additionally bounded by an EXACT occurrence count, so a NEW reference (not
 # just a file) forces a conscious allowlist update in this script.
 #   backend/app/config.py  : the participant fail-closed forbid list must NAME
-#                            the variable to reject it, plus the orphaned
-#                            combined gate (validate_combined_app_production_config)
-#                            whose removal is scheduled with Wave 5's legacy
-#                            cleanup. Count drops when Wave 5 deletes the gate —
-#                            update it here in the same PR.
+#                            the variable to reject it (1 live reference),
+#                            plus two deletion-history docstring/comment
+#                            mentions (the Settings field-deletion note and
+#                            the validate_production_config docstring). The
+#                            orphaned combined gate
+#                            (validate_combined_app_production_config) was
+#                            removed in the Wave 5 legacy cleanup; its
+#                            3 references are gone — the count dropped 7 -> 3
+#                            in that PR and must never rise again.
+#   scripts/verify_split.py : the REM-002 evidence tool DELEGATES this guard
+#                            (check [e]) and must NAME the variable to
+#                            describe what it verifies — 3 descriptive
+#                            mentions (docstring, check docstring, PASS
+#                            evidence), never a config read. Bounded by count.
 #   backend/seed.py        : the gt_process_split readiness item's DESCRIPTION
 #                            text ("boots without the EVALUATOR_SPLIT
 #                            acknowledgment") — descriptive, never a config read.
 #   backend/tests/*        : the forbidden-env fail-closed tests and the
-#                            combined-gate sentinel tests (test_config.py), the
-#                            pytest env scrub (conftest.py), the isolation and
-#                            gt-isolation references. Tests evolve freely.
-ALLOWED_FILES="backend/app/config.py backend/seed.py backend/tests/conftest.py backend/tests/test_config.py backend/tests/test_process_isolation.py backend/tests/test_gt_isolation.py"
-ALLOWED_COUNT_BACKEND_APP_CONFIG=7
+#                            retired-acknowledgment sentinel tests
+#                            (test_config.py), the pytest env scrub
+#                            (conftest.py), the isolation and gt-isolation
+#                            references. Tests evolve freely.
+ALLOWED_FILES="backend/app/config.py backend/seed.py scripts/verify_split.py backend/tests/conftest.py backend/tests/test_config.py backend/tests/test_process_isolation.py backend/tests/test_gt_isolation.py"
+ALLOWED_COUNT_BACKEND_APP_CONFIG=3
 ALLOWED_COUNT_BACKEND_SEED=1
+ALLOWED_COUNT_SCRIPTS_VERIFY_SPLIT=3
 
 count_occurrences() {
   # grep exits 1 on no-match; tolerate it (pipefail would otherwise abort).
@@ -90,6 +101,12 @@ scan_file() {
         backend/seed.py)
           if [ "$n" -ne "$ALLOWED_COUNT_BACKEND_SEED" ]; then
             echo "FAIL: $rel has $n EVALUATOR_SPLIT occurrences (allowlist expects exactly $ALLOWED_COUNT_BACKEND_SEED)." >&2
+            violations=$((violations + 1))
+          fi
+          ;;
+        scripts/verify_split.py)
+          if [ "$n" -ne "$ALLOWED_COUNT_SCRIPTS_VERIFY_SPLIT" ]; then
+            echo "FAIL: $rel has $n EVALUATOR_SPLIT occurrences (allowlist expects exactly $ALLOWED_COUNT_SCRIPTS_VERIFY_SPLIT)." >&2
             violations=$((violations + 1))
           fi
           ;;

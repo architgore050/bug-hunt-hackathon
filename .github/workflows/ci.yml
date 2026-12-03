@@ -300,7 +300,10 @@ jobs:
       - name: Run process-isolation tests (no database required)
         run: |
           cd backend
-          python -m pytest tests/test_process_isolation.py -q --timeout=120
+          python -m pytest tests/test_process_isolation.py tests/test_adversarial_isolation.py -q --timeout=120
+          # Live deploy-time evidence run (non-DB checks; artifact scan skips
+          # without a build; DB probes skip without PostgreSQL):
+          python3 ../scripts/verify_split.py --no-write
       # REM-002 Wave 4: compose manifest assertion — the split stack must be
       # wired in the manifest itself (api = participant app with no GT env,
       # staff-api with no published port, EVALUATOR_SPLIT dead).

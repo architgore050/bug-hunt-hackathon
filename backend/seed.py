@@ -744,27 +744,47 @@ def main(
             ),
             {"i": str(uuid7()), "e": event_id, "b": RULES_MD, "h": hashlib.sha256(RULES_MD.encode()).hexdigest()},
         )
-        for key, label, owner in [
-            ("load_test_50", "Load test at the approved cap passes thresholds", "infrastructure lead"),
-            ("gt_isolation", "app_api cannot read gt (tested with the real role)", "application lead"),
+        # Readiness items (REM-002 Wave 5): every item seeds state='unchecked'
+        # (the column default) — gt_process_split deliberately so. It is an
+        # EVIDENCE-DERIVED item, not an operator attestation (SPEC section 8):
+        # the note names the command whose report is the only acceptable
+        # evidence. The pre-existing readiness PUT endpoint permits manual
+        # state changes by framework design (admin.py, staff-owned); the
+        # derivation policy for THIS item is documented in its note and in
+        # docs/implementation/REM-002/OPERATIONS.md.
+        for key, label, owner, note in [
+            ("load_test_50", "Load test at the approved cap passes thresholds", "infrastructure lead", None),
+            ("gt_isolation", "app_api cannot read gt (tested with the real role)", "application lead", None),
             (
                 "gt_process_split",
-                "Evaluator split complete: the participant API deployment holds no GT credential "
-                "and boots without the EVALUATOR_SPLIT acknowledgment (REM-002)",
+                "GT process split verified by evidence: run scripts/verify_split.py in the deployment "
+                "environment — participant API holds no GT credential and no EVALUATOR_SPLIT bypass (REM-002)",
                 "application lead",
+                "DERIVED ITEM (REM-002 SPEC section 8): requires evidence, not operator attestation. "
+                "Run `python3 scripts/verify_split.py` FROM THE DEPLOYMENT ENVIRONMENT (PGHOST/PGPORT/"
+                "PGDATABASE + per-role passwords exported): every check must PASS and the DB role-matrix "
+                "check may not SKIP. Attach the generated docs/implementation/REM-002/EVIDENCE.md before "
+                "checking this item; it must remain unchecked while any check FAILs or SKIPs. The manual "
+                "readiness state endpoint exists by pre-existing framework design — policy forbids using "
+                "it to mark this item checked without attached verify_split evidence.",
             ),
-            ("backup_restore", "Backup/restore rehearsal completed and measured", "infrastructure lead"),
-            ("pen_test", "Security review completed; high/critical closed", "application lead"),
-            ("challenge_audit", "Two independent reviewers certified the challenge (unplanned defects)", "review lead"),
-            ("dry_run", "Full dry run with real users on the venue network", "event lead"),
-            ("rules_published", "Rules, privacy notice and consent flows published", "organizer"),
-            ("runbooks", "Event-day runbook rehearsed; roles assigned", "event lead"),
+            ("backup_restore", "Backup/restore rehearsal completed and measured", "infrastructure lead", None),
+            ("pen_test", "Security review completed; high/critical closed", "application lead", None),
+            (
+                "challenge_audit",
+                "Two independent reviewers certified the challenge (unplanned defects)",
+                "review lead",
+                None,
+            ),
+            ("dry_run", "Full dry run with real users on the venue network", "event lead", None),
+            ("rules_published", "Rules, privacy notice and consent flows published", "organizer", None),
+            ("runbooks", "Event-day runbook rehearsed; roles assigned", "event lead", None),
         ]:
             s.execute(
                 text(
-                    "INSERT INTO app.readiness_items (id, event_id, key, label, owner) VALUES (CAST(:i AS uuid), CAST(:e AS uuid), :k, :l, :o)"
+                    "INSERT INTO app.readiness_items (id, event_id, key, label, owner, note) VALUES (CAST(:i AS uuid), CAST(:e AS uuid), :k, :l, :o, :n)"
                 ),
-                {"i": str(uuid7()), "e": event_id, "k": key, "l": label, "o": owner},
+                {"i": str(uuid7()), "e": event_id, "k": key, "l": label, "o": owner, "n": note},
             )
 
         stage_id = str(uuid7())
