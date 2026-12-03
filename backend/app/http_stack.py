@@ -46,27 +46,31 @@ def _header_value(headers, name: bytes) -> str | None:
 def _body_size_limit(method: str, path: str) -> int:
     """Route-aware request-body cap (architecture 7.3, §6.6).
 
-    Single source of truth shared by the ASGI ``BodySizeLimitMiddleware`` and
-    the HTTP ``request_context_middleware`` so the two guards can never drift.
+    REM-002 review M-20: THE single source of truth for the body cap, used by
+    the one authoritative guard (``BodyLimitMiddleware``) for BOTH the
+    declared Content-Length early check and the streamed byte counter — the
+    pre-fix stack had TWO limit helpers that drifted (the outer one lacked
+    the admin challenge-file case, so the 640 KiB upload headroom was
+    unreachable: every admin file upload over the plain 512 KiB global cap
+    was rejected by the transport before the route-aware cap could apply).
     Artifact uploads get the upload cap; the workspace full-document PATCH
     (which carries the cache-miss/recovery window) gets the 8 MiB workspace
     cap so that window is actually reachable over the wire -- the service's
     32 KiB normal-admission check stays authoritative for non-recovery
-    bodies; everything else uses the global request cap.
+    bodies; the admin challenge-file upload gets the endpoint's 512 KiB
+    per-file cap plus multipart-encoding headroom; everything else uses the
+    global request cap.
     """
-    if path == "/v1/uploads":
-        return settings.max_upload_bytes
-    if method == "PATCH" and path.startswith("/v1/workspaces/") and path.endswith("/changes"):
-        return settings.workspace_max_bytes
-    return settings.max_body_bytes
+    return _route_body_limit(path, method)
 
 
 def _body_size_error_code(method: str, path: str) -> str:
     """Error code emitted when a body exceeds ``_body_size_limit``.
 
-    Mirrors the HTTP ``request_context_middleware`` so a client sees the same
-    code regardless of which guard (declared Content-Length vs streamed bytes)
-    fires. Workspace-change bodies are part of the submission contract, so
+    REM-002 review M-20: same single-source contract as the limit — the ONE
+    guard uses this for both the declared and the streamed rejection paths,
+    so a client sees the same code regardless of how the over-limit body was
+    sent. Workspace-change bodies are part of the submission contract, so
     they surface ``SUBMISSION_INVALID``; every other route keeps the generic
     ``PAYLOAD_TOO_LARGE`` envelope the global cap has always used (and which
     ``test_body_size_limits.py`` asserts for ``/v1/auth/login``).
@@ -84,87 +88,6 @@ class _BodyTooLarge(BaseException):
     short-circuit into a 400 "error parsing the body" before BodyLimitMiddleware
     can answer 413. BaseException lets it propagate to the middleware's handler.
     """
-
-
-class BodySizeLimitMiddleware:
-    def __init__(self, app):
-        self.app = app
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-        headers = scope.get("headers", [])
-        # Request-id correlation: reuse the id the outer HTTP middleware
-        # already stamped into scope["state"] (it runs before this ASGI
-        # guard and injects it into request.state for logging) instead of
-        # minting a fresh one. A streamed 413 envelope previously carried a
-        # different request_id from the X-Request-Id response header, and
-        # neither matched the server logs - defeating the correlation the id
-        # exists for.
-        state = scope.setdefault("state", {})
-        request_id = state.get("request_id") or _header_value(headers, b"x-request-id") or uuid.uuid4().hex[:16]
-        state["request_id"] = request_id
-        scope["headers"] = [(key, value) for key, value in headers if key.lower() != b"x-request-id"]
-        scope["headers"].append((b"x-request-id", request_id.encode("latin-1")))
-        limit = _body_size_limit(scope.get("method", ""), scope.get("path", ""))
-        error_code = _body_size_error_code(scope.get("method", ""), scope.get("path", ""))
-        declared = _header_value(headers, b"content-length")
-        if declared is not None:
-            try:
-                declared_bytes = int(declared)
-            except ValueError:
-                await error_response("VALIDATION_ERROR", request_id)(scope, receive, send)
-                return
-            if declared_bytes > limit:
-                await error_response(error_code, request_id)(scope, receive, send)
-                return
-        # Stream bodies through instead of buffering them (REM-083): chunks are
-        # forwarded to the app as they arrive and only the running byte total
-        # is kept, so an over-limit body is rejected without ever holding it in
-        # memory. The previous implementation replayed a fully buffered copy,
-        # which pinned ~max_upload_bytes per in-flight request and turned the
-        # artifact-upload burst at event start into an OOM-shaped hazard.
-        transferred = 0
-        response_started = False
-
-        async def send_wrapper(message):
-            # Track whether the app has already begun its response so the
-            # _BodyTooLarge catch below can never emit a second (illegal)
-            # response start. Reading the body and streaming a response
-            # concurrently is not a pattern any current route uses; this
-            # guard makes that invariant structural instead of documented.
-            nonlocal response_started
-            if message["type"] in ("http.response.start", "http.response.body"):
-                response_started = True
-            await send(message)
-
-        async def counting_receive():
-            nonlocal transferred
-            message = await receive()
-            if message["type"] == "http.request":
-                chunk = message.get("body", b"")
-                if chunk:
-                    transferred += len(chunk)
-                    if transferred > limit:
-                        raise _BodyTooLarge
-            return message
-
-        try:
-            await self.app(scope, counting_receive, send_wrapper)
-        except _BodyTooLarge:
-            # Invariant enforced above: the app had not started a response
-            # (it was still reading the body), so emitting the envelope here
-            # is a legal ASGI sequence. If a future route ever streams a
-            # response while reading the body, we log loudly instead of
-            # corrupting the exchange with a second response.
-            if response_started:
-                log.error(
-                    "body-size guard hit after response start (request_id=%s); cannot send the over-limit envelope",
-                    request_id,
-                )
-                raise
-            await error_response(error_code, request_id)(scope, receive, send)
 
 
 async def data_error_handler(request: Request, _: DataError) -> JSONResponse:
@@ -221,17 +144,28 @@ def _route_body_limit(path: str, method: str) -> int:
 
 
 class BodyLimitMiddleware:
-    """REM-024 authoritative request-size guard (audit review finding 1).
+    """REM-024 authoritative request-size guard (audit review finding 1;
+    REM-002 review M-20: the ONE guard).
 
-    Streams every request body through a byte counter and aborts with the 413
-    envelope once the route-aware cap is exceeded. This closes the gap the
-    early Content-Length check cannot: a chunked request without a
-    Content-Length header used to bypass the early check and be buffered in
-    full by the endpoint before its own size check ran.
+    Enforces the route-aware cap (``_body_size_limit``) on BOTH paths with
+    the SAME route-aware error code (``_body_size_error_code``):
 
-    Registered first so it sits directly inside the HTTP middleware: the 413
-    response still flows through the outer layers, keeping the uniform
-    security headers and the standard error envelope (request id included).
+    - a declared over-limit Content-Length is rejected before the body is
+      read at all (the pre-fix stack shed these in an outer guard that sat
+      OUTSIDE CORS, so browser clients could not even read the 413 envelope);
+    - streamed/chunked bodies are counted as they flow through and rejected
+      mid-stream without buffering (this closes the gap a Content-Length
+      check alone cannot: a chunked request with no length header).
+
+    It sits innermost — inside CORS — so every 413 it emits still flows
+    through the outer request-context middleware: uniform security headers,
+    the standard error envelope, and request-id correlation (the id the
+    outer middleware already stamped into ``scope["state"]`` is reused, never
+    re-minted). The pre-fix stack ran a SECOND, outer ASGI guard whose
+    streamed catch never fired (this one caught first) and whose code was
+    hardcoded ``SUBMISSION_INVALID`` — so a streamed over-limit login body
+    answered SUBMISSION_INVALID while a declared one answered
+    PAYLOAD_TOO_LARGE; that second guard was removed (M-20).
     """
 
     def __init__(self, app: Any) -> None:
@@ -241,8 +175,56 @@ class BodyLimitMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        limit = _route_body_limit(scope.get("path", ""), scope.get("method", ""))
+        method = scope.get("method", "")
+        path = scope.get("path", "")
+        limit = _body_size_limit(method, path)
+        error_code = _body_size_error_code(method, path)
+        state = scope.setdefault("state", {})
+        request_id = str(
+            state.get("request_id") or _header_value(scope.get("headers", []), b"x-request-id") or uuid.uuid4().hex[:16]
+        )
+        state["request_id"] = request_id
+
+        async def _reject(code: str) -> None:
+            # Transport-level rejection: always HTTP 413 (the catalog status
+            # for the CODE may differ — e.g. SUBMISSION_INVALID maps to 422
+            # when the workspace service raises it; the transport cap itself
+            # is a 413 by definition).
+            response = error_response(code, request_id, message="Request body too large.")
+            response.status_code = 413
+            response.headers["X-Request-Id"] = request_id
+            response.headers["Cache-Control"] = "private, no-store"
+            await response(scope, receive, send)
+
+        # Declared Content-Length: client-controlled and only a hint, but an
+        # obviously over-limit declaration is shed before reading any bytes.
+        declared = _header_value(scope.get("headers", []), b"content-length")
+        if declared is not None:
+            try:
+                declared_bytes = int(declared)
+            except ValueError:
+                # Catalog status (422 for VALIDATION_ERROR), matching the
+                # ApiError envelope a handler would raise for bad input.
+                response = error_response("VALIDATION_ERROR", request_id, message="Invalid Content-Length.")
+                response.headers["X-Request-Id"] = request_id
+                await response(scope, receive, send)
+                return
+            if declared_bytes > limit:
+                await _reject(error_code)
+                return
+
         received = 0
+        response_started = False
+
+        async def send_wrapper(message):
+            # The over-limit envelope below may only be emitted when the app
+            # has NOT started its own response; a route that answers before
+            # finishing the body would otherwise get a second (illegal)
+            # response start.
+            nonlocal response_started
+            if message["type"] in ("http.response.start", "http.response.body"):
+                response_started = True
+            await send(message)
 
         async def counting_receive():
             nonlocal received
@@ -254,35 +236,35 @@ class BodyLimitMiddleware:
             return message
 
         try:
-            await self.app(scope, counting_receive, send)
+            await self.app(scope, counting_receive, send_wrapper)
         except _BodyTooLarge:
-            request_id = str(scope.get("state", {}).get("request_id", ""))
-            response = JSONResponse(
-                status_code=413,
-                content={
-                    "error": {
-                        "code": "SUBMISSION_INVALID",
-                        "message": "Request body too large.",
-                        "request_id": request_id,
-                        "details": {},
-                    }
-                },
-                headers={"X-Request-Id": request_id, "Cache-Control": "private, no-store"},
-            )
-            await response(scope, receive, send)
+            if response_started:
+                log.error(
+                    "body-size guard hit after response start (request_id=%s); cannot send the over-limit envelope",
+                    request_id,
+                )
+                raise
+            await _reject(error_code)
 
 
 def configure_http_stack(app: FastAPI) -> None:
     """Apply the shared middleware stack, CORS and exception handlers.
 
     Both app factories call this exactly once;
-    the middleware registration order below reproduces the combined app's
-    pipeline verbatim: request-context (outermost) -> body-size -> CORS ->
-    body-limit (innermost), then the uniform error handlers.
+    the middleware registration order below is: request-context (outermost)
+    -> CORS -> body-limit (innermost), then the uniform error handlers.
+    REM-002 review M-20: the request-body cap has exactly ONE guard
+    (BodyLimitMiddleware, innermost — inside CORS so its 413 envelopes carry
+    the CORS headers browser clients need to read them). The old second,
+    outer ASGI guard was removed: its streamed catch could never fire (the
+    inner guard caught first with a hardcoded code), its declared-CL check
+    shadowed the route-aware cap for admin uploads, and its early 413s
+    bypassed CORS.
     """
     # BodyLimitMiddleware is added FIRST so it lands innermost: it must count
     # the bytes the endpoint is about to buffer, and its 413 responses still
-    # pass through the HTTP middleware's header/envelope post-processing.
+    # pass through CORS and the HTTP middleware's header/envelope
+    # post-processing.
     app.add_middleware(BodyLimitMiddleware)
     app.add_middleware(
         CORSMiddleware,
@@ -303,7 +285,6 @@ def configure_http_stack(app: FastAPI) -> None:
         ],
         max_age=600,
     )
-    app.add_middleware(BodySizeLimitMiddleware)
 
     @app.middleware("http")
     async def request_context_middleware(request: Request, call_next):
@@ -328,30 +309,12 @@ def configure_http_stack(app: FastAPI) -> None:
                     "Your app version is no longer supported. Please refresh.",
                 )
 
-        # body size limit (architecture 7.3). Route-aware caps resolved by the
-        # shared ``_body_size_limit`` helper so this guard and the ASGI
-        # ``BodySizeLimitMiddleware`` enforce the same limit per route. The
-        # outermost HTTP middleware runs *before* the ASGI body guard, so a
-        # declared over-limit body is shed here; the error code must match what
-        # the ASGI guard would emit for the same route (``_body_size_error_code``)
-        # or a client sees one code when it sends Content-Length and another
-        # when it streams -- e.g. an oversized /v1/auth/login body returned
-        # SUBMISSION_INVALID here while the ASGI guard returned PAYLOAD_TOO_LARGE.
-        limit = _body_size_limit(request.method, request.url.path)
-        error_code = _body_size_error_code(request.method, request.url.path)
-        cl = request.headers.get("content-length")
-        if cl:
-            # Content-Length is client-controlled and only a hint; we still
-            # enforce it early to shed obvious abuse, but the streaming byte
-            # counter in BodyLimitMiddleware is the authoritative guard
-            # (REM-024): it also caps chunked requests that arrive without a
-            # Content-Length header.
-            try:
-                cl_int = int(cl)
-            except ValueError:
-                return _error_response(request_id, 400, "VALIDATION_ERROR", "Invalid Content-Length.")
-            if cl_int > limit:
-                return _error_response(request_id, 413, error_code, "Request body too large.")
+        # REM-002 review M-20: the request-body cap is enforced by exactly ONE
+        # guard — BodyLimitMiddleware (innermost, inside CORS) — for declared
+        # and streamed bodies alike, with one route-aware error code. The
+        # early declared-Content-Length shed that used to live here was
+        # removed: it answered before CORS (browser clients could not read
+        # the 413 envelope) and duplicated the inner guard's check.
 
         response = await call_next(request)
         response.headers["X-Request-Id"] = request_id

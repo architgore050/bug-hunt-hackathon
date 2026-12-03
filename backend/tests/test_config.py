@@ -290,3 +290,49 @@ def test_participant_startup_env_check_passes_without_a_dotenv_file(tmp_path, mo
     assert config._dotenv_variable_names() == []
     violations = config.validate_participant_startup()
     assert not any(".env" in v for v in violations), violations
+
+
+# --- REM-002 review M-12: environment spelling normalization -------------------
+
+
+def test_is_production_normalizes_case_and_whitespace(monkeypatch):
+    """M-12: ``ENVIRONMENT=Production`` (or `` production ``, ``PRODUCTION``)
+    IS production. The JWT gate always normalized; the DSN sentinel gates,
+    the profile/CORS production gates, the insecure-runner gate and the fault
+    injection gate compared exactly, so a capitalized value silently skipped
+    them — this pins the single normalization point every gate now shares."""
+    from app.config import is_production
+
+    for spelling in ("production", "Production", "PRODUCTION", " production ", "Production\t"):
+        monkeypatch.setattr(config.settings, "environment", spelling, raising=False)
+        assert is_production(), f"is_production() must be True for {spelling!r}"
+    for spelling in ("development", "staging", "Production-ish", ""):
+        monkeypatch.setattr(config.settings, "environment", spelling, raising=False)
+        assert not is_production(), f"is_production() must be False for {spelling!r}"
+
+
+def test_production_dsn_gates_fire_on_capitalized_environment(monkeypatch):
+    """M-12 regression: the DSN sentinel gates must fire for a capitalized
+    ENVIRONMENT exactly as for the lowercase spelling (before the fix they
+    silently passed on dev credentials)."""
+    from app.config import validate_app_dsn_for_production, validate_gt_dsn_for_production
+
+    monkeypatch.setattr(config.settings, "environment", "Production", raising=False)
+    dev_app_dsn = "postgresql+psycopg://app_api:app_api_dev@127.0.0.1:5434/bughunt"
+    dev_gt_dsn = "postgresql+psycopg://gt_admin:gt_admin_dev@127.0.0.1:5434/bughunt"
+    assert validate_app_dsn_for_production(dev_app_dsn, process_name="probe"), (
+        "dev app credential must be refused under ENVIRONMENT=Production"
+    )
+    assert validate_gt_dsn_for_production(dev_gt_dsn, process_name="probe"), (
+        "dev GT credential must be refused under ENVIRONMENT=Production"
+    )
+
+
+# --- REM-002 review M-5: forbidden participant module set completeness --------
+
+
+def test_gt_authoring_is_a_forbidden_participant_module():
+    """M-5: the runtime sys.modules tripwire must include app.gt_authoring —
+    the static AST test (test_process_isolation) already forbids the import;
+    the runtime scan is the last line of defense and was blind to it."""
+    assert "app.gt_authoring" in config.FORBIDDEN_PARTICIPANT_MODULES

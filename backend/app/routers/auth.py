@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .. import security
 from ..audit import audit_write
+from ..config import is_production as config_is_production
 from ..config import settings
 from ..db import app_session, uuid7
 from ..deps import (
@@ -46,7 +47,9 @@ def _set_refresh_cookie(response: Response, raw_token: str) -> None:
         value=raw_token,
         max_age=settings.refresh_token_ttl_s,
         httponly=True,
-        secure=settings.environment == "production",
+        # REM-002 review M-12: normalized production check — a capitalized
+        # ENVIRONMENT must not silently send the refresh cookie unsecured.
+        secure=config_is_production(),
         samesite="strict",
         path="/v1/auth/refresh",  # scoped to the refresh route only (spec 6.1)
         domain=settings.cookie_domain or None,

@@ -90,7 +90,11 @@ Runs against the live SPLIT stack (`bash scripts/run_dev.sh` first; participant 
 Run:
 
 ```bash
-bash scripts/run_dev.sh && python scripts/e2e_journey.py   # pass --base for a remote stack
+# run_dev.sh starts the split stack: participant :8100 + staff :8101. The
+# journey needs BOTH bases (REM-002 review M-15: without --staff-base the
+# first organizer admin call hits the participant origin's 404 envelope).
+bash scripts/run_dev.sh && python scripts/e2e_journey.py --base http://127.0.0.1:8100 --staff-base http://127.0.0.1:8101
+# For a remote stack, pass --base/--staff-base explicitly.
 ```
 
 - Exit code 0 required; prints the checks-passed summary when green.

@@ -151,12 +151,54 @@ def create_staff_app(staff_settings: StaffSettings | None = None) -> FastAPI:
                 "Staff identity pinning failed: the app DSN must use the admin_api role "
                 f"(got {staff_app_role or 'an unparseable DSN'})"
             )
+        # REM-002 review M-3: rebind the app-schema engine with the STAFF
+        # label so pg_stat_activity distinguishes staff connections from the
+        # participant API's (both would otherwise run as "bughunt-api"). The
+        # DSN is the already-pinned admin_api URL; init_app_engine is
+        # idempotent (first init wins — tests pre-bind the shared engine).
+        from . import db
+
+        db.init_app_engine(settings.database_url_app, "bughunt-staff-api")
         effective_gt_url = staff_settings.database_url_gt if staff_settings is not None else None
         if init_staff_gt_engine(
             effective_gt_url,
             application_name="bughunt-staff-api",
         ):  # validates the GT DSN for production
-            log.info("gt engine initialized for the staff API (application_name=bughunt-staff-api)")
+            # REM-002 review M-1: prove the GT engine can actually CONNECT
+            # before declaring the app up. create_engine is lazy, so a wrong
+            # gt_author password (e.g. a rotation typo in the staff env file)
+            # otherwise passes sentinel validation, passes /readyz (GT is
+            # deliberately excluded there) and surfaces as 500s on the
+            # GT-authoring routes at first organizer use — mid-event.
+            # Production REFUSES to boot (a deployment-time failure that
+            # names the variable, never the value); development logs CRITICAL
+            # and continues, because dev/test boots legitimately happen
+            # without a reachable database (the no-DB test battery boots this
+            # app with unreachable DSNs by design).
+            from sqlalchemy import text as _text
+            from sqlalchemy.exc import SQLAlchemyError
+
+            from .config import is_production
+            from .db_gt import get_gt_engine
+
+            try:
+                with get_gt_engine().connect() as conn:
+                    conn.execute(_text("SELECT 1"))
+            except SQLAlchemyError as exc:
+                if is_production():
+                    raise RuntimeError(
+                        "Refusing to start the staff API: the GT engine could not connect "
+                        "(check DATABASE_URL_GT / the gt_author credential in the staff env file); "
+                        f"the boot probe failed with: {exc.__class__.__name__}"
+                    ) from exc
+                log.critical(
+                    "staff API booting with an UNREACHABLE GT engine (development): GT-authoring "
+                    "routes will fail until DATABASE_URL_GT points at a reachable gt_author "
+                    "credential (probe failed with %s)",
+                    exc.__class__.__name__,
+                )
+            else:
+                log.info("gt engine initialized and probed for the staff API (application_name=bughunt-staff-api)")
         else:
             log.warning(
                 "no GT URL configured for the staff API; GT-authoring routes will fail at call time until one is"

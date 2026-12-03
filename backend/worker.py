@@ -41,7 +41,7 @@ from app import (
     workspace_submissions,
 )
 from app.auto_submit import AUTO_SUBMIT_LEADER_LOCK_KEY
-from app.config import validate_gt_dsn_for_production
+from app.config import settings, validate_app_dsn_for_production, validate_gt_dsn_for_production
 from app.config_evaluator import get_evaluator_settings
 from app.db import app_session, requeue_owned_leases
 from app.db_gt import init_gt_engine
@@ -331,10 +331,32 @@ def main() -> None:
             "identity-pinned evaluator entrypoint"
         )
     init_gt_engine(gt_url, "bughunt-evaluator")
-    # REM-002 Wave 3: the app side stays on the import-time default engine
-    # (app_api DSN from the environment) in THIS legacy entrypoint; the real
-    # evaluator entrypoint (backend/evaluator_worker.py) rebinds it to the
-    # evaluator_app identity via db.init_app_engine. Wave 4 retires this one.
+    # REM-002 review M-6: the APP side is pinned too. The legacy entrypoint
+    # must not run the whole job loop as the over-privileged admin_api (what
+    # the staff env file carries under DATABASE_URL_APP) or the participant
+    # app_api: this is the evaluator workload, so the app identity is
+    # evaluator_app — the same contract as backend/evaluator_worker.py. In
+    # the staff environment the boot now refuses loudly with a pointer to the
+    # real entrypoint instead of silently evaluating jobs as admin_api.
+    app_url = settings.database_url_app
+    app_violations = validate_app_dsn_for_production(app_url, process_name="bughunt-evaluator")
+    if app_violations:
+        raise SystemExit(
+            "Refusing to start the evaluator worker with an insecure app configuration: " + "; ".join(app_violations)
+        )
+    if dsn_has_identity_override(app_url):
+        raise SystemExit(
+            "Legacy evaluator identity pinning failed: a user=/username= query parameter would override "
+            "the connect role (W23-R2-a M1); configure the DSN role in the userinfo, not the query"
+        )
+    app_role = _dsn_role(app_url)
+    if app_role != "evaluator_app":
+        raise SystemExit(
+            "Legacy evaluator identity pinning failed: the app DSN must use the evaluator_app role "
+            f"(got {app_role or 'an unparseable DSN'}); use backend/evaluator_worker.py — the "
+            "identity-pinned evaluator entrypoint"
+        )
+    db.init_app_engine(app_url, "bughunt-evaluator")
     run_loop()
 
 

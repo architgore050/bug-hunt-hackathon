@@ -336,7 +336,15 @@ GT_AUTHOR_TABLES = ("gt_bugs", "gt_locations", "gt_aliases", "gt_flags", "gt_rev
 
 def _role_dsn(role: str, password_var: str, dev_default: str, host: str, port: str, dbname: str) -> tuple[str, str]:
     password = os.environ.get(password_var, dev_default)
-    dsn = f"postgresql://{role}:{password}@{host}:{port}/{dbname}"
+    # REM-002 review M-19: percent-encode the password. The runbook's own
+    # rotation recipe (`openssl rand -base64 32`) yields '/' (and '+'/'=')
+    # in roughly half of generated secrets; a raw interpolation then breaks
+    # the DSN itself and the probe fails with a CONNECTION error — a false
+    # FAIL for a legitimately generated credential, so the readiness tool
+    # could never certify the split.
+    from urllib.parse import quote
+
+    dsn = f"postgresql://{role}:{quote(password, safe='')}@{host}:{port}/{dbname}"
     masked = f"postgresql://{role}:***@{host}:{port}/{dbname}"
     return dsn, masked
 
@@ -359,6 +367,7 @@ def _db_probes() -> tuple[list[tuple[str, str, str, str]], str] | None:
     admin_dsn, _ = _role_dsn("admin_api", "ADMIN_API_PASSWORD", "admin_api_dev", host, port, dbname)
     reader_dsn, _ = _role_dsn("gt_reader", "GT_READER_PASSWORD", "gt_reader_dev", host, port, dbname)
     author_dsn, _ = _role_dsn("gt_author", "GT_AUTHOR_PASSWORD", "gt_author_dev", host, port, dbname)
+    evaluator_dsn, _ = _role_dsn("evaluator_app", "EVALUATOR_APP_PASSWORD", "evaluator_app_dev", host, port, dbname)
 
     # PR final R3 (reviewer 1 F-5): the probe matrix now covers the FULL GT
     # table set per role (the CI grant test asserts the exact catalog matrix;
@@ -384,6 +393,41 @@ def _db_probes() -> tuple[list[tuple[str, str, str, str]], str] | None:
     probes.append(("admin_api app-schema sanity SELECT", admin_dsn, "SELECT count(*) FROM app.events", "ok"))
     for table in all_gt_tables:
         probes.append((f"admin_api denied gt.{table} SELECT", admin_dsn, f"SELECT count(*) FROM gt.{table}", "denied"))
+    # REM-002 review M-11: evaluator_app — the only identity with NO HTTP
+    # surface and no healthcheck. Grant drift here (a missing write-set
+    # table, a lost queue claim) would otherwise pass verification and
+    # surface only as jobs piling up during the event. The claim probe is a
+    # DRY row lock on the jobs table (the exact claim primitive the worker
+    # leader uses, minus any mutation); the GT controls prove the evaluator
+    # still cannot touch ground truth.
+    probes.append(
+        (
+            "evaluator_app jobs claim dry-run (FOR UPDATE SKIP LOCKED)",
+            evaluator_dsn,
+            "SELECT id FROM app.jobs WHERE status = 'queued' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+            "ok",
+        )
+    )
+    probes.append(("evaluator_app app-schema sanity SELECT", evaluator_dsn, "SELECT count(*) FROM app.events", "ok"))
+    probes.append(
+        (
+            "evaluator_app write-set INSERT probe (rolled back)",
+            evaluator_dsn,
+            "INSERT INTO app.outbox_events (id) SELECT gen_random_uuid() WHERE false",
+            "ok",
+        )
+    )
+    probes.append(
+        ("evaluator_app denied gt.gt_bugs SELECT", evaluator_dsn, "SELECT count(*) FROM gt.gt_bugs", "denied")
+    )
+    probes.append(
+        (
+            "evaluator_app denied app.feature_flags INSERT",
+            evaluator_dsn,
+            "INSERT INTO app.feature_flags (name) SELECT 'probe' WHERE false",
+            "denied",
+        )
+    )
     # gt_reader: SELECT-only on exactly the four evaluator tables.
     for table in GT_READER_TABLES:
         probes.append((f"gt_reader SELECT gt.{table}", reader_dsn, f"SELECT count(*) FROM gt.{table}", "ok"))

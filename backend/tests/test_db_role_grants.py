@@ -448,6 +448,66 @@ def test_admin_api_has_app_dml(_test_db, stmt):
         conn.rollback()
 
 
+def test_admin_api_has_sequence_usage_and_audit_writes(_test_db):
+    """REM-002 review M-13: the admin_api mirror is asserted beyond table DML —
+    sequence USAGE/SELECT (every staff INSERT with a serial id nextval's) and
+    the audit-writer grants (prev-hash SELECT + INSERT + entries_seq nextval),
+    both previously untested for the staff identity."""
+    with psycopg.connect(ADMIN_API_DSN) as conn, conn.cursor() as cur:
+        # Sequence usage: the documented grant shape is USAGE+SELECT on ALL
+        # sequences in the app schema. pg_class is used for enumeration
+        # (information_schema hides sequences the role cannot see, which
+        # would make a missing grant invisible instead of failing).
+        cur.execute(
+            "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'app' AND c.relkind = 'S'"
+        )
+        sequences = [row[0] for row in cur.fetchall()]
+        # The app schema carries NO sequences today (UUIDv7 PKs everywhere);
+        # the enumeration guards FUTURE migrations that add one — the moment
+        # a sequence appears, this asserts the bootstrap's ALL-SEQUENCES
+        # grant actually covered it. The live staff write path's sequence is
+        # audit.entries_seq (asserted by the nextval below).
+        for seq in sequences:
+            assert cur.execute(f"SELECT has_sequence_privilege('admin_api', 'app.{seq}', 'USAGE')").fetchone()[0], (
+                f"admin_api lacks USAGE on app.{seq}"
+            )
+        cur.execute("SELECT has_sequence_privilege('admin_api', 'audit.entries_seq', 'USAGE')")
+        assert cur.fetchone()[0], "admin_api lacks USAGE on audit.entries_seq (the staff audit write path)"
+        cur.execute("SELECT nextval('audit.entries_seq')")
+        cur.fetchone()
+        cur.execute(
+            "INSERT INTO audit.entries (id, event_scope, seq, actor_role, action, entity_type, "
+            "request_id, prev_hash, hash) VALUES (gen_random_uuid(), 'grant-probe', "
+            "nextval('audit.entries_seq'), 'probe', 'probe', 'probe', 'probe', 'GENESIS', 'probe')"
+        )
+        conn.rollback()
+
+
+def test_admin_api_bound_engine_serves_staff_read_path(_test_db, seeded_db):
+    """REM-002 review M-13: a representative STAFF handler query (the live
+    control-room view's table set) executed on an engine bound to the
+    admin_api DSN — the pytest process's shared engine runs as app_api, so
+    without this the staff SQL surface was never exercised as the identity
+    that serves it in production."""
+    import sqlalchemy as sa
+
+    engine = sa.create_engine(
+        EVALUATOR_APP_DSN.replace("evaluator_app:evaluator_app_dev", "admin_api:admin_api_dev").replace(
+            "postgresql://", "postgresql+psycopg://"
+        ),
+        connect_args={"connect_timeout": 5, "application_name": "bughunt-staff-api-grant-test"},
+    )
+    try:
+        with engine.connect() as conn:
+            # The live-ops control room reads these families; every staff
+            # surface starts from them.
+            for table in ("app.events", "app.stages", "app.teams", "app.users", "app.jobs"):
+                conn.execute(sa.text(f"SELECT 1 FROM {table} LIMIT 1"))
+    finally:
+        engine.dispose()
+
+
 @pytest.mark.parametrize(
     "stmt",
     [

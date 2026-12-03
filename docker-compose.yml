@@ -46,7 +46,13 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: pgadmin
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev-only-insecure-change-me}
+      # REM-002 review M-18: required-variable form. pgadmin OWNS the schemas
+      # (it can re-grant GT to anyone), so the dev-default password with no
+      # production fail-closed was the one credential this hardening pass
+      # missed: an operator overriding every runtime role but forgetting this
+      # one left the owner account on a well-known value. Dev/local:
+      # POSTGRES_PASSWORD=dev-only-insecure-change-me docker compose up.
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD (generate one; dev uses dev-only-insecure-change-me)}"
       POSTGRES_DB: bughunt
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -176,8 +182,11 @@ services:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       PROFILE: ${PROFILE:-d0-local}
       # CORS origin for the staff/admin frontend artifact (admin origin),
-      # not the participant origin.
-      FRONTEND_ORIGIN: ${STAFF_FRONTEND_ORIGIN:-${FRONTEND_ORIGIN:-http://localhost:5173}}
+      # not the participant origin. REM-002 review L-3: required-variable
+      # form — the silent fallback to the PARTICIPANT origin gave the staff
+      # console credentials-CORS against the public origin. Dev:
+      # STAFF_FRONTEND_ORIGIN=http://localhost:5174 (the staff dev server).
+      FRONTEND_ORIGIN: "${STAFF_FRONTEND_ORIGIN:?set STAFF_FRONTEND_ORIGIN (the staff/admin origin; dev uses http://localhost:5174)}"
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
     depends_on:
       db-init:

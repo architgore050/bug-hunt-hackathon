@@ -357,6 +357,17 @@ def submission_passes(submission_id: str, p: Principal = Depends(require_organiz
             .mappings()
             .first()
         )
+        # REM-002 review M-9: the receipt verification runs INSIDE the with
+        # block — it used to sit in the return comprehension after the
+        # session closed, so every call re-opened an implicit transaction on
+        # a session that was never committed or closed (reclaimed only by
+        # GC; read-only, but it leaked a connection per request under load).
+        receipts = {
+            str(r["pass_label"]): judging.verify_pass_receipt(
+                s, _uuid(submission_id, "submission_id"), str(r["pass_label"])
+            )
+            for r in rows
+        }
     return {
         "passes": [
             {
@@ -368,9 +379,7 @@ def submission_passes(submission_id: str, p: Principal = Depends(require_organiz
                 "container_config_hash": r["container_config_hash"],
                 "receipt_signature": r["receipt_signature"],
                 "accepted_at": r["accepted_at"].isoformat() if r["accepted_at"] else None,
-                "receipt_signature_valid": judging.verify_pass_receipt(
-                    s, _uuid(submission_id, "submission_id"), str(r["pass_label"])
-                ),
+                "receipt_signature_valid": receipts[str(r["pass_label"])],
             }
             for r in rows
         ],

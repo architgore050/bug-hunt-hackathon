@@ -348,3 +348,9 @@ Intended request routing (the ONLY components that may route to the staff API):
 - The participant API has NO address, route, service credential or configured upstream to reach the staff API: nothing in its environment names the staff service, and it contains no code path that calls it. Never trust caller-supplied forwarded identity headers without a trusted-proxy contract (spec section 6).
 - Residual risk, compose: all services share the default compose network, so `staff-api` is network-reachable from the `api` container by IP/DNS even though the participant app has no configured path to call it. Full network segmentation (separate compose networks + explicit gateway links) is an owner decision (DECISIONS D-003).
 - Residual risk, systemd single-host: `staff-api` binds 127.0.0.1:8101, which is loopback-reachable from the participant process on the same VM. Mitigations (firewall rules / network namespaces) or explicit residual-risk acceptance with Cloudflare Access in front are pending the owner decision (DECISIONS D-003; compose-network reachability test lands in Wave 5).
+
+- Cookie isolation for the two dev consoles (REM-002 review M-17): cookies
+  ignore ports, so run the staff console on a different host
+  (`http://127.0.0.1:5174` via `npm run dev:staff -- --host 127.0.0.1`, or
+  open it by IP) than the participant console (`http://localhost:5173`) —
+  otherwise the two `bhctf_refresh` cookies overwrite each other.

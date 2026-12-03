@@ -1111,7 +1111,25 @@ print("BOOTED")
     assert "BOOTED" in result.stdout
 
 
-def test_legacy_worker_pins_gt_reader_role():
+def _bind_shared_test_gt_engine() -> None:
+    """Bind the process-wide GT engine to the REAL test DSN before a
+    worker.main()/evaluator_worker.main() call that would otherwise init it
+    with a fake unreachable DSN (init_gt_engine is first-init-wins, so the
+    fake would poison every later GT-needing test in the same process —
+    REM-002 review M-6 test hygiene, found via test-file interleaving).
+    Same DSN as conftest._gt_engine, so whichever runs first wins and the
+    other becomes a no-op."""
+    from app import db_gt
+
+    db_gt.init_gt_engine(
+        f"postgresql+psycopg://gt_author:gt_author_dev@127.0.0.1:"
+        f"{os.environ.get('PGPORT', '5434')}/{os.environ.get('TEST_DB', 'bughunt_test')}"
+        "?options=-c%20timezone%3DUTC",
+        "bughunt-test",
+    )
+
+
+def test_legacy_worker_pins_gt_reader_role(monkeypatch):
     """PR final R3 (reviewer 1 F-2, D-004 amendment): the legacy worker.main()
     entrypoint refuses a GT DSN whose role is not gt_reader (muscle-memory
     `python worker.py` must not resurrect a broad-credential evaluator)."""
@@ -1120,6 +1138,15 @@ def test_legacy_worker_pins_gt_reader_role():
     class _FakeEvaluatorSettings:
         database_url_gt = "postgresql+psycopg://gt_admin:real-pass@db.internal:5432/bughunt"
 
+    _bind_shared_test_gt_engine()
+    # REM-002 review M-6: the app side is pinned too — pre-pin it to the
+    # evaluator_app test DSN so the GT-side refusal is what is under test.
+    monkeypatch.setattr(
+        config.settings,
+        "database_url_app",
+        "postgresql+psycopg://evaluator_app:real-pass@db.internal:5432/bughunt",
+        raising=False,
+    )
     real_get = worker_module.get_evaluator_settings
     worker_module.get_evaluator_settings = lambda: _FakeEvaluatorSettings()
     try:
@@ -1129,7 +1156,33 @@ def test_legacy_worker_pins_gt_reader_role():
         worker_module.get_evaluator_settings = real_get
 
 
-def test_legacy_worker_pins_gt_dsn_identity_override():
+def test_legacy_worker_pins_evaluator_app_role(monkeypatch):
+    """REM-002 review M-6: the legacy entrypoint must refuse to run the job
+    loop on a non-evaluator_app app DSN — in the STAFF environment
+    DATABASE_URL_APP carries admin_api, and a muscle-memory `python worker.py`
+    there would evaluate jobs as the over-privileged staff identity."""
+    import worker as worker_module
+
+    class _FakeEvaluatorSettings:
+        database_url_gt = "postgresql+psycopg://gt_reader:real-pass@db.internal:5432/bughunt"
+
+    _bind_shared_test_gt_engine()
+    monkeypatch.setattr(
+        config.settings,
+        "database_url_app",
+        "postgresql+psycopg://admin_api:real-pass@db.internal:5432/bughunt",
+        raising=False,
+    )
+    real_get = worker_module.get_evaluator_settings
+    worker_module.get_evaluator_settings = lambda: _FakeEvaluatorSettings()
+    try:
+        with pytest.raises(SystemExit, match=r"app DSN must use the evaluator_app role.*evaluator_worker"):
+            worker_module.main()
+    finally:
+        worker_module.get_evaluator_settings = real_get
+
+
+def test_legacy_worker_pins_gt_dsn_identity_override(monkeypatch):
     """PR final R3 (reviewer 1 F-2): worker.main() refuses a ?user= override
     even when the userinfo role is the pinned gt_reader."""
     import worker as worker_module
@@ -1137,6 +1190,13 @@ def test_legacy_worker_pins_gt_dsn_identity_override():
     class _FakeEvaluatorSettings:
         database_url_gt = "postgresql+psycopg://gt_reader:real-pass@db.internal:5432/bughunt?user=gt_admin"
 
+    _bind_shared_test_gt_engine()
+    monkeypatch.setattr(
+        config.settings,
+        "database_url_app",
+        "postgresql+psycopg://evaluator_app:real-pass@db.internal:5432/bughunt",
+        raising=False,
+    )
     real_get = worker_module.get_evaluator_settings
     worker_module.get_evaluator_settings = lambda: _FakeEvaluatorSettings()
     try:
@@ -1551,3 +1611,65 @@ def test_evaluator_write_set_is_derived_from_reachable_sql():
         "(extend the grant in scripts/ci_bootstrap_db.sh + scripts/dev_db.sh, or move the write):\n  "
         + "\n  ".join(ungranted)
     )
+
+
+# --- REM-002 review M-1/M-3: staff boot probe + engine label -------------------
+
+
+def test_staff_app_refuses_unreachable_gt_engine_in_production():
+    """M-1: in production a wrong gt_author password (or unreachable GT host)
+    must fail the BOOT — not pass /readyz and surface as 500s on the
+    GT-authoring routes at first organizer use mid-event. The env is a valid
+    production staff shape (admin_api app DSN, non-local profile/CORS) so the
+    refusal comes from the GT boot probe specifically."""
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper() not in {"DATABASE_URL_APP", "DATABASE_URL_GT", "PROFILE", "FRONTEND_ORIGIN"}
+    }
+    env.update(
+        {
+            "DATABASE_URL_APP": "postgresql+psycopg://admin_api:real-pass@127.0.0.1:1/bughunt",
+            "ENVIRONMENT": "production",
+            "JWT_SECRET": "x" * 48,
+            "PROFILE": "d1-free-vm",
+            "FRONTEND_ORIGIN": "https://event.example.edu",
+        }
+    )
+    code = """\
+from fastapi.testclient import TestClient
+from app.config_staff import StaffSettings
+from app.staff_app import create_staff_app
+try:
+    with TestClient(create_staff_app(StaffSettings(
+        database_url_gt="postgresql+psycopg://gt_author:real-pass@db.internal:5432/bughunt"))):
+        pass
+except RuntimeError as exc:
+    assert "Refusing to start the staff API" in str(exc), exc
+    assert "DATABASE_URL_GT" in str(exc), exc
+    print("REFUSED")
+else:
+    raise SystemExit("staff app booted in production with an unreachable GT engine")
+"""
+    result = _run(code, env=env)
+    assert "REFUSED" in result.stdout, result.stdout + result.stderr[-1200:]
+
+
+def test_staff_lifespan_rebinds_app_engine_with_staff_label():
+    """M-3: the staff lifespan rebinds the app-schema engine with its own
+    pg_stat_activity label (AST pin, same pattern as the evaluator's
+    init_gt_engine label test) — staff connections must be distinguishable
+    from the participant API's in pg_stat_activity."""
+    source = (BACKEND / "app" / "staff_app.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "init_app_engine"
+    ]
+    assert calls, "staff_app.py never calls db.init_app_engine (M-3 regression)"
+    labels = []
+    for call in calls:
+        labels.extend(a.value for a in call.args if isinstance(a, ast.Constant) and isinstance(a.value, str))
+        labels.extend(kw.value.value for kw in call.keywords if isinstance(kw.value, ast.Constant))
+    assert "bughunt-staff-api" in labels, f"staff app engine label missing: {labels}"

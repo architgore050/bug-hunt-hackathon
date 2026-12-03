@@ -218,6 +218,8 @@ if staff:
     check(dsn_role(env.get("DATABASE_URL_GT", "")) == "gt_author", f"compose staff-api: DATABASE_URL_GT role must be gt_author (got {dsn_role(env.get('DATABASE_URL_GT', ''))!r})")
     healthcheck = " ".join(staff.get("healthcheck", {}).get("test", []) or [])
     check("/readyz" in healthcheck, "compose staff-api: healthcheck must probe /readyz")
+    staff_cors = str(env.get("FRONTEND_ORIGIN", ""))
+    check(staff_cors.startswith("${STAFF_FRONTEND_ORIGIN:?"), "compose staff-api: FRONTEND_ORIGIN must use the required-variable form ${STAFF_FRONTEND_ORIGIN:?...} (REM-002 review L-3: no silent fallback to the participant origin)")
 
 # --- worker: the REAL evaluator entrypoint on its pinned identities ------------
 worker = services.get("worker")
@@ -248,6 +250,13 @@ if dbinit:
         check(password_var in env, f"compose db-init: {password_var} missing (ci_bootstrap_db.sh re-syncs the role password from it)")
     bootstrap = " ".join(dbinit.get("entrypoint", []) or [])
     check("ci_bootstrap_db.sh" in bootstrap, "compose db-init: must run scripts/ci_bootstrap_db.sh (the role creator)")
+
+# --- the db owner password is fail-closed (REM-002 review M-18) -----------------
+postgres = services.get("postgres")
+if postgres:
+    pg_env = dict(postgres.get("environment", {}) or {})
+    pw = str(pg_env.get("POSTGRES_PASSWORD", ""))
+    check(pw.startswith("${POSTGRES_PASSWORD:?"), "compose postgres: POSTGRES_PASSWORD must use the required-variable form ${POSTGRES_PASSWORD:?...} (pgadmin owns the schemas; no dev-default owner credential)")
 
 # --- nothing anywhere sets the retired acknowledgment ---------------------------
 for name, service in services.items():

@@ -60,8 +60,12 @@ mkdir -p "$REPO_ROOT/logs"
 # manifests): the participant app's own fail-closed startup refuses to boot
 # with ANY forbidden name present, by design, and the error names the
 # variable.
+# REM-002 review M-4: the DSN is passed explicitly (like the other two
+# processes) so the documented PGPORT escape hatch reaches this process too —
+# the settings default hardcodes 127.0.0.1:5434 and would silently ignore it.
 (cd "$REPO_ROOT/backend" && nohup env -u PYTHONPATH -u DATABASE_URL_GT -u DATABASE_URL_ADMIN \
   -u GT_ADMIN_PASSWORD -u GT_READER_PASSWORD -u GT_AUTHOR_PASSWORD \
+  DATABASE_URL_APP="postgresql+psycopg://app_api:app_api_dev@127.0.0.1:${PGPORT}/bughunt" \
   "$PYTHON" -m uvicorn app.participant_app:app --host 127.0.0.1 --port 8100 > "$REPO_ROOT/logs/api.log" 2>&1 &)
 # Staff/admin API (admin origin): own credential pair (admin_api + gt_author),
 # explicit DSNs (defaults match the roles dev_db.sh creates on the dev

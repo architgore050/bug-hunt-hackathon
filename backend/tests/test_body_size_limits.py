@@ -7,7 +7,7 @@ import json
 
 import pytest
 from app.config import settings
-from app.http_stack import BodySizeLimitMiddleware
+from app.http_stack import BodyLimitMiddleware
 
 
 def _run_middleware(headers, chunks, *, path: str = "/v1/auth/login"):
@@ -47,7 +47,7 @@ def _run_middleware(headers, chunks, *, path: str = "/v1/auth/login"):
         "client": ("testclient", 1234),
         "server": ("testserver", 80),
     }
-    asyncio.run(BodySizeLimitMiddleware(inner)(scope, receive, send))
+    asyncio.run(BodyLimitMiddleware(inner)(scope, receive, send))
     return messages, captured
 
 
@@ -154,7 +154,7 @@ def test_streamed_over_limit_reuses_outer_request_id():
         "server": ("testserver", 80),
         "state": {"request_id": "outer-middleware-id"},
     }
-    asyncio.run(BodySizeLimitMiddleware(inner)(scope, receive, send))
+    asyncio.run(BodyLimitMiddleware(inner)(scope, receive, send))
     status, headers, body = _response(messages)
     _assert_envelope(status, headers, body, "PAYLOAD_TOO_LARGE")
     # The envelope's request_id (and the x-request-id header the middleware
@@ -166,7 +166,7 @@ def test_response_started_guard_prevents_double_response():
     """If a future route ever starts its response before the body limit fires,
     the guard must not emit a second (illegal) response start; the original
     _BodyTooLarge propagates instead."""
-    from app.http_stack import BodySizeLimitMiddleware, _BodyTooLarge
+    from app.http_stack import BodyLimitMiddleware, _BodyTooLarge
 
     async def receive():
         return {"type": "http.request", "body": b"z" * (settings.max_body_bytes + 1), "more_body": False}
@@ -196,7 +196,7 @@ def test_response_started_guard_prevents_double_response():
         "server": ("testserver", 80),
     }
     with pytest.raises(_BodyTooLarge):
-        asyncio.run(BodySizeLimitMiddleware(inner)(scope, receive, send))
+        asyncio.run(BodyLimitMiddleware(inner)(scope, receive, send))
     # Exactly one response start reached the server, from the app itself.
     starts = [m for m in sent if m["type"] == "http.response.start"]
     assert len(starts) == 1 and starts[0]["status"] == 200

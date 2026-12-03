@@ -185,6 +185,25 @@ def _gt_engine(_test_db):
     return db_gt
 
 
+@pytest.fixture(scope="session")
+def _app_engine_lock(_test_db):
+    """Lock the SHARED app-schema test engine for the whole session (REM-002
+    review M-3).
+
+    The staff app's lifespan now rebinds the app engine with the staff
+    pg_stat_activity label (db.init_app_engine — first init wins). In the
+    pytest process every fixture shares one engine by design; without this
+    lock, entering the staff lifespan would rebind the global engine to the
+    admin_api DSN and every LATER test (participant ones included) would
+    silently run as admin_api. Pre-binding here makes the lifespan rebind a
+    no-op in tests while production staff still gets its own label.
+    """
+    from app import db
+
+    db.init_app_engine(APP_URL, "bughunt-api")
+    return db
+
+
 @pytest.fixture()
 def seeded_db(_test_db, _gt_engine):
     """Reset seed data before every test so tests are order-independent.
@@ -310,15 +329,19 @@ def participant_app_client(seeded_db, _clear_rate_limits):
 
 
 @pytest.fixture()
-def staff_client(seeded_db, _clear_rate_limits, _gt_engine, monkeypatch):
+def staff_client(seeded_db, _clear_rate_limits, _gt_engine, _app_engine_lock, monkeypatch):
     """Staff-app-only client with a constructor-injected GT URL (never env).
 
     Entering the TestClient context RUNS the staff lifespan — including the
-    app-DSN identity pin (PR final R3) — so the app DSN is first pointed at
-    the bounded admin_api test credential: the process-wide DATABASE_URL_APP
-    is the participant app_api DSN, which the staff pin must (and does)
-    refuse. The engine itself is NOT rebound (handlers keep using the shared
-    app-schema engine); only the pin's view of the setting changes.
+    app-DSN identity pin (PR final R3) and the GT boot probe (REM-002 review
+    M-1; the test GT engine is real, so the probe passes) — so the app DSN is
+    first pointed at the bounded admin_api test credential: the process-wide
+    DATABASE_URL_APP is the participant app_api DSN, which the staff pin must
+    (and does) refuse. The shared app-schema ENGINE itself stays bound to the
+    test app_api DSN for the whole session (_app_engine_lock: the lifespan's
+    staff-label rebind is a no-op in-process — first init wins); only the
+    pin's view of the setting changes. admin_api privilege coverage runs on
+    a dedicated engine in tests/test_db_role_grants.py (M-13).
     """
     from app import config
     from app.config_staff import get_staff_settings

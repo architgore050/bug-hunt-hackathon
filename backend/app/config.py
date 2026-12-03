@@ -164,7 +164,13 @@ class Settings(BaseSettings):
 
     # --- observability -------------------------------------------------------
     log_level: str = "INFO"
-    frontend_origin: str = "http://localhost:5173"  # exact CORS allow-list entry; comma-separated for more
+    # Exact CORS allow-list entries, comma-separated for more. The dev
+    # default covers BOTH dev origins (REM-002 review M-16): the participant
+    # dev server (5173) and the staff dev server (vite.config.staff.ts, 5174)
+    # — without 5174, every POST /v1/auth/refresh from the staff dev console
+    # 403s on the CSRF/origin check and the session silently dies on reload.
+    # Production sets the single deployed origin per process env file.
+    frontend_origin: str = "http://localhost:5173,http://localhost:5174"
 
     # --- v3.6: workspace service (spec 6.6 defaults; do not relax without a new load review) ---
     # Lease TTL 120s; the client renews over HTTPS at ~90 s (spec 6.2; the
@@ -260,7 +266,9 @@ class Settings(BaseSettings):
 
 
 def _validate_production_jwt_secret(config: Settings) -> None:
-    if config.environment.strip().lower() != "production":
+    if (
+        config.environment.strip().lower() != "production"
+    ):  # inlined twin of is_production() (settings may be unpickled per call)
         return
     secret = config.jwt_secret
     normalized = secret.strip().lower()
@@ -296,6 +304,19 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
+
+
+def is_production() -> bool:
+    """True when the configured environment is production.
+
+    REM-002 review M-12: single normalization point. The JWT gate
+    (_validate_production_jwt_secret) always compared case-insensitively
+    (``ENVIRONMENT=Production`` enforced the secret floor), while the DSN
+    sentinel gates, the profile/CORS production gates and the docs-url gates
+    compared exactly — so a capitalized value silently SKIPPED them. Every
+    production-conditional now goes through here.
+    """
+    return settings.environment.strip().lower() == "production"
 
 
 def cors_origins() -> list[str]:
@@ -381,7 +402,7 @@ def validate_production_config() -> list[str]:
     factory would deadlock the isolated processes in production.
     """
     violations: list[str] = []
-    if settings.environment != "production":
+    if not is_production():
         return violations  # dev/staging may use the dev defaults
     for key, sentinel in _DEV_ONLY_SENTINELS.items():
         if getattr(settings, key) == sentinel:
@@ -411,7 +432,7 @@ def validate_app_dsn_for_production(url: str, *, process_name: str) -> list[str]
     MAJOR M1 / W23-R1-b M2): same sentinel logic as the GT side. Pure function
     taking the URL as an argument."""
     violations: list[str] = []
-    if settings.environment != "production":
+    if not is_production():
         return violations
     if url == _DEV_ONLY_SENTINELS["database_url_app"]:
         violations.append(
@@ -459,7 +480,7 @@ def validate_gt_dsn_for_production(url: str, *, process_name: str) -> list[str]:
     GT field is added to the shared Settings object.
     """
     violations: list[str] = []
-    if settings.environment != "production":
+    if not is_production():
         return violations
     if url == _DEV_ONLY_GT_URL_SENTINEL:
         violations.append(f"{process_name}: database_url_gt is still the dev-only default; override it for production.")
@@ -505,6 +526,7 @@ FORBIDDEN_PARTICIPANT_MODULES = (
     "app.db_gt",
     "app.config_staff",
     "app.config_evaluator",
+    "app.gt_authoring",
     "app.routers.admin",
     "app.routers.admin_levels",
     "app.routers.admin_malpractice",
