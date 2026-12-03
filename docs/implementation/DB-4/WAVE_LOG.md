@@ -491,3 +491,8 @@ deliverables were produced in Wave 0 and remain the complete gated packet:
 - All five nits folded into this commit (records filed; wording precision applied; the
   session-close push is recorded as itself a fresh ingestion canary).
 - Session-close canary result: appended in the final line of this entry before push.
+- FINAL LINE (filled post-observation, pre-final-push): the session-close push of `0675ac5`
+  created no run at +75s (full run list unchanged; newest repo run remains the 2026-12-01
+  21:28:05Z CodeQL run + the permanently-queued rerun) — event ingestion remains dead at
+  session close, exactly as the root-cause record states. The final push of this line is
+  itself the last canary of the session; a resuming agent re-checks with `gh run list`.
