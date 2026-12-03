@@ -4,8 +4,8 @@
 
 | Field | Value |
 |---|---|
-| Generated | 2026-12-03 17:06 UTC |
-| Repo revision | `e18acd3` |
+| Generated | 2026-12-03 23:04 UTC |
+| Repo revision | `93fc794` |
 | Verdict | **CLEAN** — 7 PASS / 0 FAIL / 0 SKIP |
 
 ## Results
@@ -15,10 +15,10 @@
 | a | participant env purity (boot in current env) | **PASS** | participant app boots (full lifespan) with the current environment; no forbidden GT env name present |
 | b | participant import graph GT-free | **PASS** | participant import graph clean (no app.db_gt / admin* / evaluator* / review / models_gt module loaded) |
 | c | participant route registry (no staff paths/mounts) | **PASS** | 76 routes, 0 staff paths, 0 non-standard route objects (Mount/Host/bare Router) |
-| d | staff app constructs + registers GT-authoring routes | **PASS** | 104 staff routes registered incl. all GT-authoring paths (constructed with no GT url) |
+| d | staff app constructs + registers GT-authoring routes | **PASS** | 105 staff routes registered incl. all GT-authoring paths (constructed with no GT url) |
 | e | retired acknowledgment absent from manifests (guard) | **PASS** | check_no_evaluator_split.sh --compose-check green (no EVALUATOR_SPLIT in manifests/shipped code; compose model asserted) |
 | f | participant frontend artifact scan | **PASS** | check_participant_bundle.sh green (no staff marker, no /v1/admin, no source maps in dist/participant; dist/staff present) |
-| g | DB role matrix (app_api / admin_api / gt_reader / gt_author) | **PASS** | all 50 role probes hold at postgresql://<role>:***@127.0.0.1:5434/bughunt (app_api gt-denied; gt_reader SELECT-only on the 4 evaluator tables; gt_author I/U on the 5 authoring tables, denied DELETE/TRUNCATE/CREATE/app) |
+| g | DB role matrix (app_api / admin_api / gt_reader / gt_author) | **PASS** | all 55 role probes hold at postgresql://<role>:***@127.0.0.1:5434/bughunt_test (app_api gt-denied; gt_reader SELECT-only on the 4 evaluator tables; gt_author I/U on the 5 authoring tables, denied DELETE/TRUNCATE/CREATE/app) |
 
 ## How to regenerate
 
