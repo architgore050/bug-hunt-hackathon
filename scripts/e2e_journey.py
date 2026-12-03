@@ -113,7 +113,10 @@ _DEAD_BASELINE: int | None = None
 
 def _global_dead_count(staff: httpx.Client) -> int:
     """Current GLOBAL dead-letter count (system health jobs.dead)."""
-    r = staff.get(f"{BASE}/v1/admin/system/health")
+    # REM-002 split: /v1/admin/* is STAFF-only; the participant base 404s
+    # admin routes by construction (merge regression from main's single-origin
+    # form - caught by the CI backend-e2e journey on the split stack).
+    r = staff.get(f"{STAFF_BASE}/v1/admin/system/health")
     r.raise_for_status()
     jobs = r.json().get("jobs", {}) or {}
     return int(jobs.get("dead", 0))

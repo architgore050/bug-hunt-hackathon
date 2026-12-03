@@ -14,7 +14,7 @@ export function homePathFor(role: Role): string {
   // REM-002 PR final R3 (reviewer 4 F-7): staff console paths ('/review',
   // '/admin') no longer live in this SHARED module (it ships in the public
   // participant artifact): the participant SPA has no such routes, and staff
-  // users on the public origin get the landing page — their consoles live on
+  // users on the public origin get the landing page - their consoles live on
   // the ADMIN origin. The staff entry computes its own paths via
   // staffHomePathFor (src/staff/paths.ts, staff-only import graph), and the
   // CI participant-artifact scan bans the literals outright.

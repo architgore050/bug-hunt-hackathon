@@ -170,10 +170,14 @@ def raw_request(method, path, token=None, body=None, content_type=None, headers=
 
     Companion to call() for the non-JSON multipart artifact upload, whose
     success/failure is recorded by the caller via check(). ``base`` selects
-    the origin (default: the participant origin; the REM-006 release POST
-    passes the staff origin because /v1/admin/* lives there under the split).
+    the origin; by default the SAME split-aware routing as call() applies
+    (staff path prefixes go to STAFF_BASE when the bases differ, else BASE) —
+    merge regression from main's single-origin form fixed: the dead-letter
+    baseline's GET /v1/admin/system/health hit the participant base and 404'd
+    under the split.
     """
-    req = urllib.request.Request((base or BASE) + path, method=method)
+    origin = base or (STAFF_BASE if STAFF_BASE != BASE and path.startswith(STAFF_PATH_PREFIXES) else BASE)
+    req = urllib.request.Request(origin + path, method=method)
     if token:
         req.add_header("Authorization", f"Bearer {token}")
     for k, v in (headers or {}).items():

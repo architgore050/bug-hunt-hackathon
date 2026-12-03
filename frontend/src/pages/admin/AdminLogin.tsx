@@ -23,7 +23,7 @@ export default function AdminLogin() {
       const res = await login(email.trim(), password)
       // REM-002 Wave 4: this is the STAFF artifact's only sign-in page, so it
       // admits every staff role: reviewers land on /review, organizers and
-      // admins on /admin (staffHomePathFor — staff-only import graph, PR
+      // admins on /admin (staffHomePathFor - staff-only import graph, PR
       // final R3). Participants sign in on the public participant artifact
       // instead.
       if (res.user.role !== 'admin' && res.user.role !== 'organizer' && res.user.role !== 'reviewer') {
