@@ -43,3 +43,15 @@ activation; merge or comment on upstream PR #93 (Archit's slice) — when it lan
 this PR needs no further changes to activate (integration evidence in WAVE_LOG Wave 5). For a
 resuming agent: everything needed is in this directory; start from WAVE_LOG's final entries and
 DECISIONS.md's pending questions.
+
+## Continuation addendum (2026-12-03, post-close-out)
+
+- Resumed in a fresh session from this directory only; state re-verified (branch @ `7f20946`,
+  PR #70 OPEN, tree clean, waves 0-6 per WAVE_LOG; upstream PR #93 still OPEN).
+- CI-plane forensics sharpened: fork Actions dead since 2026-12-01T21:28Z (zero runs; upstream
+  healthy today; workflow files byte-verified valid; permissions enabled) — fork-account-scoped
+  event-processing failure. Full evidence in WAVE_LOG's continuation entry.
+- Repair attempted in-session: workflow disable→enable toggle + `workflow_dispatch:` added to
+  ci.yml (this PR) + push/dispatch probes. Results recorded in WAVE_LOG.
+- Workstream remains complete per plan; nothing re-opened. Wave 3 still correctly gated on
+  owner Q1/Q2.

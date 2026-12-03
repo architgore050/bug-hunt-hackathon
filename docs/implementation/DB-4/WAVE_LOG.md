@@ -412,3 +412,38 @@ deliverables were produced in Wave 0 and remain the complete gated packet:
   further change when it merges).
 - CI: Actions never started any run for this PR's events (account/plane-side; workflow valid;
   recorded in every status snapshot; no false CI claims anywhere in the corpus).
+
+---
+
+## Continuation session (2026-12-03, post-close-out) — CI-plane forensics and repair
+
+- Context: orchestration resumed in a fresh session; recovery purely from this directory (as
+  designed). Branch re-verified: `fix/db-4-event-scoped-state-integrity` @ `7f20946` = origin
+  head, working tree clean; PR #70 OPEN, no reviewer comments; waves 0-6 state as recorded
+  above; fork main @ `22dadfe4` (base, unchanged); upstream main moved to `a3a86fd`
+  (docs-only TODO wording; fork 1 commit behind, no code delta); Archit's upstream PR #93
+  still OPEN — upstream tree has NO 0025 event-scoped DDL (verified by tree listing; upstream
+  latest = 0024). Upstream TODO a3a86fd says "landed in PR 93" but the PR has not merged.
+- CI-plane forensics (re-verified, sharpens the recorded "account/plane-side" suspicion):
+  - Fork has ZERO workflow runs since 2026-12-01T21:28:05Z (raw API: total_count=0 for
+    created>=2026-12-01T22:00Z) despite dozens of push/PR events, incl. PR #67's merge
+    (12-02T20:57Z) and all 11 DB-4 branch pushes; zero check runs on the DB-4 head sha.
+  - UPSTREAM repo runs fine today (CI + CodeQL completed 2026-12-03T00:10:37Z, event
+    pull_request) — the failure is fork-account-scoped, not workflow-content-scoped.
+  - Workflow file verified at byte level: triggers are proper YAML flow sequences
+    (`branches: [main]`, `branches: [main, sidequests-wip]`; hex 5b6d61696e5d). The earlier
+    sessions' "ain]" renderings were an ANSI display artifact of the shell pipeline, NOT file
+    corruption — the record's "workflow valid" claim stands confirmed at byte level.
+  - Diff last-good-run ci.yml (2b5bebb @ 12-01T21:28 run) vs branch version: benign content
+    additions only (shard lists, steps); no structural trigger change. Death window:
+    2026-12-01T21:28 → 2026-12-02T04:35Z (PR #65's merge push produced no run).
+  - Repo Actions permissions: enabled:true, allowed_actions:all; all workflows state active;
+    repo public (no billing cap applies to public-repo standard runners).
+- Repair actions (this session; per the append-CI-improvements-to-same-PR mandate):
+  1. Workflow toggle disable→enable performed on CI + CodeQL (post-toggle state: active).
+  2. ci.yml gains `workflow_dispatch:` (this commit) so CI can be run manually per-ref
+     regardless of webhook event processing — a permanent, minimal escape hatch appended to
+     this same PR.
+  3. Probe A (event processing): this commit's push = pull_request synchronize event probe.
+  4. Probe B (runner/account plane): manual `gh workflow run` dispatch on this branch head.
+- Probe results: RECORDED IN THE FOLLOW-UP ENTRY (kept honest and separate from the plan).
