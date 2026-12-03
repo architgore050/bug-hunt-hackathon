@@ -7,7 +7,7 @@ import json
 from datetime import datetime
 
 from app import db
-from app.config import settings
+from app.config import cors_origins
 from app.db import app_session
 from app.errors import ApiError, api_error_handler
 from app.participant_app import create_participant_app as create_app
@@ -191,14 +191,14 @@ def test_cors_preflight_allows_only_the_configured_exact_origin(client):
     response = client.options(
         "/v1/public/event",
         headers={
-            "Origin": settings.frontend_origin,
+            "Origin": cors_origins()[0],
             "Access-Control-Request-Method": "GET",
             "Access-Control-Request-Headers": "Content-Type",
         },
     )
 
     assert response.status_code == 200
-    assert response.headers["Access-Control-Allow-Origin"] == settings.frontend_origin
+    assert response.headers["Access-Control-Allow-Origin"] == cors_origins()[0]
     assert response.headers["Access-Control-Allow-Credentials"] == "true"
     assert response.headers["Access-Control-Max-Age"] == "600"
     assert "Content-Type" in response.headers["Access-Control-Allow-Headers"]

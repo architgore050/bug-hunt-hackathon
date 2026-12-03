@@ -9,14 +9,14 @@ from types import SimpleNamespace
 import jwt
 import pytest
 from app import deps, security
-from app.config import settings
+from app.config import cors_origins, settings
 from app.db import app_session
 from app.errors import ApiError
 from conftest import STAFF_PW
 from fastapi import Request
 from sqlalchemy import text
 
-CSRF_HEADERS = {"Origin": settings.frontend_origin, "X-BHCTF-Client": "web"}
+CSRF_HEADERS = {"Origin": cors_origins()[0], "X-BHCTF-Client": "web"}
 
 
 def _assert_error(response, status: int, code: str) -> dict:
@@ -356,8 +356,8 @@ def test_step_up_gate_rejects_roles_without_organizer_privileges(client, email):
         ({}, "Origin not allowed."),
         ({"X-BHCTF-Client": "web"}, "Origin not allowed."),
         ({"Origin": "https://attacker.example"}, "Origin not allowed."),
-        ({"Origin": settings.frontend_origin}, "Missing client header."),
-        ({"Origin": settings.frontend_origin, "X-BHCTF-Client": ""}, "Missing client header."),
+        ({"Origin": cors_origins()[0]}, "Missing client header."),
+        ({"Origin": cors_origins()[0], "X-BHCTF-Client": ""}, "Missing client header."),
     ],
 )
 def test_refresh_csrf_denials_do_not_rotate_or_revoke_state(client, headers, message):
