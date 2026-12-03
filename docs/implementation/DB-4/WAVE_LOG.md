@@ -425,9 +425,11 @@ deliverables were produced in Wave 0 and remain the complete gated packet:
   still OPEN — upstream tree has NO 0025 event-scoped DDL (verified by tree listing; upstream
   latest = 0024). Upstream TODO a3a86fd says "landed in PR 93" but the PR has not merged.
 - CI-plane forensics (re-verified, sharpens the recorded "account/plane-side" suspicion):
-  - Fork has ZERO workflow runs since 2026-12-01T21:28:05Z (raw API: total_count=0 for
-    created>=2026-12-01T22:00Z) despite dozens of push/PR events, incl. PR #67's merge
-    (12-02T20:57Z) and all 11 DB-4 branch pushes; zero check runs on the DB-4 head sha.
+  - Fork has ZERO workflow runs since 2026-12-01T21:28:05Z (the newest run across the whole
+    repo is the 21:28:05Z CodeQL run, per the full run list; raw API: total_count=0 for
+    created>=2026-12-01T22:00Z; last-good-run anchor: commit `2b5bebb` pushed 21:27:54Z)
+    despite dozens of push/PR events, incl. PR #67's merge (12-02T20:57Z) and all 11 DB-4
+    branch pushes; zero check runs on the DB-4 head sha.
   - UPSTREAM repo runs fine today (CI + CodeQL completed 2026-12-03T00:10:37Z, event
     pull_request) — the failure is fork-account-scoped, not workflow-content-scoped.
   - Workflow file verified at byte level: triggers are proper YAML flow sequences
@@ -435,8 +437,9 @@ deliverables were produced in Wave 0 and remain the complete gated packet:
     sessions' "ain]" renderings were an ANSI display artifact of the shell pipeline, NOT file
     corruption — the record's "workflow valid" claim stands confirmed at byte level.
   - Diff last-good-run ci.yml (2b5bebb @ 12-01T21:28 run) vs branch version: benign content
-    additions only (shard lists, steps); no structural trigger change. Death window:
-    2026-12-01T21:28 → 2026-12-02T04:35Z (PR #65's merge push produced no run).
+    only — additions plus shard-list regroupings (shard lists, steps); no structural trigger
+    change. Death window: 2026-12-01T21:28 → 2026-12-02T04:35Z (PR #65's merge push
+    produced no run).
   - Repo Actions permissions: enabled:true, allowed_actions:all; all workflows state active;
     repo public (no billing cap applies to public-repo standard runners).
 - Repair actions (this session; per the append-CI-improvements-to-same-PR mandate):
@@ -478,3 +481,13 @@ deliverables were produced in Wave 0 and remain the complete gated packet:
 - CI honesty: NO CI execution of the DB-4 branch has been possible from 2026-12-01T21:28Z
   onward (account-level, not repo-fixable). The 309-pass local-PG evidence recorded above
   remains the verification of record; no false CI claims are made anywhere in this corpus.
+
+### Continuation review cycle (fresh-context, review-only)
+
+- R1 (REVIEW_CONT_R1.md): SATISFIED — 7/7 checks PASS, zero blocker/major/minor; two nits
+  (unpushed-final-commit note; sandbox-verifiability of runtime-API claims).
+- R2 (REVIEW_CONT_R2.md): SATISFIED — red-team pass, zero blocker/major/minor; three nits
+  (query-window citation, "additions only" wording, STATUS canary qualifier).
+- All five nits folded into this commit (records filed; wording precision applied; the
+  session-close push is recorded as itself a fresh ingestion canary).
+- Session-close canary result: appended in the final line of this entry before push.

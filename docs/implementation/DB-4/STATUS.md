@@ -60,7 +60,8 @@ DECISIONS.md's pending questions.
   push/dispatch/rerun probes with results recorded.
 - Owner action required (outside code): check github.com/settings/billing (payment method /
   spending limit); if clean, contact GitHub Support to lift the Actions hold. Queued rerun
-  `46749153241` is the live canary.
+  `46749153241` is the live canary (old run re-queued as probe — an audit-branch run, not a
+  DB-4 branch run).
 - Workstream remains complete per plan; nothing re-opened. Wave 3 still correctly gated on
   owner Q1/Q2. CI remains "executor of record" the moment the account unblocks — no changes
   needed to any workflow to resume: push events, manual dispatch and the queued rerun all
