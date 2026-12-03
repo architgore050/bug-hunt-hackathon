@@ -59,7 +59,7 @@ Steps:
 
 Environment variables (all optional in dev, see `backend/app/config.py`):
 
-- `DATABASE_URL_APP`, `JWT_SECRET`, `ENVIRONMENT`, `FRONTEND_ORIGIN`, `PROFILE`. Per-process: the participant API reads only these; the staff API additionally reads `DATABASE_URL_GT` (the gt_author DSN); the evaluator reads `DATABASE_URL_APP` (evaluator_app) + `DATABASE_URL_GT` (gt_reader) only. `DATABASE_URL_ADMIN` (F-D-06/07) is the database-owner connection used only by `backend/seed.py --reset`; no runtime process builds an engine from it, and a production boot refuses the dev default.
+- `DATABASE_URL_APP`, `JWT_SECRET`, `ENVIRONMENT`, `FRONTEND_ORIGIN`, `PROFILE`. Per-process: the participant API reads only these; the staff API additionally reads `DATABASE_URL_GT` (the gt_author DSN); the evaluator reads `DATABASE_URL_APP` (evaluator_app) + `DATABASE_URL_GT` (gt_reader) + `JWT_SECRET` (receipt-code key material — see §6.0). `DATABASE_URL_ADMIN` (F-D-06/07) is the database-owner connection used only by `backend/seed.py --reset`; no runtime process builds an engine from it, and a production boot refuses the dev default.
 - REM-002 Wave 4: the pre-split `EVALUATOR_SPLIT` acknowledgment is RETIRED. The combined app that read it (`app.main`) was deleted; the participant app now fails closed if the variable is present in ANY environment, and `scripts/check_no_evaluator_split.sh` fails the build if the string reappears in any runtime manifest. Production readiness is proven by the split deployment itself (see section 6), not by an acknowledgment.
 - Kill-switch ceilings: `RUNNER_ENABLED` / `AI_ASSESSMENT_ENABLED` / `TELEMETRY_ENABLED` (all default false).
 - `MINIMUM_CLIENT_VERSION`: when set, `/v1` requests from clients older than this version (or sending no `X-Client-Version` header) are rejected with 426 `CLIENT_VERSION_UNSUPPORTED`; empty means the gate is off.
@@ -263,7 +263,7 @@ Environment files (names of variables only — never values; all three files roo
 
 - `/etc/bughunt/bughunt.env` (participant, REDUCED): `DATABASE_URL_APP` (app_api DSN), `JWT_SECRET`, `ENVIRONMENT`, `PROFILE`, `FRONTEND_ORIGIN` (public origin). Nothing else — the participant app fails closed at startup on any GT-flavored variable (a GT DSN, an admin DSN, the retired pre-split acknowledgment, any `*_GT_*` name), so a stale pre-split env file breaks the unit loudly instead of booting a combined process.
 - `/etc/bughunt/bughunt-staff.env` (staff API): `DATABASE_URL_APP` (admin_api DSN), `DATABASE_URL_GT` (gt_author DSN), `JWT_SECRET`, `ENVIRONMENT`, `PROFILE`, `FRONTEND_ORIGIN` (the ADMIN origin).
-- `/etc/bughunt/bughunt-worker.env` (evaluator): `DATABASE_URL_APP` (evaluator_app DSN), `DATABASE_URL_GT` (gt_reader DSN), `ENVIRONMENT`. No JWT/frontend variables — the evaluator has no HTTP surface.
+- `/etc/bughunt/bughunt-worker.env` (evaluator): `DATABASE_URL_APP` (evaluator_app DSN), `DATABASE_URL_GT` (gt_reader DSN), `ENVIRONMENT`, `JWT_SECRET`. No frontend variable — the evaluator has no HTTP surface, but it MINTS verifiable receipt codes (deadline auto-submit, fenced workspace submits) whose key family derives from the shared root secret, so it must carry `JWT_SECRET` (REM-002 review H-1): a production worker boot without it dies at the import-time config gate. Rotating `JWT_SECRET` means rotating it in ALL THREE env files.
 
 ### 6.1 Docker Compose (recommended for the VM)
 

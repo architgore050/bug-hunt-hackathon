@@ -392,3 +392,68 @@ def test_verify_split_redact_masks_exotic_passwords():
     assert vs.redact("a://u:p@h1/d b://u2:p2@h2/x") == "a://u:***@h1/d b://u2:***@h2/x"
     assert vs.redact("no-dsn plain text") == "no-dsn plain text"
     assert vs.redact("postgresql://user@host/db") == "postgresql://user@host/db"
+
+
+# --- REM-002 review H-3: staff-graph route coverage check ----------------------
+# The archetypal split-seam defect: a staff page calling an endpoint that
+# lives only on the participant API 404s on the staff origin at runtime
+# (render tests mock fetch; e2e drives raw HTTP, not the SPA).
+# scripts/check_staff_graph_routes.py closes the class: it scans the BUILT
+# staff bytes for /v1/ path literals and asserts each is served by the staff
+# app. These tests pin the tool's contract without a database and without a
+# frontend build (fixture dist trees + the in-process staff app).
+
+
+def _run_staff_graph_check(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts" / "check_staff_graph_routes.py"), *args],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+def test_staff_graph_check_self_test_passes():
+    """The matcher's own fixtures (H-3 shape, quoting styles, minified
+    ternary fragments) all pass — the check is not vacuous."""
+    result = _run_staff_graph_check("--self-test")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "all cases passed" in (result.stdout + result.stderr)
+
+
+def test_staff_graph_check_fails_on_participant_only_route(tmp_path):
+    """The H-3 regression itself: a staff artifact that calls the
+    participant-only /v1/assignments must FAIL (pre-split the Challenge
+    Tools page shipped exactly this call and 404'd on the staff origin)."""
+    dist = tmp_path / "dist" / "staff"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "assets" / "staff-x.js").write_text(
+        'var x=api("/v1/admin/system/health");var y=api("/v1/assignments");', encoding="utf-8"
+    )
+    result = _run_staff_graph_check("--dist", str(dist))
+    assert result.returncode != 0
+    combined = result.stdout + result.stderr
+    assert "/v1/assignments" in combined, combined
+    assert "/v1/admin/system/health" not in combined.split("does not serve", 1)[-1], combined
+
+
+def test_staff_graph_check_passes_real_staff_routes(tmp_path):
+    """Template-literal calls to real staff routes (the shape the bundler
+    emits) pass; a query string does not change the match."""
+    dist = tmp_path / "dist" / "staff"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "assets" / "staff-x.js").write_text(
+        "var a=api(`/v1/admin/events/${e}/live`);var b=api(`/v1/leaderboard/${s}?detail=full`);",
+        encoding="utf-8",
+    )
+    result = _run_staff_graph_check("--dist", str(dist))
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_staff_graph_check_is_wired_into_ci():
+    """REM-081/contract: the frontend-quality job must run the check after
+    building both artifacts, or the drift class returns to runtime-only
+    detection."""
+    text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "check_staff_graph_routes.py" in text, "ci.yml must run scripts/check_staff_graph_routes.py"

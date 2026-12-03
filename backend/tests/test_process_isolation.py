@@ -586,11 +586,13 @@ _PARTICIPANT_ROUTE_INVENTORY = frozenset(
     }
 )
 
-# Committed STAFF route inventory (REM-002 Wave 4; 104 signatures in
+# Committed STAFF route inventory (REM-002 Wave 4; 105 signatures in
 # development mode — PR #67's reviewer claim-release flow added
 # POST /v1/review/items/{item_id}/release at the #71/#67 merge; PR final R3
 # added the §13.3 official-run-signature moved from the participant
-# surface). Same contract on the staff side: any change to the staff
+# surface; the REM-002 comprehensive review H-3 added the staff-side
+# GET /v1/admin/events/{event_id}/assignment for the Challenge Tools
+# panel). Same contract on the staff side: any change to the staff
 # surface (a new admin/review/GT-authoring route, a moved testing route)
 # must consciously update this set in the same PR.
 _STAFF_ROUTE_INVENTORY = frozenset(
@@ -607,6 +609,7 @@ _STAFF_ROUTE_INVENTORY = frozenset(
         ("GET", "/v1/admin/challenges/{challenge_id}/ground-truth/flags"),
         ("GET", "/v1/admin/disputes"),
         ("GET", "/v1/admin/events"),
+        ("GET", "/v1/admin/events/{event_id}/assignment"),
         ("GET", "/v1/admin/events/{event_id}/challenges"),
         ("GET", "/v1/admin/events/{event_id}/config/revisions"),
         ("GET", "/v1/admin/events/{event_id}/export/{kind}"),
@@ -1290,6 +1293,69 @@ def test_evaluator_pinning_decodes_percent_encoded_roles():
     assert _dsn_role("not a url") == ""
 
 
+# --- REM-002 review H-1/M-2: evaluator production boot + boot-time probes -----
+
+
+def _worker_env(**extra: str) -> dict[str, str]:
+    """An evaluator-worker-process environment (NOT participant-scrubbed):
+    the worker legitimately carries both DSNs. Non-dev passwords and an
+    unreachable port so the production sentinel checks pass and the boot
+    reaches the engine probe instead of the DB."""
+    env = {k: v for k, v in os.environ.items() if k.upper() != "DATABASE_URL_APP" and k.upper() != "DATABASE_URL_GT"}
+    env.update(
+        {
+            "DATABASE_URL_APP": "postgresql+psycopg://evaluator_app:not-a-dev-password@127.0.0.1:1/bughunt",
+            "DATABASE_URL_GT": "postgresql+psycopg://gt_reader:not-a-dev-password@127.0.0.1:1/bughunt",
+            "ENVIRONMENT": "production",
+        }
+    )
+    env.pop("JWT_SECRET", None)
+    env.update(extra)
+    return env
+
+
+def test_evaluator_worker_production_boot_requires_jwt_secret():
+    """REM-002 review H-1 regression: the documented production worker env
+    (DATABASE_URL_APP + DATABASE_URL_GT + ENVIRONMENT=production) minus
+    JWT_SECRET crash-loops at the import-time config gate — the receipt-code
+    key family derives from the shared root secret, so the worker must carry
+    it (compose/systemd/.env.example now document and require it)."""
+    result = _run("import evaluator_worker\nevaluator_worker.main()\n", env=_worker_env())
+    assert result.returncode != 0
+    combined = result.stdout + result.stderr
+    assert "JWT_SECRET configuration is invalid for production" in combined, combined[-800:]
+
+
+def test_evaluator_worker_production_boot_with_jwt_secret_reaches_engine_probe():
+    """REM-002 review H-1/M-2: WITH JWT_SECRET the production boot passes the
+    config gate and the identity pinning, and dies at the boot-time engine
+    PROBE (M-2) with a named-variable diagnostic — not per-job, not at the
+    JWT gate. Proves both that the shipped env shape boots past config and
+    that a bad DB credential/host is a boot failure."""
+    result = _run(
+        "import evaluator_worker\nevaluator_worker.main()\n",
+        env=_worker_env(JWT_SECRET="x" * 48),
+    )
+    assert result.returncode != 0
+    combined = result.stdout + result.stderr
+    assert "JWT_SECRET configuration is invalid" not in combined, combined[-800:]
+    assert "identity pinning failed" not in combined, combined[-800:]
+    assert "the app (evaluator_app) engine could not connect" in combined, combined[-800:]
+    assert "DATABASE_URL_APP" in combined, combined[-800:]
+
+
+def test_evaluator_worker_boot_probe_catches_bad_credentials():
+    """REM-002 review M-2: a wrong password (engine builds lazily, connects
+    never) must fail the BOOT via the SELECT 1 probe, not surface as a
+    per-job failure with the process looking up to the supervisor."""
+    import evaluator_worker
+    from sqlalchemy import create_engine
+
+    unreachable = create_engine("postgresql+psycopg://evaluator_app:pw@127.0.0.1:1/none")
+    with pytest.raises(SystemExit, match=r"engine could not connect.*DATABASE_URL_APP"):
+        evaluator_worker._probe_engine(unreachable, label="app (evaluator_app)", env_var="DATABASE_URL_APP")
+
+
 # --- PR final review R1 NOTE-2: staff GT identity pinning regression tests ---
 
 
@@ -1325,3 +1391,163 @@ def test_staff_pinning_accepts_gt_author_and_initializes_engine(monkeypatch):
 
     assert init_staff_gt_engine("postgresql+psycopg://gt_author:pw@127.0.0.1:5499/bughunt") is True
     assert calls == [("postgresql+psycopg://gt_author:pw@127.0.0.1:5499/bughunt", "bughunt-staff-api")]
+
+
+# --- REM-002 review H-6: evaluator write set derived from reachable SQL --------
+
+
+def _evaluator_granted_tables() -> tuple[set[str], set[str], set[str]]:
+    """Parse the evaluator_app write grants out of the bootstrap SQL.
+
+    scripts/ci_bootstrap_db.sh is the single source of truth for grants (the
+    block is byte-identical in scripts/dev_db.sh), so deriving the allowed
+    write set here — instead of restating the hand list — means the check
+    fails if a grant is REMOVED while worker-reachable code still writes the
+    table, and (with the derivation below) if a worker-reachable module
+    starts writing an ungranted table.
+    """
+    import re
+
+    sql = (BACKEND.parent / "scripts" / "ci_bootstrap_db.sh").read_text(encoding="utf-8")
+    insert: set[str] = set()
+    update: set[str] = set()
+    delete: set[str] = set()
+    # GRANT <ops> ON TABLE <table list> TO evaluator_app;
+    for ops, tables in re.findall(
+        r"GRANT\s+((?:INSERT|UPDATE|DELETE)(?:\s*,\s*(?:INSERT|UPDATE|DELETE))*)\s+ON\s+TABLE\s+(.*?)\s+TO\s+evaluator_app\s*;",
+        sql,
+        re.DOTALL,
+    ):
+        names = {t.strip().removeprefix("app.") for t in tables.split(",") if t.strip()}
+        if "INSERT" in ops:
+            insert |= names
+        if "UPDATE" in ops:
+            update |= names
+        if "DELETE" in ops:
+            delete |= names
+    # The audit-writers block grants INSERT on the audit schema to a role
+    # list that includes evaluator_app (audit.entries is the only table).
+    for ops, roles in re.findall(
+        r"GRANT\s+((?:INSERT|UPDATE|DELETE)(?:\s*,\s*(?:INSERT|UPDATE|DELETE)|\s*,\s*SELECT)*)\s+ON\s+ALL\s+TABLES\s+IN\s+SCHEMA\s+audit\s+TO\s+([^;]+);",
+        sql,
+    ):
+        if "INSERT" in ops and "evaluator_app" in roles:
+            insert.add("audit.entries")
+    return insert, update, delete
+
+
+def _evaluator_reachable_sources() -> dict[str, str]:
+    """Transitive import closure of the evaluator entrypoints (static AST).
+
+    Starts from evaluator_worker.py and worker.py, resolves every import
+    (module-level AND function-level) to a file under backend/, and returns
+    {module_name: source}. Third-party/stdlib modules resolve to no file and
+    are skipped. The closure is the honest boundary of what the evaluator
+    PROCESS can execute, so a handler module added later is covered without
+    touching this test.
+    """
+    entrypoints = [BACKEND / "evaluator_worker.py", BACKEND / "worker.py"]
+    seen: dict[str, str] = {}
+    stack = [(p.stem if p.parent == BACKEND else f"app.{p.stem}", p) for p in entrypoints]
+    while stack:
+        name, path = stack.pop()
+        if name in seen or not path.exists():
+            continue
+        source = path.read_text(encoding="utf-8")
+        seen[name] = source
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            targets: list[str] = []
+            if isinstance(node, ast.Import):
+                targets = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                targets = [node.module]
+            for target in targets:
+                base = target.split(".")[0]
+                # app.* -> backend/app/*; bare names (worker, flow, ...) ->
+                # backend/*.py. Anything else (stdlib/site-packages) has no
+                # repo file and is skipped.
+                if target == "app" or target.startswith("app."):
+                    rel = target.replace(".", "/")
+                    candidates = [BACKEND / f"{rel}.py", BACKEND / rel / "__init__.py"]
+                else:
+                    candidates = [BACKEND / f"{base}.py"]
+                for candidate in candidates:
+                    if candidate.exists():
+                        mod_name = candidate.stem if candidate.parent == BACKEND else f"app.{candidate.stem}"
+                        stack.append((mod_name, candidate))
+                        break
+    return seen
+
+
+def test_evaluator_write_set_is_derived_from_reachable_sql():
+    """REM-002 review H-6: the evaluator least-privilege write set must be
+    DERIVED from the SQL the evaluator process can actually reach — the
+    hand-maintained grant list bound the manifest direction only, so a new
+    INSERT/UPDATE in a worker-reachable module on a table outside the grants
+    passed the whole suite and failed only as a production
+    InsufficientPrivilege during the live event.
+
+    Static, no database: the granted set is parsed from the bootstrap SQL
+    (the single source of truth) and the reachable set from the transitive
+    import closure of the evaluator entrypoints. Belt to the braces: the
+    closure must contain no router module (a router in the worker graph
+    would drag participant-surface writes into this derivation).
+    """
+    import re
+
+    granted_insert, granted_update, granted_delete = _evaluator_granted_tables()
+    assert granted_insert and granted_update and granted_delete, (
+        "failed to parse the evaluator grants from the bootstrap SQL"
+    )
+
+    sources = _evaluator_reachable_sources()
+    assert sources, "evaluator import closure resolved to nothing (check the entrypoints)"
+
+    routers = sorted(name for name in sources if name.startswith("app.routers."))
+    assert not routers, f"router module(s) reached from the evaluator entrypoints: {routers}"
+
+    writes: dict[tuple[str, str], str] = {}  # (op, table) -> module
+    insert_re = re.compile(r"\bINSERT\s+INTO\s+([a-zA-Z_][\w.]*)", re.IGNORECASE)
+    update_re = re.compile(r"\bUPDATE\s+([a-zA-Z_][\w.]*)\s+SET\b", re.IGNORECASE)
+    delete_re = re.compile(r"\bDELETE\s+FROM\s+([a-zA-Z_][\w.]*)", re.IGNORECASE)
+
+    def _record(op: str, matched: str, module: str) -> None:
+        table = matched.strip()
+        if table.startswith("app."):
+            table = table[len("app.") :]
+        writes.setdefault((op, table), module)
+
+    for module, source in sources.items():
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            value = None
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                value = node.value
+            elif isinstance(node, ast.JoinedStr):
+                value = "".join(
+                    part.value for part in node.values if isinstance(part, ast.Constant) and isinstance(part.value, str)
+                )
+            if not value:
+                continue
+            for m in insert_re.finditer(value):
+                _record("INSERT", m.group(1), module)
+            for m in update_re.finditer(value):
+                _record("UPDATE", m.group(1), module)
+            for m in delete_re.finditer(value):
+                _record("DELETE", m.group(1), module)
+
+    assert writes, "no writes derived from the evaluator closure (the derivation is vacuous — check the extractors)"
+
+    ungranted = {
+        f"{op} {table} (from {module})": None
+        for (op, table), module in sorted(writes.items())
+        if (op == "INSERT" and table not in granted_insert)
+        or (op == "UPDATE" and table not in granted_update)
+        or (op == "DELETE" and table not in granted_delete)
+    }
+    assert not ungranted, (
+        "worker-reachable SQL writes tables the evaluator_app role is NOT granted "
+        "(extend the grant in scripts/ci_bootstrap_db.sh + scripts/dev_db.sh, or move the write):\n  "
+        + "\n  ".join(ungranted)
+    )

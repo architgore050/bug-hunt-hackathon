@@ -8,7 +8,7 @@ Status: FINAL (Wave 4, 2026-12-05 — target state achieved; the three-service p
 |---|---|---|
 | participant API (systemd `bughunt-api.service`) | `/etc/bughunt/bughunt.env` (reduced, mode 0600) | DATABASE_URL_APP (app_api), JWT_SECRET, ENVIRONMENT, PROFILE, FRONTEND_ORIGIN — NO GT variables (startup fails closed on any `*_GT_*`/admin/retired-acknowledgment name) |
 | staff API (systemd `bughunt-staff-api.service`) | `/etc/bughunt/bughunt-staff.env` | DATABASE_URL_APP (admin_api), DATABASE_URL_GT (gt_author), JWT_SECRET, ENVIRONMENT, PROFILE, FRONTEND_ORIGIN (admin origin) |
-| evaluator (systemd `bughunt-worker.service`) | `/etc/bughunt/bughunt-worker.env` (own file, no longer shared) | DATABASE_URL_APP (evaluator_app), DATABASE_URL_GT (gt_reader), ENVIRONMENT |
+| evaluator (systemd `bughunt-worker.service`) | `/etc/bughunt/bughunt-worker.env` (own file, no longer shared) | DATABASE_URL_APP (evaluator_app), DATABASE_URL_GT (gt_reader), ENVIRONMENT, JWT_SECRET (receipt-code key material — review H-1) |
 | compose | per-service env blocks | same split; `api` has no DATABASE_URL_GT and no retired acknowledgment variable; `staff-api` has no published port; `worker` runs `evaluator_worker.py` — asserted by `scripts/check_no_evaluator_split.sh --compose-check` |
 
 Dev equivalent: `scripts/run_dev.sh` launches the same three processes with the same identity pairs (app_api / admin_api+gt_author / evaluator_app+gt_reader on the dev cluster, port 5434), stripping the GT/admin variables from the participant process.

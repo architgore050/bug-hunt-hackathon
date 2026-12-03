@@ -465,8 +465,13 @@ jobs:
   # markers — admin/reviewer pages, AdminShell, GT strings, /v1/review,
   # /v1/admin (unless allowlisted in the script), staff entry references and
   # source maps — so the public bundle provably contains no staff surface.
+  # The staff-graph route coverage check (scripts/check_staff_graph_routes.py,
+  # REM-002 review H-3) scans the BUILT staff bytes for /v1/ path literals and
+  # asserts each one is served by the staff app — a staff page calling a
+  # participant-only (or non-existent) endpoint fails CI instead of 404ing at
+  # runtime.
   frontend-quality:
-    name: Frontend quality (audit, both builds, participant artifact scan)
+    name: Frontend quality (audit, both builds, artifact scans)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -491,6 +496,8 @@ jobs:
         working-directory: frontend
       - name: Participant artifact scan (REM-002 section 4.8)
         run: bash scripts/check_participant_bundle.sh
+      - name: Staff-graph route coverage check (REM-002 review H-3)
+        run: python3 scripts/check_staff_graph_routes.py
 
   # ------------------------------------------------ challenge option B tests ---
   # The clean FastAPI tree has its own pytest suite, next to the Option A

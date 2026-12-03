@@ -14,11 +14,24 @@ Wave 3 is the IDENTITY this process boots with, built from its own settings
   gt_bugs/gt_aliases/gt_locations/gt_flags ONLY — the evaluator can read the
   answer key but never write or alter it).
 
+The process also reads ``JWT_SECRET`` (REM-002 review H-1): the deadline
+auto-submit and fenced workspace-submit paths mint verifiable receipt codes,
+whose v0 key family derives from the shared root secret — the evaluator is a
+CONSUMER of that key material, so its env file/compose block carries the
+variable (names only here; see docs/DEPLOYMENT_RUNBOOK.md §6). A longer-term
+option to split the receipt key family onto its own root is recorded as owner
+decision D-005 in docs/implementation/REM-002/DECISIONS.md.
+
 Both DSNs are validated for production (dev-only credential sentinels) and
 the process fails fast when either is missing: an evaluator without GT access
 or without its own app identity must not boot at all, and the failure names
 the variable (never its value). The legacy combined entrypoint
 (``python worker.py``) keeps working unchanged until Wave 4 retires it.
+
+Both engines are PROBED at boot (``SELECT 1``): a wrong password or an
+unreachable database exits the process immediately with a named-variable
+diagnostic instead of failing per job forever while looking "up" to the
+supervisor (REM-002 review M-2).
 
 Run with:  python evaluator_worker.py   (Wave 4 wires compose/systemd here)
 """
@@ -31,11 +44,33 @@ from app import db
 from app.config import validate_app_dsn_for_production, validate_gt_dsn_for_production
 from app.config_evaluator import get_evaluator_settings
 from app.db_gt import get_gt_engine, init_gt_engine
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s evaluator-worker %(message)s")
 log = logging.getLogger("evaluator-worker")
 
 PROCESS_NAME = "bughunt-evaluator"
+
+
+def _probe_engine(engine, *, label: str, env_var: str) -> None:
+    """REM-002 review M-2: prove a freshly built engine can actually connect.
+
+    ``create_engine`` is lazy, so a wrong password or an unreachable host
+    would otherwise surface as a per-job failure with the process looking
+    "up" to the supervisor (Restart=on-failure never engages). One ``SELECT 1``
+    per engine turns that into a boot-time SystemExit that names the
+    variable (never the value), matching the fail-fast contract of the DSN
+    validation above.
+    """
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except SQLAlchemyError as exc:
+        raise SystemExit(
+            f"Refusing to start the evaluator worker: the {label} engine could not connect "
+            f"(check {env_var}); the boot probe failed with: {exc.__class__.__name__}"
+        ) from exc
 
 
 def main() -> None:
@@ -100,6 +135,12 @@ def main() -> None:
     # call time, so the leader advisory lock also connects as evaluator_app.
     db.init_app_engine(app_url, PROCESS_NAME)
     init_gt_engine(gt_url, PROCESS_NAME)
+    # REM-002 review M-2: engine creation alone proves nothing (lazy connect);
+    # probe both so a wrong password fails the BOOT, not every job. Without
+    # this, a rotated-password typo in the env file leaves a process that
+    # crash-loops per job while systemd considers it running.
+    _probe_engine(db.app_engine, label="app (evaluator_app)", env_var="DATABASE_URL_APP")
+    _probe_engine(get_gt_engine(), label="gt (gt_reader)", env_var="DATABASE_URL_GT")
     log.info(
         "evaluator worker booting on split identities (app role: %s, gt role: %s)",
         db.app_engine.url.username,

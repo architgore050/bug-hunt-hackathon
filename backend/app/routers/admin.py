@@ -32,7 +32,7 @@ from sqlalchemy.exc import IntegrityError
 from .. import security
 from ..audit import audit_verify, audit_write
 from ..config import settings
-from ..db import app_engine, app_session, health_probe, uuid7
+from ..db import app_engine, app_session, db_now, health_probe, uuid7
 from ..deps import Principal, require_organizer, step_up_verified
 from ..errors import ApiError
 from ..jobs import enqueue, stage_release_blockers
@@ -1607,6 +1607,117 @@ def create_challenge(event_id: str, body: ChallengeIn, request: Request, p: Prin
     return {"challenge_id": cid}
 
 
+@router.get("/admin/events/{event_id}/assignment")
+def event_assignment(event_id: str, p: Principal = Depends(require_organizer)):
+    """REM-002 comprehensive review H-3: the staff Challenge Tools
+    "currently assigned" panel.
+
+    Pre-split the page fetched the PARTICIPANT view ``GET /v1/assignments``
+    on the combined origin; under the process split that route is
+    participant-only and the staff page 404'd. This staff view answers the
+    organizer's actual question for the SELECTED event: which challenge is
+    assigned to the event's current (highest-ordinal, non-level) stage, is it
+    visible to participants yet, and which files does it carry.
+
+    Visibility mirrors the participant gate (REM-014): an armed stage that
+    has not started does NOT leak the challenge — the organizer sees the
+    stage state instead, with a message explaining when content appears.
+    Team-agnostic (the ``team_id IS NULL`` assignment row); safe metadata
+    only — no participant content, no ground truth.
+    """
+    with app_session() as s:
+        require_event_in_tenant(s, event_id, p.tenant_id)  # REM-001 tenant scope
+        stage = (
+            s.execute(
+                text(
+                    "SELECT st.id, st.status, st.starts_at FROM app.stages st "
+                    "WHERE st.event_id = CAST(:e AS uuid) AND st.kind <> 'level' "
+                    "ORDER BY st.ordinal DESC LIMIT 1"
+                ),
+                {"e": event_id},
+            )
+            .mappings()
+            .first()
+        )
+        if stage is None:
+            return {"assignment": None, "message": "No stage configured for this event."}
+        stage_status = str(stage["status"])
+        # Visibility mirrors the participant gate (challenges.
+        # _require_released_stage / REM-014), but the staff view REPORTS the
+        # state instead of raising: organizers need to see "armed, content
+        # not visible yet", not a 425.
+        if stage_status == "armed":
+            return {
+                "assignment": None,
+                "stage_status": stage_status,
+                "message": "Stage is armed but not started; participants cannot see content until it goes active.",
+            }
+        if stage_status not in ("active", "paused"):
+            return {
+                "assignment": None,
+                "stage_status": stage_status,
+                "message": f"Stage is {stage_status}; challenge materials are not in flight.",
+            }
+        if stage_status == "active" and stage["starts_at"] is not None and db_now(s) < stage["starts_at"]:
+            # Active on paper but the scheduled T0 has not fired yet.
+            return {
+                "assignment": None,
+                "stage_status": stage_status,
+                "message": "Stage is active but its scheduled start time has not been reached; content is not visible yet.",
+            }
+        # A paused round still serves already-released materials (F-C-01).
+        ch = (
+            s.execute(
+                text(
+                    "SELECT cv.id, cv.slug, cv.title, cv.version, cv.instructions_md, cv.status, a.repo_url, a.codespace_url "
+                    "FROM app.assignments a JOIN app.challenge_versions cv ON cv.id = a.challenge_version_id "
+                    "WHERE a.stage_id = CAST(:s AS uuid) AND a.team_id IS NULL "
+                    "AND cv.status = 'published' LIMIT 1"
+                ),
+                {"s": str(stage["id"])},
+            )
+            .mappings()
+            .first()
+        )
+        if ch is None:
+            return {
+                "assignment": None,
+                "stage_status": stage_status,
+                "message": "No published challenge is assigned to this stage yet.",
+            }
+        files = sorted(
+            (
+                s.execute(
+                    text(
+                        "SELECT path, lang, size_bytes, line_count FROM app.challenge_files "
+                        "WHERE challenge_version_id = CAST(:c AS uuid)"
+                    ),
+                    {"c": str(ch["id"])},
+                )
+                .mappings()
+                .all()
+            ),
+            key=lambda f: (str(f["path"]).casefold(), str(f["path"])),
+        )
+        return {
+            "assignment": {
+                "challenge_id": str(ch["id"]),
+                "slug": ch["slug"],
+                "title": ch["title"],
+                "version": ch["version"],
+                "instructions_markdown": ch["instructions_md"],
+                "repo_url": ch["repo_url"],
+                "codespace_url": ch["codespace_url"],
+                "stage_id": str(stage["id"]),
+                "stage_status": stage_status,
+                "files": [
+                    {"path": f["path"], "lang": f["lang"], "size_bytes": f["size_bytes"], "line_count": f["line_count"]}
+                    for f in files
+                ],
+            }
+        }
+
+
 @router.post("/admin/challenges/{challenge_id}/files")
 async def upload_files(
     challenge_id: str, request: Request, file: UploadFile = File(...), p: Principal = Depends(step_up_verified)
@@ -3035,6 +3146,42 @@ class OpsFlagIn(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
+def set_runtime_flag(name: str, enabled: bool, reason: str, actor_id: str) -> None:
+    """Upsert the runtime flag overlay (REM-036; REM-002 review H-6).
+
+    The write lives HERE — the staff router module, executed only in the
+    staff process (admin_api, all-table DML) — because every process imports
+    the shared ``app.feature_flags`` module for READS and their roles hold no
+    INSERT/UPDATE on app.feature_flags: the write SQL must not sit in the
+    participant/evaluator import closures. Upsert semantics, the fail-closed
+    ceiling lock and the cache invalidation are identical to the pre-move
+    implementation. Caller is responsible for audit + auth (the ops route
+    below is admin + step-up and audits every flip).
+    """
+    from .. import feature_flags
+
+    if name not in feature_flags.FLAG_CATALOG:
+        raise KeyError(f"unknown feature flag: {name}")
+    if enabled and not feature_flags.ceiling(name):
+        # Locked flag: the boot configuration denies this capability, so a
+        # runtime flip may not grant it.
+        raise PermissionError(f"flag {name} is locked by the boot configuration")
+    # A manual flip clears any expiry: an emergency OFF window must never
+    # silently re-enable the capability when the leftover expiry passes.
+    with app_session() as s:
+        s.execute(
+            text(
+                "INSERT INTO app.feature_flags (name, enabled, reason, changed_by, expires_at) "
+                "VALUES (:n, :e, :r, CAST(:a AS uuid), NULL) "
+                "ON CONFLICT (name) DO UPDATE SET enabled = EXCLUDED.enabled, "
+                "reason = EXCLUDED.reason, changed_by = EXCLUDED.changed_by, "
+                "changed_at = now(), expires_at = NULL"
+            ),
+            {"n": name, "e": enabled, "r": reason, "a": actor_id},
+        )
+    feature_flags.invalidate_cache()
+
+
 @router.post("/admin/ops/flags/{name}")
 def set_feature_flag(name: str, body: OpsFlagIn, request: Request, p: Principal = Depends(admin_step_up_verified)):
     """REM-036: flip one runtime feature flag (admin + step-up, audited)."""
@@ -3044,7 +3191,7 @@ def set_feature_flag(name: str, body: OpsFlagIn, request: Request, p: Principal 
         raise ApiError("FEATURE_FLAG_INVALID", details={"name": "Unknown feature flag."})
     previous = feature_flags.is_enabled(name)
     try:
-        feature_flags.set_flag(name, body.enabled, body.reason, p.id)
+        set_runtime_flag(name, body.enabled, body.reason, p.id)
     except PermissionError:
         # Locked flag: the boot configuration denies this capability, so the
         # runtime overlay may not grant it (fail-closed ceiling).

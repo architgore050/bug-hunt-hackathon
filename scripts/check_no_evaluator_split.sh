@@ -173,7 +173,12 @@ services = compose.get("services", {})
 
 API_ENV_ALLOWED = {"DATABASE_URL_APP", "ENVIRONMENT", "PROFILE", "FRONTEND_ORIGIN", "JWT_SECRET"}
 STAFF_ENV_ALLOWED = API_ENV_ALLOWED | {"DATABASE_URL_GT"}
-WORKER_ENV_ALLOWED = {"DATABASE_URL_APP", "DATABASE_URL_GT", "ENVIRONMENT"}
+# REM-002 review H-1: JWT_SECRET is REQUIRED on the worker — the evaluator
+# mints receipt codes keyed by the shared root secret (auto_submit.py /
+# workspace_submissions.py receipt_code paths), and a production boot without
+# it dies at the import-time config gate. FRONTEND_ORIGIN stays forbidden (the
+# evaluator has no HTTP surface).
+WORKER_ENV_ALLOWED = {"DATABASE_URL_APP", "DATABASE_URL_GT", "ENVIRONMENT", "JWT_SECRET"}
 
 
 def dsn_role(raw):
@@ -223,7 +228,8 @@ if worker:
     env = dict(worker.get("environment", {}) or {})
     extra = sorted(set(env) - WORKER_ENV_ALLOWED)
     check(not extra, f"compose worker: env carries unexpected variables: {extra}")
-    check("JWT_SECRET" not in env and "FRONTEND_ORIGIN" not in env, "compose worker: the evaluator needs no HTTP/auth variables")
+    check("JWT_SECRET" in env, "compose worker: JWT_SECRET is required — the evaluator mints receipt codes keyed by the shared root secret (REM-002 review H-1)")
+    check("FRONTEND_ORIGIN" not in env, "compose worker: the evaluator has no HTTP surface (no FRONTEND_ORIGIN)")
     check(dsn_role(env.get("DATABASE_URL_APP", "")) == "evaluator_app", f"compose worker: DATABASE_URL_APP role must be evaluator_app (got {dsn_role(env.get('DATABASE_URL_APP', ''))!r})")
     check(dsn_role(env.get("DATABASE_URL_GT", "")) == "gt_reader", f"compose worker: DATABASE_URL_GT role must be gt_reader (got {dsn_role(env.get('DATABASE_URL_GT', ''))!r})")
 

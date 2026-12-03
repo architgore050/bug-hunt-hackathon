@@ -44,8 +44,15 @@ audit log.
 | T-1 day | runbooks | This playbook rehearsed; roles assigned; printer copies at the desk. | event lead |
 
 T-0 morning additions (not platform gated, do them anyway): confirm the worker
-process is running (`python worker.py`), confirm `/health` returns status ok
-with both databases up, confirm the venue LAN serves the platform and blocks
+process is running (`python evaluator_worker.py`; compose:
+`docker compose ps worker`, systemd: `systemctl status bughunt-worker` — the
+legacy `python worker.py` entrypoint is identity-pinned and refuses the
+pre-split credentials), confirm the participant API `/health` reports
+`database_app: up` (GT health is `owned-by-evaluator` by design under the
+REM-002 process split: the participant process holds no GT credential, so its
+health marker is ownership, not a probe — the evaluator's own liveness shows
+in the staff control room `GET /v1/admin/system/health` job counts), confirm
+the venue LAN serves the platform and blocks
 the AI services per the participant AI policy, and print the join codes.
 
 ## 1a. Pre-event system check on participant devices (REM-073)
@@ -273,9 +280,13 @@ Symptoms: received submissions never move to matched_auto, needs_review, or
 rejected_auto; oldest queued job age climbs; System health shows a growing
 queued count.
 Response: jobs are rows in the app database; nothing is lost. Restart the
-worker (bare or `run_dev.sh` setup: `python worker.py`; Compose:
-`docker compose restart worker`; systemd: `systemctl restart bughunt-worker`;
-the process recovers expired leases and resumes). At-least-once
+worker (`run_dev.sh` setup: it launches `evaluator_worker.py`; bare:
+`python evaluator_worker.py` from `backend/` with the worker env file;
+Compose: `docker compose restart worker`; systemd:
+`systemctl restart bughunt-worker`; the process recovers expired leases and
+resumes). Do NOT run `python worker.py`: the legacy combined entrypoint is
+identity-pinned to the retired gt_reader DSN shape and refuses to boot
+(REM-002 D-004). At-least-once
 delivery plus idempotent handlers (award claim uniqueness, component checks)
 means a restart cannot double-score. If the worker cannot start, keep the
 round running: submissions still land with receipts; evaluation catches up.

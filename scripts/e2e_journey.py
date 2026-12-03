@@ -137,7 +137,6 @@ def live_ops(oc: httpx.Client, event_id: str) -> dict:
     return r.json()
 
 
-
 def drain_jobs(oc: httpx.Client, event_id: str, *, label: str = "worker drain", timeout_s: float = 120.0) -> None:
     """Condition-based worker drain over the control-room job queue.
 

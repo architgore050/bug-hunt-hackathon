@@ -4,7 +4,6 @@ import { fmtDateTime } from '../../lib/format'
 import { useAdmin } from '../../admin/store'
 import { Modal, ConfirmDialog, useToast } from '../../admin/ui'
 import { PlusIcon } from '../../admin/icons'
-import { api } from '../../lib/api'
 import type { AdminAccount, AdminRole, AdminStatus } from '../../admin/types'
 
 const ROLES: AdminRole[] = ['super_admin', 'admin', 'organizer', 'viewer']
@@ -18,34 +17,26 @@ export default function AdminAccounts() {
   const [revoking, setRevoking] = useState<AdminAccount | null>(null)
   const [resetFor, setResetFor] = useState<AdminAccount | null>(null)
   const [issuedToken, setIssuedToken] = useState<string | null>(null)
-  const [deliveredOutOfBand, setDeliveredOutOfBand] = useState<AdminAccount | null>(null)
 
-  async function issueReset(acct: AdminAccount) {
+  function issueReset(acct: AdminAccount) {
+    // Sample-directory reset (REM-002 review H-3 follow-up): this page runs
+    // on the local seed store (src/admin/store.tsx — "sample local directory;
+    // real credentials live in the platform backend"), and the platform has
+    // no self-service reset endpoint by design (backend app/routers/auth.py:
+    // "Self-service password-reset routes are disabled"). The old call to
+    // /v1/auth/password/reset-request could only ever 404 on every origin,
+    // so the button always showed the failure toast. Simulate the reset
+    // locally — flag the account and show a clearly-labeled demo token. The
+    // REAL operator flow stays the step-up-protected
+    // POST /v1/admin/users/{id}/password-reset on the staff API.
     setResetFor(acct)
-    try {
-      const result = await api<{ ok: boolean; token?: string }>('/v1/auth/password/reset-request', {
-        method: 'POST',
-        body: { email: acct.email },
-      })
-      if (result?.token) {
-        setIssuedToken(result.token)
-        toast.push({ kind: 'info', title: 'Reset requested', body: 'Single-use token shown once. Hand it to the admin securely.' })
-      } else {
-        // The API accepted the request but did not return the token: it is
-        // delivered out of band. Never render a locally fabricated value in a
-        // security-sensitive flow - the server has never seen it.
-        setResetFor(null)
-        setDeliveredOutOfBand(acct)
-        toast.push({ kind: 'info', title: 'Reset requested', body: 'The platform delivered the one-time token out of band.' })
-      }
-    } catch {
-      setResetFor(null)
-      toast.push({
-        kind: 'critical',
-        title: 'Reset request failed',
-        body: 'The platform API did not accept the request. No token was issued; try again.',
-      })
-    }
+    setIssuedToken(`demo-${Math.random().toString(36).slice(2, 10)}-${Math.random().toString(36).slice(2, 10)}`)
+    updateAdmin(acct.id, { resetRequired: true })
+    toast.push({
+      kind: 'info',
+      title: 'Reset flagged (sample data)',
+      body: 'Password change required at next sign-in. Real resets use the step-up-protected admin operation on the staff API.',
+    })
   }
 
   return (
@@ -131,19 +122,6 @@ export default function AdminAccounts() {
         </Modal>
       )}
 
-      {deliveredOutOfBand && (
-        <Modal
-          title="Reset requested"
-          onClose={() => setDeliveredOutOfBand(null)}
-          actions={<Button onClick={() => setDeliveredOutOfBand(null)}>Done</Button>}
-        >
-          <p className="muted small" style={{ marginTop: 0 }}>
-            A password reset was requested for {deliveredOutOfBand.name} ({deliveredOutOfBand.email}). The platform
-            delivered the single-use token out of band; this console never displays or fabricates it. A password
-            change is forced after the reset is completed.
-          </p>
-        </Modal>
-      )}
     </div>
   )
 }

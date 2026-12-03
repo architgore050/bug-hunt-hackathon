@@ -485,12 +485,10 @@ def test_compaction_gated_and_never_deletes_above_boundary(client):
 
     # enable the runtime flag; the environment ceiling must also be lifted for
     # the flip to take effect (fail-closed ceiling, same contract as REM-036)
-    from app import feature_flags
+    from app.routers.admin import set_runtime_flag
 
     settings.workspace_compaction_enabled = True
-    feature_flags.set_flag(
-        "flag_workspace_compaction_enabled", True, "test: post-event compaction", uuid.uuid4().__str__()
-    )
+    set_runtime_flag("flag_workspace_compaction_enabled", True, "test: post-event compaction", uuid.uuid4().__str__())
     r = oc.post(f"/v1/admin/workspaces/{data['workspace_id']}/compact", json={})
     assert r.status_code == 200, r.text
     body = r.json()
@@ -540,7 +538,9 @@ def test_compaction_gated_and_never_deletes_above_boundary(client):
 
         state2 = reconstruct_workspace_state(s, data["workspace_id"])
         assert state2["state_hash"] == state["state_hash"] and state2["revision"] == 2
-    feature_flags.invalidate_cache()
+    from app.feature_flags import invalidate_cache as _invalidate_flags
+
+    _invalidate_flags()
     settings.workspace_compaction_enabled = False
 
 

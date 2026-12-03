@@ -18,6 +18,9 @@
 #   AdminShell                  staff console shell component
 #   GroundTruth, ground-truth   GT-authoring surfaces and strings
 #   /v1/review                  reviewer API route family
+#   "/review", '/review', `/review`   SPA route literal, every JS quoting
+#                                   style (see H-2 note in MARKERS below)
+#   "/admin", '/admin', `/admin`     same, for the admin console path
 #   staff-main, StaffApp        the staff entry/module references
 #   admin.html                  the staff HTML entry
 #   sourceMappingURL            inline/linked source maps (belt+braces; the
@@ -50,14 +53,22 @@ MARKERS=(
   "GroundTruth"
   "ground-truth"
   "/v1/review"
-  # PR final R3 (reviewer 4 F-7): SPA route markers — the staff console paths
-  # moved to the staff-only import graph (src/staff/paths.ts), so the exact
-  # quoted route literals must never appear in the public participant bytes.
-  # The quotes matter: they anchor the string LITERAL (what a route constant
-  # compiles to) and cannot collide with the allowlist-gated /v1/admin API
-  # path marker, which is unquoted.
-  "\"/review\""
-  "\"/admin\""
+  # PR final R3 (reviewer 4 F-7) + REM-002 comprehensive review H-2: SPA route
+  # markers — the staff console paths moved to the staff-only import graph
+  # (src/staff/paths.ts), so the route literals must never appear in the
+  # public participant bytes. ALL THREE JS string-quoting styles are banned:
+  # rollup emits route literals as BACKTICK template literals (a double-quoted
+  # marker can never match them — the R3 `"/review"`/`"/admin"` markers were
+  # vacuous against real bundles, proven by building and grepping dist/staff),
+  # and minifiers may re-quote to single or double. The delimiters anchor the
+  # string LITERAL (what a route constant compiles to) and keep these markers
+  # disjoint from the allowlist-gated unquoted /v1/admin API path marker.
+  '"/review"'
+  "'/review'"
+  '`/review`'
+  '"/admin"'
+  "'/admin'"
+  '`/admin`'
   "staff-main"
   "StaffApp"
   "admin.html"
@@ -170,15 +181,32 @@ run_self_test() {
   check_case "clean artifact" pass
 
   local marker
-  # PR final R3 round-2 (verifier A F-2): the loop covers every MARKERS
-  # entry incl. the two quoted SPA-route markers added in PR final R3
-  # (pages/review and admin.html are byte-substring cases of the same class
-  # and covered by the MARKERS scan itself).
-  for marker in "pages/admin" "AdminShell" "GroundTruth" "ground-truth" "/v1/review" "staff-main" "StaffApp" "/v1/admin" '"/review"' '"/admin"'; do
+  # PR final R3 round-2 (verifier A F-2) + REM-002 review H-2: the loop covers
+  # every MARKERS entry. Each route literal is exercised in EVERY JS quoting
+  # style — the R3 self-test only wrote double-quoted fixtures, which is why
+  # the vacuous double-quoted-only markers went unnoticed (H-2): a backtick
+  # fixture now proves the backtick marker actually detects what rollup
+  # emits (pages/review and admin.html are byte-substring cases of the same
+  # class and covered by the MARKERS scan itself).
+  for marker in "pages/admin" "AdminShell" "GroundTruth" "ground-truth" "/v1/review" "staff-main" "StaffApp" "/v1/admin" '"/review"' "'/review'" '`/review`' '"/admin"' "'/admin'" '`/admin`'; do
     new_case
     echo "var x=\"$marker\"" >>"$tmp/case/assets/index-x.js"
     check_case "marker: $marker" fail
   done
+
+  # H-2 regression: emit a route literal the way the bundler actually does
+  # (a bare backtick template literal, NOT wrapped in extra quotes) and
+  # prove the scan catches it. The R3 markers could not.
+  new_case
+  printf 'var r={to:`/review`,label:"Review queue"};var a={to:`/admin`};\n' >>"$tmp/case/assets/index-x.js"
+  check_case "bundler-style backtick route literals (/review, /admin)" fail
+
+  # H-2 precision: a longer participant-safe path that CONTAINS the letters
+  # of a staff route but is not the route literal must stay clean (the quote
+  # delimiters are what anchor the marker, not a bare substring).
+  new_case
+  printf 'var p="/app/results-review-center";var q="/app/admin-free-zone";\n' >>"$tmp/case/assets/index-x.js"
+  check_case "lookalike participant paths stay clean" pass
 
   new_case
   echo '{"version":3}' >"$tmp/case/assets/index-x.js.map"
