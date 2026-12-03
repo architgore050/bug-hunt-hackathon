@@ -14,8 +14,8 @@ and route registry are participant-safe BY CONSTRUCTION:
   nonzero (spec §4.1/§4.3, WAVE_PLAN §4.4).
 
 Staff/admin/GT-authoring capabilities live in ``app.staff_app`` (separate
-process, separate credential); the transitional combined entrypoint is
-``app.main`` until Wave 4 deletes it.
+process, separate credential). The former transitional combined entrypoint
+(``app.main``) was deleted in Wave 4.
 """
 
 from __future__ import annotations

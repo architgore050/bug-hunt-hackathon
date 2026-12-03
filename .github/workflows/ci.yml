@@ -304,8 +304,9 @@ jobs:
       # REM-002 Wave 4: compose manifest assertion — the split stack must be
       # wired in the manifest itself (api = participant app with no GT env,
       # staff-api with no published port, EVALUATOR_SPLIT dead).
-      # scripts/check_no_evaluator_split.sh --compose-check parses
-      # `docker compose config` output (YAML assertions; no containers run).
+      # scripts/check_no_evaluator_split.sh --compose-check YAML-parses
+      # docker-compose.yml + Dockerfile directly (assertions on the service
+      # env/entrypoints; no docker daemon or containers involved).
       - name: Compose manifest assertion (REM-002 split stack)
         run: bash scripts/check_no_evaluator_split.sh --compose-check
 

@@ -3,9 +3,9 @@
 Single source of truth for the middleware stack (request-id, body limits,
 CORS, security headers, client-version gate), the uniform error envelope and
 the non-router endpoints (/health, /readyz, /, /v1/ops/flags), so the
-participant app, the staff app and the transitional combined shim can never
+participant app and the staff app can never
 drift on request/response semantics. Imported by ``app.participant_app``,
-``app.staff_app`` and ``app.main`` — never copy-pasted.
+``app.staff_app`` — never copy-pasted.
 
 Nothing in this module may import GT-capable code at module scope: it is
 loaded by the participant process. The staff-only health detail branch and
@@ -275,7 +275,7 @@ class BodyLimitMiddleware:
 def configure_http_stack(app: FastAPI) -> None:
     """Apply the shared middleware stack, CORS and exception handlers.
 
-    Both app factories (and the transitional shim) call this exactly once;
+    Both app factories call this exactly once;
     the middleware registration order below reproduces the combined app's
     pipeline verbatim: request-context (outermost) -> body-size -> CORS ->
     body-limit (innermost), then the uniform error handlers.
@@ -437,7 +437,7 @@ def add_health_endpoint(app: FastAPI, *, staff_detail: bool) -> None:
     staff ``?detail=full`` branch is NOT registered on the participant
     surface, so worker/queue signals cannot leak there.
 
-    ``staff_detail=True`` (staff app + transitional shim): today's combined
+    ``staff_detail=True`` (staff app): the combined
     behavior verbatim, including the staff-only ``?detail=full`` branch.
     """
 

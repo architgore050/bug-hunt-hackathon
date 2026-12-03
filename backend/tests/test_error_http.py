@@ -58,14 +58,19 @@ def test_api_error_handler_interpolates_internal_reference_without_leaking_excep
 
 
 def test_registered_api_error_uses_middleware_request_id_and_private_cache_policy():
+    # W4-R1-b BLOCKER: entering `with TestClient(app)` would run the
+    # participant lifespan, whose fail-closed module check legitimately raises
+    # in the shared pytest process (staff modules are loaded for other test
+    # files). Middleware/exception wiring happens at FACTORY time, so a plain
+    # TestClient (no lifespan) exercises exactly the behavior under test.
     app = create_app()
 
     @app.get("/_test/api-error")
     def fail_with_catalog_error():
         raise ApiError("SUBMISSION_COOLDOWN", details={"n": 12})
 
-    with TestClient(app) as client:
-        response = client.get("/_test/api-error", headers={"X-Request-Id": "cooldown-request"})
+    client = TestClient(app)
+    response = client.get("/_test/api-error", headers={"X-Request-Id": "cooldown-request"})
 
     assert response.status_code == 429
     assert response.headers["X-Request-Id"] == "cooldown-request"

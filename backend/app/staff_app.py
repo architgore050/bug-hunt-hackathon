@@ -76,14 +76,14 @@ def init_staff_gt_engine(
     """Initialize this process's GT engine from explicit settings/env.
 
     Returns True when a gt engine exists for this process afterwards. Shared
-    by this app's lifespans AND the transitional combined shim (``app.main``)
-    so the shim can wire the env-provided GT URL without importing
+    by this app's lifespans (the former combined shim used it too, before its
+    Wave 4 deletion) so an entrypoint can wire the GT URL without importing
     ``app.db_gt`` itself (the import allowlist in test_process_isolation.py
     keeps db_gt imports inside this module).
 
     W1-R2-a MAJOR-1: the production GT-DSN sentinel check lives HERE — the
     single wiring point every caller goes through — so the staff app AND the
-    combined shim both refuse to boot on the dev-only GT credential (the
+    staff app refuses to boot on the dev-only GT credential (the
     pre-split config did this for the merged app; the check must not regress
     during the transition).
     """
