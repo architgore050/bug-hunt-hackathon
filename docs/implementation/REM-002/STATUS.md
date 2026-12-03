@@ -1,6 +1,6 @@
 # REM-002 / AUD-038 — Implementation STATUS
 
-**Last updated:** 2026-12-03 (Waves 0-5 + main-merge complete; PR final review round 1 landed — SATISFIED with fixes in 8e0b343; round 2 verification in flight)
+**Last updated:** 2026-12-03 (Waves 0-5 + main-merge + PR final review COMPLETE: 2 rounds, 2 fresh-context reviewers, both SATISFIED, all findings fixed)
 
 | Item | Value |
 |---|---|
@@ -8,8 +8,8 @@
 | Implementation branch | `fix/rem-002-process-isolation` |
 | Implementation PR | https://github.com/devansh1012007/bug-hunt-hackathon/pull/71 (living PR; all waves land on it) |
 | Related but SEPARATE PRs | #67 (scoring/admin workstream — untouched), #68 (REM-002 docs assignment), #69 (DB-4 docs) |
-| Current wave | Waves 0-5 CLOSED + post-merge integration DONE; PR final review round 1 landed (reviewer 1 SATISFIED, 0 blockers/0 majors, 5 minors + NOTE-2/3 fixed in 8e0b343); round 2 (fresh reviewer) in flight |
-| Next action | Lead: complete PR final review round 2, update the PR body, then hand to the owner: run scripts/verify_split.py in the deployment environment, close D-003/D-004 decisions, then mark the TODO entry per its written criteria |
+| Current wave | Waves 0-5 CLOSED + post-merge integration DONE + PR FINAL REVIEW COMPLETE (round 1: reviewer 1 SATISFIED, fixes in 8e0b343; round 2: reviewer 2 SATISFIED, all 7 round-1 fixes VERIFIED, MINOR-B1 fixed). Review records: reviews/PR_R1_reviewer.md, reviews/PR_R2_reviewer.md |
+| Next action | Owner: run scripts/verify_split.py in the deployment environment (zero FAIL, zero SKIP), close D-003/D-004 decisions, then mark the TODO entry per its written criteria. Nothing further pending from the implementation side |
 
 ## Wave state
 
