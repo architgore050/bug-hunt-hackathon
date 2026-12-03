@@ -29,7 +29,7 @@ execution_workers / execution_jobs / execution_leases / execution_results  ─�
 | `app.participant_pointers` | UNIQUE `participant_pointers_user_id_key (user_id)` (0003:45) | `ux_participant_pointers_event_user (event_id, user_id)` + replacement `ix_app_participant_pointers_user_id` | **Archit (PR #93 / migration 0025)** — never duplicated by DB-4 |
 | `app.participant_progress` | UNIQUE `participant_progress_user_id_level_no_key (user_id, level_no)` (0003:64) | `ux_participant_progress_event_user_level (event_id, user_id, level_no)` | **Archit** |
 | `app.level_drafts` | UNIQUE `level_drafts_author_id_level_no_key (author_id, level_no)` (0003:77) | `ux_level_drafts_event_author_level (event_id, author_id, level_no)` | **Archit** |
-| `gt.gt_revisions` | no FK to `app.challenge_versions`; no `(challenge_version_id, revision_no)` unique (0001:604-612) | FK → `app.challenge_versions(id)` **RESTRICT** + unique `(challenge_version_id, revision_no)`, duplicate/orphan preflight | Devansh (migration 0026) |
+| `gt.gt_revisions` | no FK to `app.challenge_versions`; no `(challenge_version_id, revision_no)` unique (0001:604-612) | FK → `app.challenge_versions(id)` **RESTRICT** + unique `(challenge_version_id, revision_no)`, duplicate/orphan preflight | Devansh (migration 0027) |
 | `execution_jobs.team_id` | **FK to app.teams(id) EXISTS** (0019:140) | unchanged — no duplicate | (already correct) |
 | `execution_jobs.worker_id` | **column does not exist** (0019:135-164) | nothing — never invented | (scope ruling D-1) |
 | `execution_leases.worker_id` | TEXT, nullable, no FK (0019:184) | FK → `app.execution_workers(worker_id)` (RESTRICT, stays nullable; types match TEXT PK, 0019:10 — resolved in DECISIONS D-4) | Devansh (0026) |
@@ -59,7 +59,7 @@ MIGRATION_RUNBOOK.md §5.)
 ```
 live tree:            0001 ... 0024, 0025_level_ticket_results.sql   (fork main)
 Archit PR #93 adds:   0025_event_scoped_flow_uniqueness.sql          (upstream, OPEN)
-Devansh DB-4 adds:    0026_db4_constraint_hardening.sql              (this workstream)
+Devansh DB-4 adds:    0027_db4_constraint_hardening.sql              (this workstream)
 ```
 
 - `0026` objects are DDL-disjoint from both 0025 files (its one grant-level touch on the

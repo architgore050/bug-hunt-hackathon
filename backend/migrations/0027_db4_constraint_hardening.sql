@@ -1,4 +1,4 @@
--- 0026_db4_constraint_hardening.sql: DB-4 constraint + index hardening
+-- 0027_db4_constraint_hardening.sql: DB-4 constraint + index hardening
 -- (the open-work tracker's §4 DB-4 item; DB-4/AUD-040-adjacent relational integrity).
 --
 -- Adds the five hardening objects this workstream owns, none of which exist today

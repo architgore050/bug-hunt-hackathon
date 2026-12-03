@@ -1,6 +1,6 @@
 # DB-4 MIGRATION_RUNBOOK
 
-Operational runbook for the DB-4 migrations (Devansh-owned `0026_db4_constraint_hardening.sql`
+Operational runbook for the DB-4 migrations (Devansh-owned `0027_db4_constraint_hardening.sql`
 + the Archit-owned `0025_event_scoped_flow_uniqueness.sql` integration). **Never run any of
 this against production or user data without explicit owner authorization.**
 
@@ -36,7 +36,7 @@ DO-block pre-check refuses to run over dirty data (0004/0005 convention).
 - Sequence on a DB that already has the live chain (…0025_level_ticket_results):
   1. `0025_event_scoped_flow_uniqueness.sql` (Archit's, when his PR merges) — expand/
      contract of the three participant keys; idempotent; duplicate pre-check.
-  2. `0026_db4_constraint_hardening.sql` (Devansh's) — gt_revisions FK+unique,
+  2. `0027_db4_constraint_hardening.sql` (Devansh's) — gt_revisions FK+unique,
      execution_leases.worker_id / execution_results.lease_id FKs, review_items status
      index; all guarded (pg_constraint / IF NOT EXISTS); RESTRICT/NO ACTION; nullability
      preserved.
@@ -82,7 +82,7 @@ DO-block pre-check refuses to run over dirty data (0004/0005 convention).
 ## 5. Operational checks after apply
 
 ```sql
--- Exact names from PLAN.md §5 / migration 0026 (single source of truth):
+-- Exact names from PLAN.md §5 / migration 0027 (single source of truth):
 SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint
  WHERE conname IN ('fk_gt_revisions_challenge_version',
    'uq_gt_revisions_challenge_version_revision_no',

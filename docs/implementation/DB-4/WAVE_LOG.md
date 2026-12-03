@@ -162,11 +162,11 @@ REVIEW_W0_ITER2_R2.md):
 
 ---
 
-## Wave 4 — Devansh-owned schema: migration 0026 + catalog/upgrade tests (IN PROGRESS)
+## Wave 4 — Devansh-owned schema: migration 0027 (originally numbered 0026 pre-merge) + catalog/upgrade tests (IN PROGRESS)
 
 ### Implementation (2 parallel code agents + orchestrator integration)
 
-- [W4-C] `backend/migrations/0026_db4_constraint_hardening.sql` (uncommitted until wave close):
+- [W4-C] `backend/migrations/0027_db4_constraint_hardening.sql` (uncommitted until wave close):
   preflight (4 fail-closed checks with counts) + pg_constraint-guarded adds of
   fk_gt_revisions_challenge_version (RESTRICT), uq_gt_revisions_challenge_version_revision_no,
   fk_execution_leases_worker (RESTRICT, nullable preserved), fk_execution_results_lease
@@ -231,7 +231,7 @@ REVIEW_W0_ITER2_R2.md):
   concurrency only); missing DECISIONS cross-ref for the REVOKE.
 - **Folds applied**: 0026 header reworded (no hygiene-gate token; the tracker item cited
   without it); DECISIONS.md D-5 added (adjacent-finding remediation record — grant drift +
-  seed ordering) and 0026's comment now cites D-5; RUNBOOK/SCHEMA_MAP/PLAN "disjoint
+  seed ordering) and 0026 (now 0027)'s comment now cites D-5; RUNBOOK/SCHEMA_MAP/PLAN "disjoint
   objects" claims synced to "DDL-disjoint + the D-5 grant-level touch"; test docstring
   fail-on-pre-fix contract reworded to the observed 9-failed/2-passed truth; EXPLAIN matrix
   completed (claimed_by shape + both admin-count shapes captured — both deliberately outside
@@ -545,3 +545,24 @@ spec (never by side-picking):
   amended merge commit by deleting the file — main's tip decision honored (CI regenerates
   the manifest via `build_marina_challenge.py --flags-only` before every consumer), no
   regenerated hashes or local fingerprints baked into shared history.
+
+### Second merge + migration renumber (2026-12-03, post-CI forensics)
+
+- The first post-merge push (`bb5cb41`) triggered real CI for the first time since the
+  account hold (Actions UNBLOCKED — push/PR ingestion resumed): CodeQL PASSED, but ALL
+  nine backend jobs failed identically at the Apply-migrations step: `relation
+  "app.level_ticket_results" does not exist` on 0026's REVOKE.
+- Root cause (line-number forensics against the generated migrate.sh script + GitHub's
+  `refs/pull/70/merge` test-merge `4ceccd4`): upstream main had RENAMED
+  `0025_level_ticket_results.sql` → `0026_level_ticket_results.sql` (its duplicate-0025 fix,
+  idempotent re-apply documented in its header). The PR's `0026_db4_constraint_hardening.sql`
+  then collided on 0026 and — lexicographically ("db4…" < "level_ticket…") — applied BEFORE
+  the table-creating `0026_level_ticket_results.sql`, so its fail-closed REVOKE hit a missing
+  relation. Semantic conflict, not a textual one: GitHub's auto-merge reported MERGEABLE.
+- Resolution by logic/correctness/spec: merged the new main (`9ed58ca`, which also re-closed
+  AUD-008/AUD-009 in TODO and added the packaging-flag bootstrap shard) and RENUMBERED the
+  DB-4 migration `0026_db4_constraint_hardening.sql` → `0027_db4_constraint_hardening.sql`
+  (next free number; content byte-unchanged). All 35 live references updated (TODO, catalog
+  test, DECISIONS D-3/D-5, MIGRATION_RUNBOOK, PLAN, SCHEMA_MAP, WAVE_LOG); dated REVIEW_*
+  evidence records keep their historical citations. Archit's 0025 untouched, never renumbered.
+  DECISIONS D-3 carries the full renumber rationale.

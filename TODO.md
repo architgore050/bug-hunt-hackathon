@@ -139,10 +139,10 @@ current tree before starting.
   **DB-4 implementation status (2026-12-03, living PR #70 `fix/db-4-event-scoped-state-integrity`,
   unmerged):** the Devansh-owned remainder is implemented on that branch — event-scoped
   participant queries end to end (flow/levels/auto_submit/siblings + nine deterministic
-  membership sites, DECISIONS D-2), migration `0026_db4_constraint_hardening.sql`
+  membership sites, DECISIONS D-2), migration `0027_db4_constraint_hardening.sql`
   (gt_revisions FK + revision uniqueness, the two genuinely-missing execution FKs, the
   partial reviewer-queue index, the F-D-06/07 grant-drift REVOKE, plus the seed reset-order
-  fix in `backend/seed.py` motivated by 0026's RESTRICT FK),
+  fix in `backend/seed.py` motivated by 0027's RESTRICT FK),
   catalog/multi-event/upgrade tests, and the Archit-integration evidence (throwaway branch,
   13/13 activation tests). Still open by design: tenant-scoped email uniqueness is BLOCKED on
   the owner Q1/Q2 answers (packet in the PR). This checkbox stays unchecked until those resolve

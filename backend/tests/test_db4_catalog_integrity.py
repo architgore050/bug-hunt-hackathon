@@ -8,7 +8,7 @@ CI, which provisions PostgreSQL and applies the full chain before pytest
 starts, is the executor of record.
 
 FAIL-ON-PRE-FIX contract: these tests are written for the POST-0026 world
-(0026_db4_constraint_hardening.sql in the applied chain). On a pre-0026 chain the
+(0027_db4_constraint_hardening.sql in the applied chain). On a pre-0026 chain the
 catalog-presence, invalid-insert-matrix and bootstrap-listing tests FAIL —
 deliberately, never skip — so the first run that can go green is the
 orchestrator's post-integration run; a green suite before 0026 would be
@@ -57,7 +57,7 @@ PROBE_DSN = f"postgresql://pgadmin@127.0.0.1:{PGPORT}/{PROBE_DB}"
 # before "0026_" belongs to the pre-DB-4 chain (robust to a future second
 # 0025_* file, which sorts before both this cutoff and 0026 itself).
 DB4_CUTOFF = "0026_"
-DB4_MIGRATION = "0026_db4_constraint_hardening.sql"
+DB4_MIGRATION = "0027_db4_constraint_hardening.sql"
 MIGRATE_LOCK_KEY = "8675309"  # scripts/migrate.sh session advisory lock
 
 # Exact catalog definitions, rendered by PostgreSQL's pg_get_constraintdef /
@@ -259,7 +259,7 @@ def _insert_matrix_parents(cur) -> dict[str, uuid.UUID]:
 
 def test_invalid_insert_matrix_orphan_gt_revision_rejected(_pg):
     """A gt_revisions row whose challenge_version_id points nowhere must raise
-    the FK violation (the orphan shape 0026's preflight refuses to harden)."""
+    the FK violation (the orphan shape 0027's preflight refuses to harden)."""
     with _pg.cursor() as cur:
         _insert_matrix_parents(cur)
         with pytest.raises(psycopg.errors.ForeignKeyViolation) as excinfo:
@@ -560,7 +560,7 @@ def test_pre_db4_upgrade_probe_fails_closed_then_applies_0026(_test_db):
     Lifecycle: throwaway DB -> apply the chain only up to the lexical cutoff
     (< 0026_*) with migrate.sh's per-file transactional semantics -> assert
     schema_migrations continuity -> seed one orphan + one duplicate pair ->
-    full-dir migrate.sh MUST fail closed on 0026's preflight with the RAISE
+    full-dir migrate.sh MUST fail closed on 0027's preflight with the RAISE
     diagnostic in stderr -> repair the rows -> re-run migrate.sh applies 0026
     -> the five DB-4 objects exist on the probe DB itself -> drop it (finally).
     """
@@ -575,7 +575,7 @@ def test_pre_db4_upgrade_probe_fails_closed_then_applies_0026(_test_db):
         assert failed.returncode != 0, "migrate.sh must fail closed over dirty pre-DB-4 rows"
         assert "applying " + DB4_MIGRATION in failed.stderr, "0026 itself was the failing file"
         assert "orphan challenge_version_id row(s) in gt.gt_revisions" in failed.stderr, (
-            f"0026's fail-closed preflight diagnostic missing from stderr: {failed.stderr}"
+            f"0027's fail-closed preflight diagnostic missing from stderr: {failed.stderr}"
         )
         assert _repair_dirty_probe_rows() == 3
         repaired = _run_migrate_sh()
