@@ -1,17 +1,27 @@
-"""Shared level domain helpers (REM-002 Wave 1, spec §6: "Move shared DTOs and
-safe domain logic into non-router modules").
+"""Level-submission domain helpers shared by the HTTP router and the worker
+(AUD-017 / REM-050, baseline 7.5).
 
-These helpers were extracted verbatim from ``app/routers/levels.py`` so that
-``app/auto_submit.py`` (worker-side) no longer imports from a router module
-(the AUD-017 worker→router dependency). The router and the worker both import
-from here; neither imports the other. No behavior change: bodies are verbatim,
-only the module and the public (underscore-free) names are new.
+This module owns the level-submission contract that both the participant
+router (``routers/levels.py``) and the deadline worker (``auto_submit.py``)
+must agree on: the flag payload models and their validation against the
+frozen repo version, the location cap, and the draft-to-diff artifact
+staging. Both import from here; neither imports the other's internals.
+
+The names keep their historical router spelling (leading underscores
+included) so existing importers keep working unchanged. Helper behavior,
+signatures and docstrings are byte-for-byte the ones the router defined
+before the extraction; this is a move, not a redesign.
+
+This module never touches the gt schema and never decides verdicts:
+validation is structural (taxonomy, spans, file existence), and evaluation
+stays in the evaluator workers.
 """
 
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from . import storage
 from .db import uuid7
@@ -35,7 +45,7 @@ CATEGORIES = {
 MAX_LOCATIONS = 5  # Level 2 ordered location list cap (spec 6.4)
 
 
-def file_exists(s, challenge_version_id: str, path: str, max_line: int | None = None) -> int | None:
+def _file_exists(s: Session, challenge_version_id: str, path: str, max_line: int | None = None) -> int | None:
     """Return the file's line count when it exists in the frozen repo, else None."""
     row = s.execute(
         text("SELECT line_count FROM app.challenge_files WHERE challenge_version_id = CAST(:c AS uuid) AND path = :p"),
@@ -46,7 +56,7 @@ def file_exists(s, challenge_version_id: str, path: str, max_line: int | None = 
     return int(row[0])
 
 
-def validate_flag(s, flag: FlagIn, level_no: int, challenge_version_id: str, cfg: dict) -> dict:
+def _validate_flag(s: Session, flag: FlagIn, level_no: int, challenge_version_id: str, cfg: dict) -> dict:
     """Validate one flag against the frozen repo version. Returns canonical dict."""
     if not flag.title or len(flag.title.strip()) < 5:
         raise ApiError("SUBMISSION_INVALID", details={"title": "Required, 5-120 characters."})
@@ -67,7 +77,7 @@ def validate_flag(s, flag: FlagIn, level_no: int, challenge_version_id: str, cfg
         raise ApiError("SUBMISSION_INVALID", details={"flags": "Levels 3 and 4 submit artifacts, not flags."})
     canon_locations = []
     for loc in flag.locations:
-        line_count = file_exists(s, challenge_version_id, loc.file_path)
+        line_count = _file_exists(s, challenge_version_id, loc.file_path)
         if line_count is None:
             raise ApiError("FILE_NOT_FOUND", details={"file_path": loc.file_path})
         if loc.line_start > loc.line_end:
@@ -90,22 +100,7 @@ def validate_flag(s, flag: FlagIn, level_no: int, challenge_version_id: str, cfg
     }
 
 
-class FlagLocation(BaseModel):
-    file_path: str = Field(max_length=500)
-    line_start: int = Field(ge=1, le=100000)
-    line_end: int = Field(ge=1, le=100000)
-
-
-class FlagIn(BaseModel):
-    title: str = Field(min_length=1, max_length=120)
-    category: str
-    description: str = Field(min_length=1, max_length=2000)
-    evidence: str | None = Field(default=None, max_length=2000)
-    claimed_severity: str | None = Field(default=None, pattern="^(low|medium|high|critical)$")
-    locations: list[FlagLocation] = Field(default_factory=list, max_length=MAX_LOCATIONS)
-
-
-def compute_diff_from_draft(s, user_id: str, level_no: int, challenge_version_id: str) -> str:
+def _compute_diff_from_draft(s: Session, user_id: str, level_no: int, challenge_version_id: str) -> str:
     """Unified diff between the frozen base repo and the participant's server
     draft for this level. Computed on the server from authoritative copies."""
     import difflib
@@ -141,7 +136,7 @@ def compute_diff_from_draft(s, user_id: str, level_no: int, challenge_version_id
     return "".join(out)
 
 
-def stage_computed_diff(s, member: dict, user_id: str, level_no: int, diff_text: str) -> dict:
+def _stage_computed_diff(s: Session, member: dict, user_id: str, level_no: int, diff_text: str) -> dict:
     saved = storage.save(user_id, level_no, "diff", f"level{level_no}-draft.diff", diff_text.encode())
     artifact_id = str(uuid7())
     s.execute(
@@ -170,3 +165,21 @@ def stage_computed_diff(s, member: dict, user_id: str, level_no: int, diff_text:
         "size_bytes": saved["size_bytes"],
         "storage_key": saved["storage_key"],
     }
+
+
+# --- payload models -----------------------------------------------------------
+
+
+class FlagLocation(BaseModel):
+    file_path: str = Field(max_length=500)
+    line_start: int = Field(ge=1, le=100000)
+    line_end: int = Field(ge=1, le=100000)
+
+
+class FlagIn(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    category: str
+    description: str = Field(min_length=1, max_length=2000)
+    evidence: str | None = Field(default=None, max_length=2000)
+    claimed_severity: str | None = Field(default=None, pattern="^(low|medium|high|critical)$")
+    locations: list[FlagLocation] = Field(default_factory=list, max_length=MAX_LOCATIONS)

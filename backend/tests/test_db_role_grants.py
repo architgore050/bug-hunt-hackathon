@@ -81,7 +81,9 @@ EVALUATOR_INSERT_ONLY = {
 # routes own the inserts); stages/teams need UPDATE for the SELECT ... FOR
 # UPDATE row locks. submission_artifacts is INSERT+UPDATE (W23-R1-a B1 /
 # W23-R1-b M1): the L3/L4 auto-submit leader path INSERTs it
-# (worker.py:156 -> auto_submit.py:157 -> level_domain.py:149).
+# (worker.py:156 -> auto_submit.py:157 -> level_submissions.py — the shared
+# domain module extracted in REM-002 Wave 1, unified with PR #67's
+# app.level_submissions naming at the #71/#67 merge).
 # execution_sessions: UPDATE only (W23-R2-a B1 — destroy_sessions_for_
 # workspace in the leader cycle); INSERT stays denied (HTTP-route admissions,
 # canary-probed below).

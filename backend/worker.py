@@ -29,7 +29,12 @@ from app import (
     artifact_lifecycle,
     artifacts,
     auto_submit,
-    db,  # module import: the engine is read at CALL time (REM-002 Wave 3)
+    # REM-002 Wave 3: module import — the engine is read at CALL time (the
+    # evaluator entrypoint rebinds it via db.init_app_engine).
+    db,
+    # DEC-6 (PR #67): validates role_matrix.json at worker boot too; no
+    # role-gated routes run here.
+    deps,  # noqa: F401
     evaluator,  # noqa: F401  (registers all handlers)
     evaluator_level,  # noqa: F401  (registers the level evaluation handler)
     jobs,

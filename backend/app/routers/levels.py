@@ -40,7 +40,13 @@ from ..db import app_session, db_now, uuid7
 from ..deps import Principal, get_principal, rate_limit, require_rules_accepted
 from ..errors import ApiError
 from ..jobs import enqueue
-from ..level_domain import MAX_LOCATIONS, FlagIn, compute_diff_from_draft, stage_computed_diff, validate_flag
+from ..level_submissions import (  # AUD-017/REM-050: domain module owns the shared contract
+    MAX_LOCATIONS,
+    FlagIn,
+    _compute_diff_from_draft,
+    _stage_computed_diff,
+    _validate_flag,
+)
 from ..paths import normalize_virtual_path
 from ..tenancy import require_event_in_tenant, require_team_in_tenant
 
@@ -181,6 +187,8 @@ def _challenge_of_choice(s, choice: dict) -> str:
 
 
 # --- payload models -----------------------------------------------------------
+# FlagLocation / FlagIn live in app.level_submissions (AUD-017/REM-050) and are
+# re-exported through the import at the top of this module.
 
 
 class LevelSubmitIn(BaseModel):
@@ -1358,7 +1366,7 @@ def submit_level(
                     details={"flags": "Submitting zero flags needs the explicit empty-submission confirmation."},
                 )
             for flag in body.flags:
-                canon = validate_flag(s, flag, level_no, challenge_version_id, cfg)
+                canon = _validate_flag(s, flag, level_no, challenge_version_id, cfg)
                 canon_flags.append(canon)
             if canon_flags:
                 primary_file = canon_flags[0]["file_path"]
@@ -1387,8 +1395,8 @@ def submit_level(
                     )
                 artifact_meta = dict(art)
             elif body.compute_diff:
-                diff = compute_diff_from_draft(s, p.id, level_no, challenge_version_id)
-                artifact_meta = stage_computed_diff(s, member, p.id, level_no, diff)
+                diff = _compute_diff_from_draft(s, p.id, level_no, challenge_version_id)
+                artifact_meta = _stage_computed_diff(s, member, p.id, level_no, diff)
             else:
                 raise ApiError(
                     "ARTIFACT_REQUIRED",

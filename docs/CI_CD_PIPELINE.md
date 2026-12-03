@@ -66,7 +66,7 @@ Greps for em dashes in frontend source and for TODO/Lorem/XXX in platform code. 
 
 ### E2E journey gate
 
-The e2e journey needs the split stack (participant API, staff API, evaluator) and a seeded database; Job 6 provides them. Treat its checks as a required gate before event readiness.
+The e2e journeys need the split stack (participant API on :8100, staff API on :8101, evaluator worker) and a seeded database; the backend-e2e job provides them. Treat their checks as a required gate before event readiness (each script prints its own checks-passed summary; the count grows with each wave's coverage, so trust the summary, not a fixed number here). `scripts/e2e_journey.py --staff-base` exercises the legacy v1 journey plus the four-level flow (repo lock, level gates, L1-L4 submissions, artifacts, publication) and asserts the split (staff routes 404 on the participant base). `scripts/four_level_journey.py` walks the same four-level flow standalone with per-ticket L3/L4 scoring assertions, also against the split stack (`--staff-base`), in the same CI job.
 
 ### Advisory CodeQL workflow: `.github/workflows/codeql.yml`
 

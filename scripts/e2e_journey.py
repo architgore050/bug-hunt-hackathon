@@ -4,7 +4,10 @@
 Exercises the P0 journeys from ONE_SHOT_ACCEPTANCE_CRITERIA.md:
 organizer lifecycle, participant activation->lobby->report submission with
 idempotency, reviewer decision, scoring ledger, CTF flags, release, results,
-dispute. Prints PASS/FAIL per step and exits nonzero on any failure.
+dispute, plus the four-level flow (repo lock, level gates, L1-L4 submissions,
+artifacts, publication). Prints PASS/FAIL per step and exits nonzero on any
+failure; each script summary states its own checks-passed count (the count
+grows with each wave's coverage — trust the summary, not a fixed number).
 
 REM-002 Wave 4 process split: --staff-base selects where organizer/admin and
 reviewer journey steps are sent. Against the FINAL split stack
@@ -26,6 +29,12 @@ is real, not just configured:
 Omitting --staff-base keeps every step on --base: that is the single-origin
 gateway shape (one gateway routing both families), still supported for
 rehearsment topologies.
+
+Worker drains are condition-based (PR #67): drain_jobs polls GET
+/v1/admin/system/health on the STAFF base (organizer auth) until no jobs are
+queued or running, bounded by a monotonic deadline, and fails loud with the
+dead-letter jobs on timeout or on quiet-with-dead-letters — the journey never
+continues on top of a stuck worker.
 
 Usage: python scripts/e2e_journey.py --base http://127.0.0.1:8100 \
                                    [--staff-base http://127.0.0.1:8101]
@@ -91,9 +100,50 @@ def login(client: httpx.Client, email: str, password: str, base: str | None = No
         time.sleep(3)
 
 
-def drain_jobs(client: httpx.Client, seconds: float = 10.0) -> None:
-    """The worker polls every 2s; wait for it to catch up."""
-    time.sleep(seconds)
+def drain_jobs(staff: httpx.Client, event_id: str, *, label: str = "worker drain", timeout_s: float = 120.0) -> None:
+    """Poll the job queue until the worker is quiet (condition, not sleep).
+
+    Polls GET /v1/admin/system/health on the STAFF base (organizer auth;
+    admin routes live on the staff origin under the REM-002 split) at 1s
+    intervals until no jobs are queued or running, bounded by timeout_s
+    (monotonic clock). On timeout, records a failed check with the job counts
+    plus the dead-letter jobs (id/kind/last_error) from the live ops endpoint
+    and exits nonzero: the journey cannot continue with a stuck worker.
+    """
+    deadline = time.monotonic() + timeout_s
+    while True:
+        r = staff.get(f"{STAFF_BASE}/v1/admin/system/health")
+        r.raise_for_status()
+        jobs = r.json().get("jobs", {}) or {}
+        if int(jobs.get("queued", 0)) == 0 and int(jobs.get("running", 0)) == 0:
+            if int(jobs.get("dead", 0)) > 0:
+                # Review fix (wave 2, cycle 1): quiet with dead letters means
+                # work that will never complete; fail HERE with the dead jobs
+                # instead of surfacing later as an unrelated check failure.
+                diagnostics = _drain_diagnostics(staff, event_id, jobs)
+                check(f"drain: {label} found dead-lettered jobs", False, diagnostics)
+                sys.exit(1)
+            return
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(1.0)
+    diagnostics = _drain_diagnostics(staff, event_id, jobs)
+    check(f"drain: {label} timed out after {timeout_s:.0f}s", False, diagnostics)
+    sys.exit(1)
+
+
+def _drain_diagnostics(staff: httpx.Client, event_id: str, jobs: dict) -> str:
+    """Operator hint for a timed-out drain: job counts + dead letters."""
+    dead: list[dict] = []
+    try:
+        live = staff.get(f"{STAFF_BASE}/v1/admin/events/{event_id}/live")
+        if live.status_code == 200:
+            dead = (live.json().get("job_queue") or {}).get("dead_letter_jobs") or []
+    except (httpx.HTTPError, ValueError):
+        pass
+    parts = (f"{j.get('kind')} {str(j.get('id'))[:8]} err={str(j.get('last_error'))[:120]}" for j in dead)
+    dead_desc = "; ".join(parts) or "none"
+    return f"jobs={jobs} dead_letters={dead_desc} (worker log: run scripts/run_dev.sh and check the worker output)"
 
 
 def login_staff(client: httpx.Client, email: str) -> str:
@@ -230,7 +280,7 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
             headers={"Idempotency-Key": f"e2e-l1-{email}"},
         )
         check(f"four-level: level 1 empty submit ({email})", r.status_code == 202, r.text[:150])
-    drain_jobs(c, 2.0)
+    drain_jobs(oc, event_id, label="L1 submissions")
 
     # --- level 2 gate + submissions (team 1) --------------------------------
     check("four-level: level 2 active", ensure_level_active(oc, 2), str(level_catalog(participant(TEAM1[0])).get(2)))
@@ -245,7 +295,7 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
             headers={"Idempotency-Key": f"e2e-l2-{email}"},
         )
         check(f"four-level: level 2 empty submit ({email})", r.status_code == 202, r.text[:150])
-    drain_jobs(c, 2.0)
+    drain_jobs(oc, event_id, label="L2 submissions")
 
     # --- level 3: artifact upload + submission ------------------------------
     check("four-level: level 3 active", ensure_level_active(oc, 3), str(level_catalog(participant(TEAM1[0])).get(3)))
@@ -274,7 +324,7 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
             headers={"Idempotency-Key": f"e2e-l3-{email}"},
         )
         check(f"four-level: level 3 artifact submit ({email})", r.status_code == 202, r.text[:150])
-    drain_jobs(c, 2.0)
+    drain_jobs(oc, event_id, label="L3 submissions")
 
     # --- level 4: artifact upload + submission ------------------------------
     check("four-level: level 4 active", ensure_level_active(oc, 4), str(level_catalog(participant(TEAM1[0])).get(4)))
@@ -293,7 +343,7 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
             headers={"Idempotency-Key": f"e2e-l4-{email}"},
         )
         check(f"four-level: level 4 artifact submit ({email})", r.status_code == 202, r.text[:150])
-    drain_jobs(c, 3.0)
+    drain_jobs(oc, event_id, label="L4 submissions")
 
     pointer = participant(TEAM1[0]).get(f"{BASE}/v1/levels").json().get("pointer")
     check("four-level: lead pointer reached level 4", (pointer or {}).get("level_no") == 4, str(pointer))
@@ -314,9 +364,18 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
                 continue
             rev.post(
                 f"{STAFF_BASE}/v1/review/items/{item['review_item_id']}/decision",
-                json={"decision": "accept_full", "rubric": {"accuracy": 1, "specificity": 1}},
+                json={
+                    "decision": "accept_full",
+                    "rubric": {
+                        "functionality": 1.0,
+                        "root_cause": 1.0,
+                        "code_quality": 1.0,
+                        "testing": 1.0,
+                        "evidence": 1.0,
+                    },
+                },
             )
-        drain_jobs(c, 2.0)
+        drain_jobs(oc, event_id, label="review queue clear")
 
     r = oc.post(
         f"{STAFF_BASE}/v1/admin/stages/{l1_stage}/control", json={"action": "end", "reason": "e2e four-level end"}
@@ -326,12 +385,12 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
         f"{STAFF_BASE}/v1/admin/stages/{l1_stage}/release", json={"action": "evaluate", "reason": "e2e four-level"}
     )
     check("four-level: level 1 evaluating", r.status_code == 200, r.text[:150])
-    drain_jobs(c, 2.0)
+    drain_jobs(oc, event_id, label="L1 evaluation")
     r = oc.post(
         f"{STAFF_BASE}/v1/admin/stages/{l1_stage}/release", json={"action": "release", "reason": "e2e four-level"}
     )
     check("four-level: level 1 released", r.status_code == 200, r.text[:200])
-    drain_jobs(c, 3.0)
+    drain_jobs(oc, event_id, label="L1 release")
 
     res = participant(TEAM1[0]).get(f"{BASE}/v1/results/{l1_stage}")
     check(
@@ -554,7 +613,7 @@ def main() -> int:
     check("IDOR: other participant's submission hidden", r.status_code == 404, f"{r.status_code}")
 
     # --- 5. evaluation pipeline ----------------------------------------------
-    drain_jobs(c)
+    drain_jobs(oc, event_id, label="evaluation pipeline")
     subs = pc.get(f"{BASE}/v1/submissions").json()["submissions"]
     mine = [s for s in subs if s["id"] == receipt1["submission_id"]]
     # INT-01: participants see only "received" until results are released
@@ -621,7 +680,7 @@ def main() -> int:
         json={"submission_id": receipt1["submission_id"], "tests_passed": 1, "tests_total": 1},
     )
     check("functional test results recorded", r.status_code == 200, r.text[:200])
-    drain_jobs(c, 2.5)
+    drain_jobs(oc, event_id, label="test results recorded")
 
     # --- 8. CTF flags -----------------------------------------------------------
     flag_wrong = {"kind": "ctf_flag", "flag_code": "FLAG{not_a_flag}", "title": "flag attempt"}
@@ -638,7 +697,7 @@ def main() -> int:
         time.sleep(5)
     check("correct flag submitted", r.status_code == 202, r.text[:150])
     flag_receipt = r.json()
-    drain_jobs(c, 4.0)
+    drain_jobs(oc, event_id, label="ctf flag verification")
     # flag verification is hidden until release (INT-01); verified bonus is
     # asserted in the results breakdown after release (see ctf_bonus check)
     subs = pc.get(f"{BASE}/v1/submissions").json()["submissions"]
@@ -658,19 +717,28 @@ def main() -> int:
             rc.post(f"{STAFF_BASE}/v1/review/items/{item['review_item_id']}/claim").raise_for_status()
             rc.post(
                 f"{STAFF_BASE}/v1/review/items/{item['review_item_id']}/decision",
-                json={"decision": "accept_full", "rubric": {"accuracy": 1, "specificity": 1}},
+                json={
+                    "decision": "accept_full",
+                    "rubric": {
+                        "functionality": 1.0,
+                        "root_cause": 1.0,
+                        "code_quality": 1.0,
+                        "testing": 1.0,
+                        "evidence": 1.0,
+                    },
+                },
             ).raise_for_status()
-        drain_jobs(c, 2.0)
+        drain_jobs(oc, event_id, label="review queue clear")
     r = oc.post(
         f"{STAFF_BASE}/v1/admin/stages/{stage_id}/control", json={"action": "end", "reason": "e2e rehearsal end"}
     )
     check("stage ended", r.status_code == 200, r.text[:150])
     r = oc.post(f"{STAFF_BASE}/v1/admin/stages/{stage_id}/release", json={"action": "evaluate", "reason": "e2e"})
     check("stage evaluating", r.status_code == 200, r.text[:150])
-    drain_jobs(c, 3.0)
+    drain_jobs(oc, event_id, label="stage evaluation")
     r = oc.post(f"{STAFF_BASE}/v1/admin/stages/{stage_id}/release", json={"action": "release", "reason": "e2e"})
     check("results released", r.status_code == 200, r.text[:150])
-    drain_jobs(c, 3.0)
+    drain_jobs(oc, event_id, label="results release")
 
     res = pc.get(f"{BASE}/v1/results/{stage_id}").json()
     check("participant results released", res.get("released") is True, str(res)[:200])

@@ -27,7 +27,12 @@ from .audit import audit_write
 from .db import app_session, uuid7
 from .errors import ApiError
 from .jobs import handler
-from .level_domain import MAX_LOCATIONS, FlagIn, compute_diff_from_draft, stage_computed_diff, validate_flag
+
+# PR #67 (AUD-017/REM-050) owns the shared contract under the historical
+# underscore names in app.level_submissions; REM-002 Wave 1's extraction intent
+# (worker must not import a router module) is preserved — both importers draw
+# from this non-router domain module.
+from .level_submissions import MAX_LOCATIONS, FlagIn, _compute_diff_from_draft, _stage_computed_diff, _validate_flag
 
 # REM-021: fixed key for the singleton-scheduler pg advisory lock. Every
 # worker uses the same constant so exactly one of them holds the scheduler
@@ -133,7 +138,7 @@ def _auto_payload_for(
                         for loc in (raw.get("locations") or [])[:MAX_LOCATIONS]
                     ],
                 )
-                flags_out.append(validate_flag(session, flag, level_no, challenge_version_id, cfg))
+                flags_out.append(_validate_flag(session, flag, level_no, challenge_version_id, cfg))
             except (ApiError, ValueError, TypeError, KeyError, IndexError):
                 dropped += 1
         if dropped:
@@ -152,9 +157,9 @@ def _auto_payload_for(
             note,
         )
     # Levels 3-4: compute the diff of the saved workspace against the frozen base
-    diff = compute_diff_from_draft(session, user_id, level_no, challenge_version_id)
+    diff = _compute_diff_from_draft(session, user_id, level_no, challenge_version_id)
     if diff.strip():
-        meta = stage_computed_diff(session, member, user_id, level_no, diff)
+        meta = _stage_computed_diff(session, member, user_id, level_no, diff)
         payload = {
             "level_no": level_no,
             "kind": "level_artifact",

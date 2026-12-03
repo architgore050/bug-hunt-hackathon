@@ -8,8 +8,8 @@ The pyramid as actually implemented:
 - Pure-function unit tests for the deterministic matcher and scoring math.
 - Structural process-isolation tests (no database): participant fail-closed startup, import graph, route registries, allowlists (tests/test_process_isolation.py) plus the Wave 5 adversarial file (tests/test_adversarial_isolation.py: the evidence tool, compose/systemd manifests, the journey's 404 contract, the derived readiness item).
 - Per-role PostgreSQL grant-matrix tests (tests/test_db_role_grants.py): app_api gt-denied, gt_reader SELECT-only, gt_author write matrix — asserted against the real roles, not mocks.
-- One end-to-end journey script against the RUNNING SPLIT STACK (participant API + staff API + evaluator).
-- Frontend type-check, build (two artifacts), lint, server-rendered security regression tests, and a participant-artifact scan for staff markers.
+- End-to-end journey scripts against the RUNNING SPLIT STACK (participant API + staff API + evaluator): the legacy v1 loop and the four-level flow (`scripts/e2e_journey.py --staff-base` carries both sections and asserts the split; `scripts/four_level_journey.py` walks the four-level flow standalone with per-ticket L3/L4 scoring assertions, also split-stack aware).
+- Frontend type-check, build (two artifacts), lint, the lib-level `node --test` suites, the zero-dependency `renderToString` render-test harness under `frontend/tests/render/` (real pages/components through the app's `api()` with a mocked `fetch`: loading, error/retry, role and empty states; no jsdom or Testing Library by repo decision), server-rendered security regression tests, and a participant-artifact scan for staff markers.
 - The gt-isolation tests that assert the database boundary itself.
 
 The required workflow is `.github/workflows/ci.yml`. The advisory CodeQL workflow at `.github/workflows/codeql.yml` publishes code scanning feedback and is not a required check.
@@ -101,7 +101,15 @@ bash scripts/run_dev.sh && python scripts/e2e_journey.py   # pass --base for a r
 Automated:
 
 - `npm run lint` (oxlint, config in `.oxlintrc.json`).
-- `npm test` (Node's built-in test runner; renders the actual submission payload component through React SSR and verifies hostile markup is escaped).
+- `npm test` (Node's built-in test runner). This is the full frontend suite:
+  the lib-level suites (auth broadcast, guards, persistence, diff, workspace
+  sync/lease/conflict) plus the zero-dependency render harness in
+  `tests/render/`, which loads the real components through Vite SSR and
+  asserts their rendered states with `react-dom/server`'s `renderToString`
+  (providers, route guards, LevelWorkspace, the real Participants/Operations
+  pages; loading, error/retry, role and empty states) against a mocked fetch.
+  The submission-payload security regression (hostile markup is escaped)
+  lives in this suite as well.
 - `npm run build` (runs `tsc -b && vite build` for BOTH REM-002 artifacts: `dist/participant` and `dist/staff`).
 - `scripts/check_participant_bundle.sh`: greps the EMITTED participant bytes for staff markers (admin/review page modules, AdminShell, GT-authoring strings, `/v1/admin`, `/v1/review`, staff entry references, source maps). Fails CI on any hit; self-tested against fixture trees.
 - These are targeted rendering/boundary regression tests, not a full browser/component E2E suite.
@@ -165,9 +173,9 @@ All of these must be green before the event goes live. They map to the seeded `a
 Per-suite gates for every code change:
 
 - pytest suite.
-- e2e journey.
+- e2e journey (legacy and four-level scripts).
 - frontend build clean.
-- frontend SSR rendering regression test clean.
+- frontend `npm test` suite green (lib-level + renderToString harness).
 - oxlint clean.
 
 

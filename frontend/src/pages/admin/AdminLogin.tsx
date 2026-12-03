@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { Wordmark } from '../../components/chrome'
 import { Panel, Button, Field, ErrorBanner } from '../../ui/components'
 import { useAuth, homePathFor } from '../../lib/auth'
@@ -60,7 +60,10 @@ export default function AdminLogin() {
           </form>
         </Panel>
 
-        <p className="muted small">Forgot your password? Ask an authorized admin to issue a secure reset token, then <Link to="/admin/admins/reset">complete reset</Link>. No email infrastructure is required.</p>
+        {/* AUD-001 (PR #67): the self-service reset path was removed (its API
+            contract never existed); another authorized admin resets a locked-out
+            staff account from the step-up-protected roster operation. */}
+        <p className="muted small">Forgot your password? Another authorized administrator must reset it for you from the admin console; self-service reset is not available.</p>
         <p className="muted small">{status === 'authed' && user ? `Currently signed in as ${user.email}.` : 'Participant sign-in lives on the public site (REM-002: separate artifacts).'}</p>
       </div>
     </div>

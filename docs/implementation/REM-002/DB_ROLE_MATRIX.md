@@ -23,7 +23,7 @@ Roles are created (and passwords synced) by the bootstrap scripts from `APP_API_
 Traced from every SQL statement reachable in the worker process: the job handlers (`evaluator.py`, `evaluator_level.py`, `scoring.py`), the durable queue (`jobs.py`), the outbox dispatcher, and the FULL leader cycle (`worker.py` auto-submit scan → `auto_submit.py` + `flow.py`, fenced workspace submits → `workspace_submissions.py`, artifact materialization/lifecycle/git backfill → `artifacts.py` + `artifact_lifecycle.py`, execution dispatch → `execution/control.py` + `practice.py` + `judging.py`, advisory scan → `execution/advisory.py`).
 
 **INSERT + UPDATE (mutable worker state, 12):**
-`submissions, review_items, submission_scores, jobs, outbox_events, participant_pointers, participant_progress, artifact_manifests, execution_jobs, execution_leases, execution_capacity_state, submission_artifacts` (the L3/L4 auto-submit leader path INSERTs submission_artifacts — worker.py:156 → auto_submit.py:157 → level_domain.py:149)
+`submissions, review_items, submission_scores, jobs, outbox_events, participant_pointers, participant_progress, artifact_manifests, execution_jobs, execution_leases, execution_capacity_state, submission_artifacts` (the L3/L4 auto-submit leader path INSERTs submission_artifacts — worker.py:156 → auto_submit.py:157 → level_submissions.py `stage_computed_diff`; the module was `level_domain.py` before the #71/#67 merge unified the two identical extractions)
 
 **INSERT only (append-only, 12):**
 `score_ledger_entries, award_claims, submission_flag_results, leaderboard_snapshots, artifact_objects, artifact_materializations, execution_results, execution_provenance, execution_job_events, execution_output_index, judging_passes, judging_verdicts`

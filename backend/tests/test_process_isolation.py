@@ -565,8 +565,10 @@ _PARTICIPANT_ROUTE_INVENTORY = frozenset(
     }
 )
 
-# Committed STAFF route inventory (REM-002 Wave 4; 102 signatures in
-# development mode). Same contract on the staff side: any change to the staff
+# Committed STAFF route inventory (REM-002 Wave 4; 103 signatures in
+# development mode — PR #67's reviewer claim-release flow added
+# POST /v1/review/items/{item_id}/release at the #71/#67 merge). Same
+# contract on the staff side: any change to the staff
 # surface (a new admin/review/GT-authoring route, a moved testing route)
 # must consciously update this set in the same PR.
 _STAFF_ROUTE_INVENTORY = frozenset(
@@ -669,6 +671,7 @@ _STAFF_ROUTE_INVENTORY = frozenset(
         ("POST", "/v1/me/acceptances"),
         ("POST", "/v1/review/items/{item_id}/claim"),
         ("POST", "/v1/review/items/{item_id}/decision"),
+        ("POST", "/v1/review/items/{item_id}/release"),
         ("POST", "/v1/testing/compaction"),
         ("POST", "/v1/testing/faults"),
         ("POST", "/v1/testing/lease"),

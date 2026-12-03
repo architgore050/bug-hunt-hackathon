@@ -9,7 +9,7 @@ import AdminDashboard from './pages/admin/Dashboard'
 import AdminChallenges from './pages/admin/Challenges'
 import { AdminShell } from './admin/AdminShell'
 import AdminOverview from './pages/admin/Overview'
-import AdminParticipantsTeams from './pages/admin/ParticipantsTeams'
+import AdminParticipants from './pages/admin/Participants'
 import AdminEvaluations from './pages/admin/Evaluations'
 import AdminScoreboard from './pages/admin/Scoreboard'
 import AdminMalpractice from './pages/admin/Malpractice'
@@ -20,7 +20,6 @@ import AdminNotificationCentre from './pages/admin/NotificationCentre'
 import AdminGroundTruthBugs from './pages/admin/GroundTruthBugs'
 import AdminGroundTruthFlags from './pages/admin/GroundTruthFlags'
 import AdminLogin from './pages/admin/AdminLogin'
-import AdminPasswordReset from './pages/admin/AdminPasswordReset'
 
 // REM-002 Wave 4 (spec §4.8): the STAFF artifact (admin.html entry,
 // dist/staff). Admin + reviewer surfaces only; this module and everything
@@ -50,11 +49,10 @@ export default function StaffApp() {
         }
       />
 
-      {/* Admin authentication: single shared admin login entry point */}
+      {/* Staff authentication: single shared staff login entry point. Password
+          resets have no self-service page: an authorized admin resets another
+          admin from the step-up-protected roster operation (AUD-001, PR #67). */}
       <Route path="/admin/login" element={<AdminLogin />} />
-
-      {/* Password reset works without email and without an existing session */}
-      <Route path="/admin/admins/reset" element={<AdminPasswordReset />} />
 
       {/* Organizer / admin console with persistent sidebar */}
       <Route
@@ -68,7 +66,7 @@ export default function StaffApp() {
         }
       >
         <Route index element={<AdminOverview />} />
-        <Route path="participants" element={<AdminParticipantsTeams />} />
+        <Route path="participants" element={<AdminParticipants />} />
         <Route path="evaluations" element={<AdminEvaluations />} />
         <Route path="scoreboard" element={<AdminScoreboard />} />
         <Route path="malpractice" element={<AdminMalpractice />} />
