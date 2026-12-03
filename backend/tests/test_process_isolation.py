@@ -414,7 +414,8 @@ def test_gt_authoring_isolated_from_participant_and_admin_modules():
     """REM-002 Wave 2: ``app/routers/admin_gt.py`` is GT authoring's only home.
 
     (a) No backend module may import ``app.routers.admin_gt`` except the staff
-        app factory and the transitional combined shim (deleted in Wave 4) —
+        app factory (the transitional combined shim was DELETED in Wave 4;
+        re-introducing a combined importer must fail this test) —
         in particular the mixed admin router (``app/routers/admin.py``) must
         NOT regain GT capability by importing it.
     (b) The participant app's import graph has no path to GT authoring:
@@ -422,8 +423,7 @@ def test_gt_authoring_isolated_from_participant_and_admin_modules():
         reaches neither ``app/routers/admin_gt.py`` nor ``app/gt_authoring.py``.
     """
     allowed_importers = {
-        "app/staff_app.py",  # the staff app factory (STAFF_ROUTERS mount)
-        "app/main.py",  # transitional combined shim — deleted in Wave 4
+        "app/staff_app.py",  # the staff app factory (STAFF_ROUTERS mount) — the ONLY allowed importer post-Wave 4
     }
     scanned = sorted(str(p.relative_to(BACKEND)) for p in BACKEND.rglob("*.py") if "__pycache__" not in p.parts)
     files = [p for p in scanned if p.startswith("app/") or "/" not in p]
@@ -440,7 +440,7 @@ def test_gt_authoring_isolated_from_participant_and_admin_modules():
         "the mixed admin router must NOT import admin_gt (GT capability stays in admin_gt.py)"
     )
     unexpected = sorted(set(importers) - allowed_importers)
-    assert not unexpected, f"app.routers.admin_gt imported outside the staff factory/shim: {unexpected}"
+    assert not unexpected, f"app.routers.admin_gt imported outside the staff app factory: {unexpected}"
     assert "app/staff_app.py" in importers, "the staff app factory must mount admin_gt"
 
     reachable = _local_import_graph("app/participant_app.py")
@@ -449,7 +449,8 @@ def test_gt_authoring_isolated_from_participant_and_admin_modules():
     assert not leaked, f"participant import graph reaches GT authoring modules: {leaked}"
 
 
-# --- composite integrity: participant + staff == combined shim --------------------
+# --- route inventory (Wave 4: the combined shim is deleted; the split apps ---
+# --- are pinned by committed inventories) --------------------------------------
 
 
 def _route_signatures(app) -> set[tuple[str, str]]:
@@ -457,24 +458,322 @@ def _route_signatures(app) -> set[tuple[str, str]]:
     return set(config.iter_route_signatures(app))
 
 
-def test_composite_apps_cover_the_combined_shim_routes():
-    """The participant + staff route sets must equal the transitional shim's.
+# FastAPI registers its documentation routes only in development (docs_url /
+# openapi_url are None in other environments). They are framework chrome, not
+# app surface: the committed inventories below include them (tests run with
+# ENVIRONMENT=development), and the comparison drops them if the app under
+# test was built in a non-development environment.
+_FRAMEWORK_DOC_ROUTES = frozenset(
+    {
+        ("GET", "/docs"),
+        ("GET", "/docs/oauth2-redirect"),
+        ("GET", "/redoc"),
+        ("GET", "/v1/docs"),
+        ("GET", "/v1/openapi.json"),
+        ("HEAD", "/docs/oauth2-redirect"),
+        ("HEAD", "/redoc"),
+        ("HEAD", "/v1/docs"),
+        ("HEAD", "/v1/openapi.json"),
+    }
+)
 
-    Keeps the gateway-simulating composite test client honest: any route the
-    legacy entrypoint serves must exist on exactly one of the split apps, so
-    no capability silently disappears (or appears twice with drift) in the
-    Wave 1/2 router moves.
+# Committed PARTICIPANT route inventory (REM-002 Wave 4; 78 signatures in
+# development mode). Exact equality is asserted: adding, moving or removing
+# ANY route on the public participant surface requires updating this set in
+# the same PR — the participant mount list is frozen (WAVE_PLAN §3.4) and
+# changes need lead review plus a matching update here.
+_PARTICIPANT_ROUTE_INVENTORY = frozenset(
+    {
+        ("DELETE", "/v1/me/sessions/{session_id}"),
+        ("DELETE", "/v1/uploads/{artifact_id}"),
+        ("GET", "/"),
+        ("GET", "/docs/oauth2-redirect"),
+        ("GET", "/health"),
+        ("GET", "/readyz"),
+        ("GET", "/redoc"),
+        ("GET", "/v1/announcements"),
+        ("GET", "/v1/assignments"),
+        ("GET", "/v1/challenges/{challenge_id}/files/content"),
+        ("GET", "/v1/challenges/{challenge_id}/search"),
+        ("GET", "/v1/config"),
+        ("GET", "/v1/docs"),
+        ("GET", "/v1/drafts/{challenge_id}"),
+        ("GET", "/v1/execution/challenges/{challenge_version_id}/commands"),
+        ("GET", "/v1/execution/practice/{job_id}"),
+        ("GET", "/v1/leaderboard/{stage_id}"),
+        ("GET", "/v1/levels"),
+        ("GET", "/v1/levels/{level_no}/content"),
+        ("GET", "/v1/levels/{level_no}/draft"),
+        ("GET", "/v1/levels/{level_no}/gate"),
+        ("GET", "/v1/levels/{level_no}/workspace"),
+        ("GET", "/v1/me"),
+        ("GET", "/v1/me/sessions"),
+        ("GET", "/v1/openapi.json"),
+        ("GET", "/v1/progress"),
+        ("GET", "/v1/public/event"),
+        ("GET", "/v1/public/rules"),
+        ("GET", "/v1/repo/files/{path:path}"),
+        ("GET", "/v1/repo/tree"),
+        ("GET", "/v1/results/{stage_id}"),
+        ("GET", "/v1/runs/{run_id}"),
+        ("GET", "/v1/state"),
+        ("GET", "/v1/submissions"),
+        ("GET", "/v1/submissions/{submission_id}"),
+        ("GET", "/v1/team"),
+        ("GET", "/v1/team/score"),
+        ("GET", "/v1/time"),
+        ("GET", "/v1/uploads"),
+        ("GET", "/v1/uploads/{artifact_id}"),
+        ("GET", "/v1/workspaces"),
+        ("GET", "/v1/workspaces/{workspace_id}/document"),
+        ("GET", "/v1/workspaces/{workspace_id}/revisions"),
+        ("GET", "/v1/workspaces/{workspace_id}/revisions/current"),
+        ("GET", "/v1/workspaces/{workspace_id}/state"),
+        ("HEAD", "/docs/oauth2-redirect"),
+        ("HEAD", "/redoc"),
+        ("HEAD", "/v1/docs"),
+        ("HEAD", "/v1/openapi.json"),
+        ("PATCH", "/v1/workspaces/{workspace_id}/changes"),
+        ("POST", "/v1/auth/login"),
+        ("POST", "/v1/auth/logout"),
+        ("POST", "/v1/auth/refresh"),
+        ("POST", "/v1/auth/register"),
+        ("POST", "/v1/auth/step-up"),
+        ("POST", "/v1/execution/practice"),
+        ("POST", "/v1/execution/practice/{job_id}/cancel"),
+        ("POST", "/v1/execution/sessions"),
+        ("POST", "/v1/execution/sessions/lease"),
+        ("POST", "/v1/execution/submissions/{submission_id}/official-run-signature"),
+        ("POST", "/v1/levels/{level_no}/recover"),
+        ("POST", "/v1/levels/{level_no}/submit"),
+        ("POST", "/v1/levels/{level_no}/tests/run"),
+        ("POST", "/v1/malpractice/events"),
+        ("POST", "/v1/me/acceptances"),
+        ("POST", "/v1/runs"),
+        ("POST", "/v1/submissions"),
+        ("POST", "/v1/submissions/{submission_id}/dispute"),
+        ("POST", "/v1/team/repo-lock"),
+        ("POST", "/v1/uploads"),
+        ("POST", "/v1/workspaces/lease"),
+        ("POST", "/v1/workspaces/{team_ref}/join"),
+        ("POST", "/v1/workspaces/{workspace_id}/lease/renew"),
+        ("POST", "/v1/workspaces/{workspace_id}/resolve-conflict"),
+        ("POST", "/v1/workspaces/{workspace_id}/submit"),
+        ("PUT", "/v1/drafts/{challenge_id}"),
+        ("PUT", "/v1/levels/{level_no}/draft"),
+        ("WS", "/workspaces/{workspace_id}/notify"),
+    }
+)
+
+# Committed STAFF route inventory (REM-002 Wave 4; 102 signatures in
+# development mode). Same contract on the staff side: any change to the staff
+# surface (a new admin/review/GT-authoring route, a moved testing route)
+# must consciously update this set in the same PR.
+_STAFF_ROUTE_INVENTORY = frozenset(
+    {
+        ("DELETE", "/v1/admin/events/{event_id}/participants/{user_id}"),
+        ("DELETE", "/v1/me/sessions/{session_id}"),
+        ("GET", "/"),
+        ("GET", "/docs/oauth2-redirect"),
+        ("GET", "/health"),
+        ("GET", "/readyz"),
+        ("GET", "/redoc"),
+        ("GET", "/v1/admin/audit"),
+        ("GET", "/v1/admin/audit/verify"),
+        ("GET", "/v1/admin/challenges/{challenge_id}/ground-truth/flags"),
+        ("GET", "/v1/admin/disputes"),
+        ("GET", "/v1/admin/events"),
+        ("GET", "/v1/admin/events/{event_id}/challenges"),
+        ("GET", "/v1/admin/events/{event_id}/config/revisions"),
+        ("GET", "/v1/admin/events/{event_id}/export/{kind}"),
+        ("GET", "/v1/admin/events/{event_id}/incidents"),
+        ("GET", "/v1/admin/events/{event_id}/live"),
+        ("GET", "/v1/admin/events/{event_id}/participants"),
+        ("GET", "/v1/admin/events/{event_id}/progress"),
+        ("GET", "/v1/admin/events/{event_id}/readiness"),
+        ("GET", "/v1/admin/events/{event_id}/teams"),
+        ("GET", "/v1/admin/execution/challenges/{challenge_version_id}/commands"),
+        ("GET", "/v1/admin/execution/health"),
+        ("GET", "/v1/admin/execution/submissions/{submission_id}/passes"),
+        ("GET", "/v1/admin/execution/toolchains"),
+        ("GET", "/v1/admin/incidents/{incident_id}"),
+        ("GET", "/v1/admin/malpractice/event-types"),
+        ("GET", "/v1/admin/system/health"),
+        ("GET", "/v1/admin/workspaces"),
+        ("GET", "/v1/docs"),
+        ("GET", "/v1/leaderboard/{stage_id}"),
+        ("GET", "/v1/me"),
+        ("GET", "/v1/me/sessions"),
+        ("GET", "/v1/openapi.json"),
+        ("GET", "/v1/ops/flags"),
+        ("GET", "/v1/results/{stage_id}"),
+        ("GET", "/v1/review/items/{item_id}"),
+        ("GET", "/v1/review/queue"),
+        ("GET", "/v1/testing/append-counts"),
+        ("GET", "/v1/testing/compaction/status"),
+        ("GET", "/v1/testing/health"),
+        ("GET", "/v1/testing/official-jobs"),
+        ("GET", "/v1/testing/queue-state"),
+        ("HEAD", "/docs/oauth2-redirect"),
+        ("HEAD", "/redoc"),
+        ("HEAD", "/v1/docs"),
+        ("HEAD", "/v1/openapi.json"),
+        ("PATCH", "/v1/admin/challenges/{challenge_id}/ground-truth/flags/{flag_id}"),
+        ("PATCH", "/v1/admin/events/{event_id}/participants/{user_id}/team"),
+        ("PATCH", "/v1/admin/incidents/{incident_id}/status"),
+        ("POST", "/v1/admin/adjustments"),
+        ("POST", "/v1/admin/challenges/{challenge_id}/files"),
+        ("POST", "/v1/admin/challenges/{challenge_id}/freeze"),
+        ("POST", "/v1/admin/challenges/{challenge_id}/ground-truth/bugs"),
+        ("POST", "/v1/admin/challenges/{challenge_id}/ground-truth/flags"),
+        ("POST", "/v1/admin/challenges/{challenge_id}/ground-truth/test-results"),
+        ("POST", "/v1/admin/challenges/{challenge_id}/publish"),
+        ("POST", "/v1/admin/disputes/{dispute_id}/resolve"),
+        ("POST", "/v1/admin/events"),
+        ("POST", "/v1/admin/events/{event_id}/announcements"),
+        ("POST", "/v1/admin/events/{event_id}/challenges"),
+        ("POST", "/v1/admin/events/{event_id}/config"),
+        ("POST", "/v1/admin/events/{event_id}/levels/bootstrap"),
+        ("POST", "/v1/admin/events/{event_id}/participants"),
+        ("POST", "/v1/admin/events/{event_id}/readiness/{key}"),
+        ("POST", "/v1/admin/events/{event_id}/repo-options"),
+        ("POST", "/v1/admin/events/{event_id}/stages"),
+        ("POST", "/v1/admin/events/{event_id}/status"),
+        ("POST", "/v1/admin/events/{event_id}/teams"),
+        ("POST", "/v1/admin/events/{event_id}/time-adjustment"),
+        ("POST", "/v1/admin/execution/challenges/{challenge_version_id}/commands"),
+        ("POST", "/v1/admin/execution/fallback/heartbeat"),
+        ("POST", "/v1/admin/execution/jobs/{job_id}/requeue"),
+        ("POST", "/v1/admin/execution/toolchains/{toolchain_profile_id}"),
+        ("POST", "/v1/admin/execution/toolchains/{toolchain_profile_id}/status"),
+        ("POST", "/v1/admin/incidents/{incident_id}/notes"),
+        ("POST", "/v1/admin/incidents/{incident_id}/penalty"),
+        ("POST", "/v1/admin/incidents/{incident_id}/warning"),
+        ("POST", "/v1/admin/integrity/scan"),
+        ("POST", "/v1/admin/jobs/auto-submit"),
+        ("POST", "/v1/admin/jobs/{job_id}/requeue"),
+        ("POST", "/v1/admin/ops/flags/{name}"),
+        ("POST", "/v1/admin/stages/{stage_id}/control"),
+        ("POST", "/v1/admin/stages/{stage_id}/release"),
+        ("POST", "/v1/admin/submissions/{submission_id}/rescore"),
+        ("POST", "/v1/admin/teams/{team_id}/repo-lock"),
+        ("POST", "/v1/admin/users/{user_id}/password-reset"),
+        ("POST", "/v1/admin/workspaces/{workspace_id}/compact"),
+        ("POST", "/v1/admin/workspaces/{workspace_id}/revoke"),
+        ("POST", "/v1/auth/login"),
+        ("POST", "/v1/auth/logout"),
+        ("POST", "/v1/auth/refresh"),
+        ("POST", "/v1/auth/register"),
+        ("POST", "/v1/auth/step-up"),
+        ("POST", "/v1/execution/jobs/{job_id}/cancel"),
+        ("POST", "/v1/me/acceptances"),
+        ("POST", "/v1/review/items/{item_id}/claim"),
+        ("POST", "/v1/review/items/{item_id}/decision"),
+        ("POST", "/v1/testing/compaction"),
+        ("POST", "/v1/testing/faults"),
+        ("POST", "/v1/testing/lease"),
+        ("POST", "/v1/testing/revoke-membership"),
+    }
+)
+
+# Routes intentionally mounted on BOTH apps (WAVE_PLAN §4.2 decision 8: staff
+# log in and refresh on their own origin — no cross-origin cookies; the
+# leaderboard staff branch is server-side JWT role, no GT). Anything else
+# appearing on both surfaces is drift and fails the test.
+_DUAL_MOUNT_ALLOWED_PREFIXES = (
+    "/v1/auth/",  # login/logout/refresh/register/step-up on both origins
+    "/v1/me",  # shared account surface (profile, sessions, acceptances)
+    "/v1/leaderboard/",  # role-branched server-side, no GT access
+    "/v1/results/",
+    "/health",
+    "/readyz",
+    "/",
+    "/docs",
+    "/redoc",
+)
+
+
+def _expected_routes(inventory: frozenset) -> set[tuple[str, str]]:
+    expected = set(inventory)
+    if config.settings.environment != "development":
+        expected -= _FRAMEWORK_DOC_ROUTES
+    return expected
+
+
+def _inventory_violations(actual: set, expected: set) -> list[str]:
+    added = sorted(actual - expected)
+    removed = sorted(expected - actual)
+    problems = []
+    if added:
+        problems.append(f"routes registered but NOT in the committed inventory: {added}")
+    if removed:
+        problems.append(f"routes in the committed inventory but no longer registered: {removed}")
+    return problems
+
+
+def test_participant_route_inventory_matches_committed_set():
+    """The participant app's route set equals the committed inventory exactly.
+
+    Replaces the Wave 1 shim-equality test (the combined ``app.main`` was
+    deleted in Wave 4, so there is no combined app to diff against): with the
+    split now the only deployment shape, the regression guard is a pinned
+    inventory — nothing appears on or disappears from the public participant
+    surface without a conscious, lead-reviewed edit to the committed set.
     """
-    import app.main as main_module
-    import app.participant_app as participant_module
-    import app.staff_app as staff_module
+    import app.participant_app as pa
 
-    shim = _route_signatures(main_module.app)
-    split = _route_signatures(participant_module.app) | _route_signatures(staff_module.app)
-    missing_on_split = sorted(shim - split)
-    extra_on_split = sorted(split - shim)
-    assert not missing_on_split, f"routes on the combined shim missing from participant+staff: {missing_on_split}"
-    assert not extra_on_split, f"routes on participant+staff missing from the combined shim: {extra_on_split}"
+    actual = _route_signatures(pa.app)
+    expected = _expected_routes(_PARTICIPANT_ROUTE_INVENTORY)
+    problems = _inventory_violations(actual, expected)
+    assert not problems, "participant route inventory drifted (update the committed set in this file):\n" + "\n".join(
+        problems
+    )
+    assert len(actual) == len(_PARTICIPANT_ROUTE_INVENTORY), (
+        f"participant route count changed: committed {len(_PARTICIPANT_ROUTE_INVENTORY)} (development mode), "
+        f"actual {len(actual)}"
+    )
+
+
+def test_staff_route_inventory_matches_committed_set():
+    """The staff app's route set equals the committed inventory exactly.
+
+    Mirrors the participant inventory test on the staff side: the staff route
+    table (explicit, per WAVE_PLAN amendment 1 — including /v1/testing/* and
+    POST /v1/execution/jobs/{job_id}/cancel) is pinned; a new admin/review/
+    GT-authoring route must update the committed set in the same PR.
+    """
+    import app.staff_app as sa
+
+    actual = _route_signatures(sa.app)
+    expected = _expected_routes(_STAFF_ROUTE_INVENTORY)
+    problems = _inventory_violations(actual, expected)
+    assert not problems, "staff route inventory drifted (update the committed set in this file):\n" + "\n".join(
+        problems
+    )
+    assert len(actual) == len(_STAFF_ROUTE_INVENTORY), (
+        f"staff route count changed: committed {len(_STAFF_ROUTE_INVENTORY)} (development mode), actual {len(actual)}"
+    )
+
+
+def test_dual_mounted_routes_are_the_intentional_shared_set():
+    """Only the agreed shared families may exist on BOTH apps (WAVE_PLAN §4.2).
+
+    The two inventories must be disjoint except for the deliberately
+    dual-mounted routes (auth, /v1/me*, leaderboard, results, and the
+    framework/health endpoints). A staff route leaking onto the participant
+    app (or a participant route copied onto the staff app) is drift even when
+    each inventory individually matches some committed set.
+    """
+    shared = _PARTICIPANT_ROUTE_INVENTORY & _STAFF_ROUTE_INVENTORY
+    drifted = sorted(
+        f"{method} {path}"
+        for method, path in shared
+        if not any(path == prefix.rstrip("/") or path.startswith(prefix) for prefix in _DUAL_MOUNT_ALLOWED_PREFIXES)
+    )
+    assert not drifted, (
+        "routes mounted on BOTH apps outside the agreed dual-mount families "
+        f"(auth, me, leaderboard, results, framework/health): {drifted}"
+    )
 
 
 def test_staff_app_registers_staff_endpoints_without_gt():
@@ -498,7 +797,8 @@ def test_participant_app_boots_in_production_config():
     production while validate_participant_startup forbids that variable in
     every environment — the isolated participant app could never boot in
     production while the GT-holding combined shim could. The acknowledgment
-    now applies to the combined shim only.
+    applied to that shim only until Wave 4 deleted it; no live gate requires
+    the variable anymore (see test_evaluator_split_acknowledgment_is_dead_code).
     """
     code = "\n".join(
         [
@@ -538,22 +838,55 @@ def test_participant_app_boots_in_production_config():
     assert "participant production boot OK" in proc.stdout
 
 
-def test_evaluator_split_acknowledgment_is_shim_only():
-    """W1-R1-a/b MAJOR-1: validate_production_config must NOT contain the
-    EVALUATOR_SPLIT requirement (participant/staff factories call it); only
-    validate_combined_app_production_config (the transitional shim) does."""
+def test_evaluator_split_acknowledgment_is_dead_code():
+    """Wave 4: the EVALUATOR_SPLIT acknowledgment is dead — nothing live reads it.
+
+    W1-R1-a/b MAJOR-1 kept the acknowledgment gate alive on the transitional
+    combined shim; Wave 4 deleted the shim, so the gate must now be unreachable
+    from every deployment entrypoint. validate_production_config (the gate
+    both split factories call) must not require it, app/main.py must stay
+    deleted, and no entrypoint module may reference the variable or the
+    orphaned combined gate (only config.py — removal scheduled with Wave 5's
+    legacy cleanup — and its direct tests may still name it).
+    """
     import inspect
 
     src = inspect.getsource(config.validate_production_config)
     assert 'os.environ.get("EVALUATOR_SPLIT"' not in src, (
         "participant/staff production gate must not require the acknowledgment"
     )
-    combined_src = inspect.getsource(config.validate_combined_app_production_config)
-    assert 'os.environ.get("EVALUATOR_SPLIT"' in combined_src, (
-        "the combined shim gate must keep the acknowledgment until Wave 4"
+    # The combined shim stays deleted: a re-created app/main.py would be a
+    # combined GT-holding entrypoint again.
+    assert not (BACKEND / "app" / "main.py").exists(), (
+        "backend/app/main.py exists again: the transitional combined shim was deleted in Wave 4 "
+        "and must not return (the split factories are the only entrypoints)"
     )
-    # And the two gates diverge exactly as designed: combined = participant gate + ack.
-    assert config.validate_combined_app_production_config.__doc__ is not None
+    # No live entrypoint may wire the legacy acknowledgment gate (or read the
+    # variable) back in. seed.py is exempt from the blunt string check only:
+    # its gt_process_split readiness item's DESCRIPTION names the retired
+    # acknowledgment ("boots without the EVALUATOR_SPLIT acknowledgment") —
+    # descriptive text, not a config read; the functional checks still apply.
+    entrypoints = (
+        "app/participant_app.py",
+        "app/staff_app.py",
+        "worker.py",
+        "evaluator_worker.py",
+        "seed.py",
+    )
+    for rel in entrypoints:
+        source = (BACKEND / rel).read_text()
+        assert "validate_combined_app_production_config" not in source, (
+            f"{rel} wires the legacy combined-app production gate: that gate died with the app.main shim in Wave 4"
+        )
+        assert 'os.environ.get("EVALUATOR_SPLIT"' not in source, (
+            f"{rel} reads the EVALUATOR_SPLIT environment variable: the acknowledgment "
+            "is retired (Wave 4); the participant app forbids the variable outright"
+        )
+        if rel != "seed.py":
+            assert "EVALUATOR_SPLIT" not in source, (
+                f"{rel} references EVALUATOR_SPLIT: the acknowledgment is retired (Wave 4); "
+                "the participant app forbids the variable and no other entrypoint may read it"
+            )
 
 
 def test_route_scan_detects_mounted_subapplication():
@@ -593,11 +926,12 @@ def test_route_scan_detects_mounted_subapplication():
     assert config.iter_nonstandard_route_objects(pa_module.app) == []
 
 
-def test_combined_shim_refuses_dev_gt_credential_in_production(monkeypatch):
-    """W1-R2-a MAJOR-1: the transitional combined shim must keep the
-    pre-split production sentinel — it inits the GT engine via
-    init_staff_gt_engine, which now performs the DSN validation, so a
-    production boot with the dev GT credential is refused."""
+def test_staff_gt_engine_wiring_refuses_dev_credential_in_production(monkeypatch):
+    """W1-R2-a MAJOR-1 (post-Wave 4 form): init_staff_gt_engine — the single
+    GT wiring point every staff-process caller goes through — performs the
+    DSN sentinel validation, so a production boot with the dev GT credential
+    is refused. (The transitional combined shim was the second caller until
+    Wave 4 deleted it; the guarantee now rests on the staff app alone.)"""
     from app.config import validate_gt_dsn_for_production
     from app.staff_app import init_staff_gt_engine
 

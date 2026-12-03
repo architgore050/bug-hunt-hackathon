@@ -301,10 +301,23 @@ jobs:
         run: |
           cd backend
           python -m pytest tests/test_process_isolation.py -q --timeout=120
+      # REM-002 Wave 4: compose manifest assertion — the split stack must be
+      # wired in the manifest itself (api = participant app with no GT env,
+      # staff-api with no published port, EVALUATOR_SPLIT dead).
+      # scripts/check_no_evaluator_split.sh --compose-check parses
+      # `docker compose config` output (YAML assertions; no containers run).
+      - name: Compose manifest assertion (REM-002 split stack)
+        run: bash scripts/check_no_evaluator_split.sh --compose-check
 
   # ------------------------------------------------------------- backend e2e ---
+  # REM-002 Wave 4: the e2e journey runs against the SPLIT stack — the
+  # participant API on :8100 (app_api, no GT env), the staff/admin API on
+  # :8101 (admin_api + gt_author) and the evaluator worker
+  # (evaluator_app + gt_reader), mirroring the production process model.
+  # scripts/e2e_journey.py --staff-base routes organizer/admin/reviewer
+  # steps to :8101 and asserts staff paths 404 on the participant base.
   backend-e2e:
-    name: Backend e2e journey (46 checks against the live stack)
+    name: Backend e2e journey (split stack, participant + staff + evaluator)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
@@ -324,11 +337,15 @@ jobs:
     env:
       CI_DB: bughunt
       PGPORT: 5433
+      # Seed/operator defaults. The three runtime processes below each get
+      # their OWN role DSN inline (app_api / admin_api+gt_author /
+      # evaluator_app+gt_reader); DATABASE_URL_GT is deliberately NOT set at
+      # job level — seed derives the gt_author DSN itself, and the
+      # participant process must never see a GT variable (fail-closed boot).
       DATABASE_URL_APP: postgresql+psycopg://app_api:app_api_dev@127.0.0.1:5433/bughunt
-      DATABASE_URL_GT: postgresql+psycopg://gt_admin:gt_admin_dev@127.0.0.1:5433/bughunt
       # F-D-06/07 (DB-5): seed.py --reset runs its TRUNCATE statements on the
       # privileged owner connection (pgadmin, trust auth in the service
-      # container); the app_api runtime role no longer holds TRUNCATE.
+      # container); no runtime role holds TRUNCATE.
       DATABASE_URL_ADMIN: postgresql+psycopg://pgadmin@127.0.0.1:5433/bughunt
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (actions/checkout)
@@ -367,27 +384,55 @@ jobs:
         run: |
           cd backend
           python seed.py --reset
-      - name: Start API and worker
+      - name: Start the split stack (participant :8100, staff :8101, evaluator worker)
         run: |
           cd backend
-          python -m uvicorn app.main:app --host 127.0.0.1 --port 8100 > /tmp/api.log 2>&1 &
-          python worker.py > /tmp/worker.log 2>&1 &
-      - name: Wait for API health
+          # Participant API — its startup validation fails closed if ANY GT/
+          # admin env name reaches it, so those are stripped (env -u) exactly
+          # like scripts/run_dev.sh does.
+          nohup env -u DATABASE_URL_GT -u DATABASE_URL_ADMIN \
+            DATABASE_URL_APP="postgresql+psycopg://app_api:app_api_dev@127.0.0.1:5433/bughunt" \
+            python -m uvicorn app.participant_app:app --host 127.0.0.1 --port 8100 > /tmp/participant-api.log 2>&1 &
+          # Staff/admin API — app side on admin_api, GT authoring on gt_author
+          # (REM-002 Wave 3 role matrix; passwords are the ci_bootstrap_db.sh
+          # dev defaults, re-synced from the *_PASSWORD envs when set).
+          nohup env -u DATABASE_URL_ADMIN \
+            DATABASE_URL_APP="postgresql+psycopg://admin_api:admin_api_dev@127.0.0.1:5433/bughunt" \
+            DATABASE_URL_GT="postgresql+psycopg://gt_author:gt_author_dev@127.0.0.1:5433/bughunt" \
+            python -m uvicorn app.staff_app:app --host 127.0.0.1 --port 8101 > /tmp/staff-api.log 2>&1 &
+          # Evaluator worker — app side on evaluator_app, GT read-only on
+          # gt_reader (identity pinning refuses any other pair).
+          nohup env -u DATABASE_URL_ADMIN \
+            DATABASE_URL_APP="postgresql+psycopg://evaluator_app:evaluator_app_dev@127.0.0.1:5433/bughunt" \
+            DATABASE_URL_GT="postgresql+psycopg://gt_reader:gt_reader_dev@127.0.0.1:5433/bughunt" \
+            python evaluator_worker.py > /tmp/worker.log 2>&1 &
+      - name: Wait for API health (both origins)
         run: |
-          for i in $(seq 1 30); do
-            curl -f http://127.0.0.1:8100/health >/dev/null 2>&1 && exit 0
-            sleep 1
-          done
-          echo "API did not become healthy" >&2
-          tail -n 50 /tmp/api.log
-          exit 1
+          wait_for() {
+            local port="$1" log="$2"
+            for i in $(seq 1 30); do
+              curl -f "http://127.0.0.1:$port/health" >/dev/null 2>&1 && return 0
+              sleep 1
+            done
+            echo "API on port $port did not become healthy" >&2
+            tail -n 50 "$log" >&2
+            exit 1
+          }
+          wait_for 8100 /tmp/participant-api.log
+          wait_for 8101 /tmp/staff-api.log
       - name: Run e2e journey (exits nonzero on any failure, see docstring in scripts/e2e_journey.py)
-        run: python scripts/e2e_journey.py
+        run: python scripts/e2e_journey.py --base http://127.0.0.1:8100 --staff-base http://127.0.0.1:8101
         # the journey script itself exits nonzero on failure
 
   # ---------------------------------------------------------- frontend ----
+  # REM-002 Wave 4: TWO artifacts are built (dist/participant from
+  # index.html + dist/staff from admin.html). The participant artifact scan
+  # (scripts/check_participant_bundle.sh) greps the EMITTED BYTES for staff
+  # markers — admin/reviewer pages, AdminShell, GT strings, /v1/review,
+  # /v1/admin (unless allowlisted in the script), staff entry references and
+  # source maps — so the public bundle provably contains no staff surface.
   frontend-quality:
-    name: Frontend quality (audit, build, placeholder gate)
+    name: Frontend quality (audit, both builds, participant artifact scan)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -407,9 +452,11 @@ jobs:
       - name: Frontend rendering regression tests
         run: npm test
         working-directory: frontend
-      - name: Build frontend (tsc -b && vite build)
+      - name: Build frontend (tsc -b + participant and staff artifacts)
         run: npm run build
         working-directory: frontend
+      - name: Participant artifact scan (REM-002 section 4.8)
+        run: bash scripts/check_participant_bundle.sh
 
   # ------------------------------------------------ challenge option B tests ---
   # The clean FastAPI tree has its own pytest suite, next to the Option A

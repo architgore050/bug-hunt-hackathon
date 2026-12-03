@@ -25,17 +25,24 @@ cd backend && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 # 5. seed the Fall Back preset (dev-only credentials printed at the end)
 cd backend && .venv/bin/python seed.py --reset && cd ..
 
-# 6. run the API + worker (one script, ports and logs per run_dev.sh)
-scripts/run_dev.sh          # API on 127.0.0.1:8100; worker via backend/worker.py; logs in logs/
-# equivalent manual start: cd backend && .venv/bin/python -m uvicorn app.main:app --port 8100 &
-#                          cd backend && .venv/bin/python worker.py &
+# 6. run the three runtime processes (one script; ports, identities and logs per run_dev.sh)
+scripts/run_dev.sh          # participant API :8100 (app_api, GT-free); staff/admin API :8101
+                            # (admin_api + gt_author); evaluator_worker.py (evaluator_app + gt_reader); logs in logs/
+# equivalent manual starts, from backend/:
+#   env -u DATABASE_URL_GT -u DATABASE_URL_ADMIN .venv/bin/python -m uvicorn app.participant_app:app --port 8100 &
+#   DATABASE_URL_APP=postgresql+psycopg://admin_api:admin_api_dev@127.0.0.1:5434/bughunt \
+#     DATABASE_URL_GT=postgresql+psycopg://gt_author:gt_author_dev@127.0.0.1:5434/bughunt \
+#     .venv/bin/python -m uvicorn app.staff_app:app --port 8101 &
+#   DATABASE_URL_APP=postgresql+psycopg://evaluator_app:evaluator_app_dev@127.0.0.1:5434/bughunt \
+#     DATABASE_URL_GT=postgresql+psycopg://gt_reader:gt_reader_dev@127.0.0.1:5434/bughunt \
+#     .venv/bin/python evaluator_worker.py &
 
 # 7. run the frontend
 cd frontend && npm ci && npm run dev   # Vite on http://localhost:5173
 
-# 8. prove the stack: backend tests + E2E journey
+# 8. prove the stack: backend tests + E2E journey (split stack)
 cd backend && .venv/bin/python -m pytest tests/ -q
-.venv/bin/python ../scripts/e2e_journey.py
+.venv/bin/python ../scripts/e2e_journey.py --base http://127.0.0.1:8100 --staff-base http://127.0.0.1:8101
 ```
 
 Login with a seeded organizer account to reach admin views; seeded participant accounts exercise the participant loop.

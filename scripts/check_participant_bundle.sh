@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# Participant artifact scan (REM-002 Wave 4; spec §4.8 "Frontend artifacts
+# are split" + §9 "Frontend artifact scan"; WAVE_PLAN W4-E; PLAN_REVIEW M4).
+#
+# The PUBLIC participant artifact (frontend/dist/participant, built by
+# `vite build` from index.html → src/main.tsx → src/ParticipantApp.tsx) must
+# not contain admin/reviewer route modules, screens, source maps or
+# GT-authoring strings. This script scans the EMITTED BYTES (not the source
+# import graph — a green typecheck proves nothing about what rollup emitted)
+# and fails CI when a staff marker is found.
+#
+# Run AFTER `npm run build` in frontend/ (which builds both artifacts:
+# dist/participant and dist/staff). CI: .github/workflows/ci.yml
+# frontend-quality job.
+#
+# Always-fatal markers (fixed-string, case-sensitive):
+#   pages/admin, pages/review   staff page module paths
+#   AdminShell                  staff console shell component
+#   GroundTruth, ground-truth   GT-authoring surfaces and strings
+#   /v1/review                  reviewer API route family
+#   staff-main, StaffApp        the staff entry/module references
+#   admin.html                  the staff HTML entry
+#   sourceMappingURL            inline/linked source maps (belt+braces; the
+#                               *.map file check below is the primary gate)
+#   *.map files                 participant build must ship sourcemap:false
+#
+# CONDITIONAL marker — /v1/admin:
+#   Fails UNLESS the emitting file is listed in V1_ADMIN_ALLOWLIST below.
+#   ALLOWLIST POLICY: a shared library (src/lib, src/components) that
+#   legitimately calls a staff endpoint must either (preferred) move that
+#   call into staff-only code, or be listed here with (a) the built file
+#   path, (b) the source module that produces it, and (c) a justification
+#   naming the review/decision that accepted it. NEVER weaken this by
+#   deleting the marker. An allowlisted entry must be re-justified whenever
+#   the hashed filename changes.
+#
+# CURRENT ALLOWLIST: EMPTY — at Wave 4 the participant bundle greps clean
+# for /v1/admin (verified 2026-12-04: zero matches in dist/participant).
+V1_ADMIN_ALLOWLIST=()
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DIST_PARTICIPANT="$REPO_ROOT/frontend/dist/participant"
+
+MARKERS=(
+  "pages/admin"
+  "pages/review"
+  "AdminShell"
+  "GroundTruth"
+  "ground-truth"
+  "/v1/review"
+  "staff-main"
+  "StaffApp"
+  "admin.html"
+  "sourceMappingURL"
+)
+
+# scan_dist <dist_dir> — prints a per-marker report; returns nonzero when any
+# violation is found. Kept as a function so --self-test can exercise it
+# against fixture trees.
+scan_dist() {
+  local dist="$1"
+  local status=0
+
+  if [ ! -d "$dist" ]; then
+    echo "participant artifact scan: $dist does not exist — run the participant build first (npm run build in frontend/)" >&2
+    return 1
+  fi
+  if ! find "$dist" -name '*.js' -print -quit | grep -q .; then
+    echo "participant artifact scan: no JavaScript emitted in $dist — the build is wired wrong (expected dist/participant/assets/*.js)" >&2
+    return 1
+  fi
+
+  # Source maps: no *.map files may ship in the participant artifact, and no
+  # inline/linked sourceMappingURL comment may survive either.
+  local map_files
+  map_files="$(find "$dist" -name '*.map' -print)"
+  if [ -n "$map_files" ]; then
+    echo "FAIL: source maps present in the participant artifact (build.sourcemap must be false):" >&2
+    printf '  %s\n' $map_files >&2
+    status=1
+  else
+    echo "  CLEAN  *.map files (none)"
+  fi
+
+  local marker hits
+  for marker in "${MARKERS[@]}"; do
+    hits="$(grep -rlaF -- "$marker" "$dist" || true)"
+    if [ -n "$hits" ]; then
+      echo "FAIL: participant artifact contains staff marker '$marker':" >&2
+      printf '  %s\n' $hits >&2
+      status=1
+    else
+      echo "  CLEAN  $marker"
+    fi
+  done
+
+  # /v1/admin — fatal unless the emitting file is explicitly allowlisted
+  # above (see policy in the header).
+  hits="$(grep -rlaF -- "/v1/admin" "$dist" || true)"
+  if [ -z "$hits" ]; then
+    echo "  CLEAN  /v1/admin (no allowlist entries needed)"
+  else
+    local file allowed
+    for file in $hits; do
+      allowed=0
+      for entry in "${V1_ADMIN_ALLOWLIST[@]}"; do
+        case "$file" in
+          *"$entry") allowed=1 ;;
+        esac
+      done
+      if [ "$allowed" = 1 ]; then
+        echo "  ALLOWLISTED  /v1/admin in ${file#$dist/} (see V1_ADMIN_ALLOWLIST in this script)"
+      else
+        echo "FAIL: participant artifact contains '/v1/admin' in ${file#$dist/} — move the call into staff-only code or justify+allowlist it in this script's header" >&2
+        status=1
+      fi
+    done
+  fi
+
+  return "$status"
+}
+
+# run_self_test — proves the scanner itself detects each violation class
+# against fixture trees before trusting it as a CI gate.
+run_self_test() {
+  local tmp
+  tmp="$(mktemp -d)"
+  local failures=0
+
+  check_case() {
+    local name="$1" expect="$2"
+    if [ "$expect" = pass ]; then
+      if scan_dist "$tmp/case" >/dev/null 2>&1; then
+        echo "  self-test OK   (expected pass): $name"
+      else
+        echo "  self-test FAIL (expected pass, got fail): $name" >&2
+        failures=$((failures + 1))
+      fi
+    else
+      if scan_dist "$tmp/case" >/dev/null 2>&1; then
+        echo "  self-test FAIL (expected fail, got pass): $name" >&2
+        failures=$((failures + 1))
+      else
+        echo "  self-test OK   (expected fail): $name"
+      fi
+    fi
+  }
+
+  local clean="$tmp/clean"
+  mkdir -p "$clean/assets"
+  echo '<html><script src="/assets/index-x.js"></script>' >"$clean/index.html"
+  echo 'console.log("participant console only")' >"$clean/assets/index-x.js"
+
+  new_case() {
+    rm -rf "$tmp/case"
+    cp -r "$clean" "$tmp/case"
+  }
+
+  new_case
+  check_case "clean artifact" pass
+
+  local marker
+  for marker in "pages/admin" "AdminShell" "GroundTruth" "ground-truth" "/v1/review" "staff-main" "StaffApp" "/v1/admin"; do
+    new_case
+    echo "var x=\"$marker\"" >>"$tmp/case/assets/index-x.js"
+    check_case "marker: $marker" fail
+  done
+
+  new_case
+  echo '{"version":3}' >"$tmp/case/assets/index-x.js.map"
+  check_case "emitted .map file" fail
+
+  new_case
+  echo '//# sourceMappingURL=index-x.js.map' >>"$tmp/case/assets/index-x.js"
+  check_case "sourceMappingURL reference" fail
+
+  new_case
+  echo 'var admin = "/v1/admin/events"' >>"$tmp/case/assets/shared-abc.js"
+  V1_ADMIN_ALLOWLIST=("shared-abc.js")
+  check_case "allowlisted /v1/admin in shared-abc.js" pass
+  V1_ADMIN_ALLOWLIST=("other.js")
+  check_case "non-allowlisted /v1/admin still fails" fail
+  V1_ADMIN_ALLOWLIST=()
+
+  rm -rf "$tmp/case"
+  mkdir -p "$tmp/case"
+  check_case "empty dist dir (no JS emitted)" fail
+
+  rm -rf "$tmp"
+  if [ "$failures" -ne 0 ]; then
+    echo "participant artifact scan self-test: $failures case(s) FAILED" >&2
+    return 1
+  fi
+  echo "participant artifact scan self-test: all cases passed"
+}
+
+case "${1:-}" in
+  --self-test)
+    run_self_test
+    ;;
+  "")
+    echo "participant artifact scan: $DIST_PARTICIPANT"
+    scan_dist "$DIST_PARTICIPANT"
+    ;;
+  *)
+    echo "usage: $0 [--self-test]" >&2
+    exit 2
+    ;;
+esac

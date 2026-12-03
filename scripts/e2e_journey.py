@@ -6,15 +6,29 @@ organizer lifecycle, participant activation->lobby->report submission with
 idempotency, reviewer decision, scoring ledger, CTF flags, release, results,
 dispute. Prints PASS/FAIL per step and exits nonzero on any failure.
 
-REM-002 Wave 1 process split: --staff-base selects where organizer/admin and
-reviewer journey steps are sent (default: same as --base, i.e. the combined
-transitional app or a gateway that routes both families). When --staff-base
-differs from --base (e.g. --base http://127.0.0.1:8100 --staff-base
-http://127.0.0.1:8101 against scripts/run_dev.sh's two-process dev stack),
-the journey additionally asserts the participant base 404s staff paths.
+REM-002 Wave 4 process split: --staff-base selects where organizer/admin and
+reviewer journey steps are sent. Against the FINAL split stack
+(scripts/run_dev.sh, docker-compose api+staff-api+worker, the systemd units)
+--staff-base MUST differ from --base, and the journey then asserts the split
+is real, not just configured:
 
-Usage: python scripts/e2e_journey.py [--base http://127.0.0.1:8100]
-                                     [--staff-base http://127.0.0.1:8101]
+- staff/admin/review steps (login, step-up, admin routes, review routes) go
+  to the STAFF base — staff authenticate on their own origin (WAVE_PLAN
+  section 4.2), never on the participant origin;
+- every staff route family 404s on the PARTICIPANT base (/v1/admin sample,
+  /v1/review sample, /v1/ops/flags, /v1/testing sample, and the staff-owned
+  POST /v1/execution/jobs/{id}/cancel inside an otherwise participant family)
+  — 404 by construction, never 401/403 which would prove the route exists;
+- the participant /health?detail=full carries no staff-only worker/queue
+  signals, while the STAFF base serves that branch (401 without a staff
+  token).
+
+Omitting --staff-base keeps every step on --base: that is the single-origin
+gateway shape (one gateway routing both families), still supported for
+rehearsment topologies.
+
+Usage: python scripts/e2e_journey.py --base http://127.0.0.1:8100 \
+                                   [--staff-base http://127.0.0.1:8101]
 Run scripts/run_dev.sh first.
 """
 
@@ -60,11 +74,17 @@ def check(name: str, ok: bool, detail: str = "") -> None:
     print(f"  {'PASS' if ok else 'FAIL'}: {name}" + (f" ({detail})" if detail and not ok else ""))
 
 
-def login(client: httpx.Client, email: str, password: str) -> str:
-    """Log in, retrying briefly while the per-IP login limiter is saturated."""
+def login(client: httpx.Client, email: str, password: str, base: str | None = None) -> str:
+    """Log in (retrying while the per-IP login limiter is saturated).
+
+    ``base`` selects the origin: participant accounts use the public origin
+    (default BASE); staff accounts pass STAFF_BASE so they authenticate on
+    their own origin (REM-002 Wave 4).
+    """
+    target = base or BASE
     deadline = time.time() + 60
     while True:
-        r = client.post(f"{BASE}/v1/auth/login", json={"email": email, "password": password})
+        r = client.post(f"{target}/v1/auth/login", json={"email": email, "password": password})
         if r.status_code != 429 or time.time() > deadline:
             r.raise_for_status()
             return r.json()["access_token"]
@@ -74,6 +94,12 @@ def login(client: httpx.Client, email: str, password: str) -> str:
 def drain_jobs(client: httpx.Client, seconds: float = 10.0) -> None:
     """The worker polls every 2s; wait for it to catch up."""
     time.sleep(seconds)
+
+
+def login_staff(client: httpx.Client, email: str) -> str:
+    """Staff login on the STAFF origin (REM-002 Wave 4: staff log in and
+    refresh on their own origin — no cross-origin cookies)."""
+    return login(client, email, STAFF_PW, base=STAFF_BASE)
 
 
 TEAM1 = ["p1.team1@example.com", "p2.team1@example.com", "p3.team1@example.com", "p4.team1@example.com"]
@@ -125,7 +151,7 @@ def ensure_level_active(oc: httpx.Client, level_no: int) -> bool:
     The organizer control route is step-up gated, so confirm identity first;
     the gate ignores ``starts_at`` once the stage is active.
     """
-    oc.post(f"{BASE}/v1/auth/step-up", json={"password": STAFF_PW})
+    oc.post(f"{STAFF_BASE}/v1/auth/step-up", json={"password": STAFF_PW})
     lead = participant(TEAM1[0])
     status = level_catalog(lead).get(level_no, {}).get("status")
     for action, required in (("seal", "draft"), ("arm", "sealed"), ("start", "armed")):
@@ -149,7 +175,7 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
     long-lived client would be evicted by its own later logins.
     """
     print("== four-level journey ==")
-    oc.post(f"{BASE}/v1/auth/step-up", json={"password": STAFF_PW})
+    oc.post(f"{STAFF_BASE}/v1/auth/step-up", json={"password": STAFF_PW})
 
     lead = participant(TEAM1[0])
     non_lead = participant(TEAM1[1])
@@ -277,7 +303,7 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
     # preflight blocks on any open item in the event, so clear the queue first.
     rev = httpx.Client(
         timeout=15,
-        headers={"Authorization": f"Bearer {login(c, 'reviewer1@example.com', STAFF_PW)}"},
+        headers={"Authorization": f"Bearer {login_staff(c, 'reviewer1@example.com')}"},
     )
     for _ in range(10):
         items = rev.get(f"{STAFF_BASE}/v1/review/queue").json()["items"]
@@ -351,22 +377,57 @@ def main() -> int:
         print(f"== participant base {BASE} / staff base {STAFF_BASE} (REM-002 split) ==")
         # With a split stack the participant origin must NOT serve staff
         # route families at all (spec REM-002 4.3: 404 by construction, not
-        # 401/403 which would prove the route exists).
-        probe = c.get(f"{BASE}/v1/admin/events")
-        check("participant base 404s /v1/admin (no staff routes)", probe.status_code == 404, str(probe.status_code))
-        probe = c.get(f"{BASE}/v1/review/queue")
-        check("participant base 404s /v1/review (no staff routes)", probe.status_code == 404, str(probe.status_code))
+        # 401/403 which would prove the route exists). One representative
+        # probe per family, plus the sneaky one: POST
+        # /v1/execution/jobs/{id}/cancel is a STAFF route living inside an
+        # otherwise-participant family (WAVE_PLAN amendment 1).
+        for method, path in (
+            ("GET", "/v1/admin/events"),
+            ("GET", "/v1/review/queue"),
+            ("GET", "/v1/ops/flags"),
+            ("GET", "/v1/testing/health"),
+            ("POST", f"/v1/execution/jobs/{uuid.uuid4()}/cancel"),
+        ):
+            probe = c.request(method, f"{BASE}{path}")
+            check(
+                f"participant base 404s {method} {path.split('?')[0]} (no staff routes)",
+                probe.status_code == 404,
+                str(probe.status_code),
+            )
+        # The staff-only /health?detail=full branch (worker/queue signals,
+        # REM-056) must not exist on the participant surface at all: the
+        # participant probe ignores the detail parameter.
+        probe = c.get(f"{BASE}/health", params={"detail": "full"})
+        check(
+            "participant /health?detail=full carries no staff worker/queue signals",
+            probe.status_code in (200, 503)
+            and not any(k in probe.json() for k in ("jobs", "worker_lease_owners", "scheduler_leader_lock")),
+            f"{probe.status_code} {probe.text[:150]}",
+        )
+        # The staff base, conversely, must actually BE the staff app: the
+        # detail branch exists there and is staff-gated (401 without a token).
+        probe = c.get(f"{STAFF_BASE}/health", params={"detail": "full"})
+        check(
+            "staff base serves the staff-only /health?detail=full branch (401 anonymous)",
+            probe.status_code in (401, 403),
+            str(probe.status_code),
+        )
 
     # --- 0. health -----------------------------------------------------------
     h = c.get(f"{BASE}/health").json()
     check("health: app db up", h.get("database_app") == "up", str(h))
     check("health: gt owned by evaluator", h.get("database_gt") == "owned-by-evaluator", str(h))
+    if STAFF_BASE != BASE:
+        hs = c.get(f"{STAFF_BASE}/health").json()
+        check("staff base health: app db up", hs.get("database_app") == "up", str(hs))
 
     # --- 1. organizer: stage lifecycle ---------------------------------------
-    org_token = login(c, "organizer@example.com", STAFF_PW)
+    # Staff authenticate on the STAFF origin (REM-002 Wave 4): login and
+    # step-up both go to STAFF_BASE (identical to BASE in single-origin mode).
+    org_token = login_staff(c, "organizer@example.com")
     oc = httpx.Client(timeout=15, headers={"Authorization": f"Bearer {org_token}"})
     # REM-003/005: lifecycle routes are step-up gated and require an audited reason.
-    r = oc.post(f"{BASE}/v1/auth/step-up", json={"password": STAFF_PW})
+    r = oc.post(f"{STAFF_BASE}/v1/auth/step-up", json={"password": STAFF_PW})
     r.raise_for_status()
     events = oc.get(f"{STAFF_BASE}/v1/admin/events").json()["events"]
     event_id = events[0]["id"]
@@ -504,7 +565,7 @@ def main() -> int:
     )
 
     # --- 6. reviewer flow ------------------------------------------------------
-    rev_token = login(c, "reviewer1@example.com", STAFF_PW)
+    rev_token = login_staff(c, "reviewer1@example.com")
     rc = httpx.Client(timeout=15, headers={"Authorization": f"Bearer {rev_token}"})
     # Both reports can produce review work. Release must not proceed while
     # either submission has an unresolved review item.
@@ -553,7 +614,7 @@ def main() -> int:
     )
 
     # --- 7. organizer records functional test results (step-up) ---------------
-    r = oc.post(f"{BASE}/v1/auth/step-up", json={"password": STAFF_PW})
+    r = oc.post(f"{STAFF_BASE}/v1/auth/step-up", json={"password": STAFF_PW})
     check("organizer step-up ok", r.status_code == 200, r.text[:150])
     r = oc.post(
         f"{STAFF_BASE}/v1/admin/challenges/{fid}/ground-truth/test-results",

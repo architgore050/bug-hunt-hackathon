@@ -2,11 +2,19 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
-// Bug Hunt CTF console. REM-002 Wave 1: dev runs the participant API on
-// http://127.0.0.1:8100 and the staff/admin API on http://127.0.0.1:8101
-// (scripts/run_dev.sh). Staff route families are proxied to :8101 and
-// everything else to :8100, mirroring the production gateway contract, so
-// the refresh cookie stays first-party on both origins.
+// PARTICIPANT build (REM-002 Wave 4, spec §4.8): entry index.html →
+// src/main.tsx → src/ParticipantApp.tsx, emitted to dist/participant with
+// source maps OFF (the public artifact must not ship staff source paths even
+// if the graph were ever polluted — the scan in
+// scripts/check_participant_bundle.sh enforces both). The staff build is a
+// separate entry/config (vite.config.staff.ts → dist/staff).
+//
+// Dev (Wave 1 process split, scripts/run_dev.sh): the participant API runs
+// on http://127.0.0.1:8100 and the staff/admin API on http://127.0.0.1:8101.
+// Staff route families are proxied to :8101 and everything else to :8100,
+// mirroring the production gateway contract, so the refresh cookie stays
+// first-party on both origins. `npm run dev:staff` (vite.config.staff.ts)
+// instead proxies EVERYTHING to the staff API for admin/reviewer work.
 const staffProxy = {
   '/v1/admin': { target: 'http://127.0.0.1:8101', changeOrigin: false },
   '/v1/review': { target: 'http://127.0.0.1:8101', changeOrigin: false },
@@ -22,6 +30,12 @@ const participantProxy = {
 }
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: {
+    outDir: 'dist/participant',
+    // Explicit: the public participant artifact ships NO source maps
+    // (spec §4.8; the CI scan fails on any *.map file here).
+    sourcemap: false,
+  },
   server: {
     port: 5173,
     strictPort: true,

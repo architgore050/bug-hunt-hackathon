@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { Route, Routes, Navigate, Outlet } from 'react-router-dom'
+import { Route, Routes, Navigate } from 'react-router-dom'
 import { PublicLayout, RequireRole, ConsoleShell } from './components/chrome'
 import ErrorBoundary from './components/ErrorBoundary'
 import { submitFromOutbox } from './lib/api-levels'
@@ -21,31 +21,18 @@ import SubmissionDetail from './pages/participant/SubmissionDetail'
 import Results from './pages/participant/Results'
 import Leaderboard from './pages/participant/Leaderboard'
 import Account from './pages/participant/Account'
-import ReviewQueue from './pages/review/Queue'
-import ReviewItem from './pages/review/ItemDetail'
-import AdminDashboard from './pages/admin/Dashboard'
-import AdminChallenges from './pages/admin/Challenges'
-import { AdminShell } from './admin/AdminShell'
-import AdminOverview from './pages/admin/Overview'
-import AdminParticipantsTeams from './pages/admin/ParticipantsTeams'
-import AdminEvaluations from './pages/admin/Evaluations'
-import AdminScoreboard from './pages/admin/Scoreboard'
-import AdminMalpractice from './pages/admin/Malpractice'
-import AdminInfrastructure from './pages/admin/Infrastructure'
-import AdminEventConfig from './pages/admin/EventConfig'
-import AdminAccounts from './pages/admin/AdminAccounts'
-import AdminNotificationCentre from './pages/admin/NotificationCentre'
-import AdminLogin from './pages/admin/AdminLogin'
-import AdminPasswordReset from './pages/admin/AdminPasswordReset'
 import Dashboard from './pages/participant/Dashboard'
 import ArenaApp from './arena/ArenaApp'
 import { DEMO_MODE } from './arena/config'
 
-function AdminResetWrapper() {
-  return <AdminPasswordReset />
-}
-
-export default function App() {
+// REM-002 Wave 4 (spec §4.8): the PUBLIC participant artifact. This entry
+// statically imports ONLY participant surfaces: no admin/reviewer page, no
+// staff shell, no GT-authoring string may be reachable from this module (the
+// import graph IS the boundary; no lazy chunks). The staff counterpart lives
+// in src/StaffApp.tsx behind the admin.html entry (dist/staff), and
+// scripts/check_participant_bundle.sh scans the built bytes of THIS artifact
+// in CI.
+export default function ParticipantApp() {
   // REM-030: drain the offline submission outbox when the connection returns
   // (and once at startup if already online); replays keep their idempotency
   // keys so the server records each submission at most once.
@@ -88,7 +75,7 @@ export default function App() {
             {DEMO_MODE ? (
               <Navigate to="/arena/overview" replace />
             ) : (
-              <ConsoleShell area="/app">
+              <ConsoleShell>
                 <Dashboard />
               </ConsoleShell>
             )}
@@ -113,7 +100,7 @@ export default function App() {
         path="/level/:levelNo"
         element={
           <RequireRole roles={['participant']}>
-            <ConsoleShell area="/app">
+            <ConsoleShell>
               <Routes>
                 <Route path="explain" element={<LevelExplain />} />
                 <Route path="rules" element={<LevelRules />} />
@@ -132,7 +119,7 @@ export default function App() {
         path="/app"
         element={
           <RequireRole roles={['participant']}>
-            <ConsoleShell area="/app">
+            <ConsoleShell>
               <Routes>
                 <Route index element={<Navigate to={DEMO_MODE ? '/arena/overview' : '/dashboard'} replace />} />
                 <Route path="workspace" element={<WorkspaceRedirect />} />
@@ -146,51 +133,6 @@ export default function App() {
           </RequireRole>
         }
       />
-
-      {/* Reviewer console */}
-      <Route
-        path="/review"
-        element={
-          <RequireRole roles={['reviewer']}>
-            <ConsoleShell area="/review">
-              <Routes>
-                <Route index element={<ReviewQueue />} />
-                <Route path="items/:itemId" element={<ReviewItem />} />
-              </Routes>
-            </ConsoleShell>
-          </RequireRole>
-        }
-      />
-
-      {/* Admin authentication: single shared admin login entry point */}
-      <Route path="/admin/login" element={<AdminLogin />} />
-
-      {/* Password reset works without email and without an existing session */}
-      <Route path="/admin/admins/reset" element={<AdminResetWrapper />} />
-
-      {/* Organizer / admin console with persistent sidebar */}
-      <Route
-        path="/admin"
-        element={
-          <RequireRole roles={['organizer', 'admin']}>
-            <AdminShell>
-              <Outlet />
-            </AdminShell>
-          </RequireRole>
-        }
-      >
-        <Route index element={<AdminOverview />} />
-        <Route path="participants" element={<AdminParticipantsTeams />} />
-        <Route path="evaluations" element={<AdminEvaluations />} />
-        <Route path="scoreboard" element={<AdminScoreboard />} />
-        <Route path="malpractice" element={<AdminMalpractice />} />
-        <Route path="infrastructure" element={<AdminInfrastructure />} />
-        <Route path="event-config" element={<AdminEventConfig />} />
-        <Route path="admins" element={<AdminAccounts />} />
-        <Route path="notifications" element={<AdminNotificationCentre />} />
-        <Route path="operations" element={<AdminDashboard />} />
-        <Route path="challenges" element={<AdminChallenges />} />
-      </Route>
 
       <Route path="*" element={<NotFound />} />
     </Routes>

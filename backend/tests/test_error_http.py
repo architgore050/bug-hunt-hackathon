@@ -10,7 +10,7 @@ from app import db
 from app.config import settings
 from app.db import app_session
 from app.errors import ApiError, api_error_handler
-from app.main import create_app
+from app.participant_app import create_participant_app as create_app
 from conftest import organizer_client
 from fastapi.testclient import TestClient
 from sqlalchemy import text

@@ -7,7 +7,7 @@ import json
 
 import pytest
 from app.config import settings
-from app.main import BodySizeLimitMiddleware
+from app.http_stack import BodySizeLimitMiddleware
 
 
 def _run_middleware(headers, chunks, *, path: str = "/v1/auth/login"):
@@ -166,7 +166,7 @@ def test_response_started_guard_prevents_double_response():
     """If a future route ever starts its response before the body limit fires,
     the guard must not emit a second (illegal) response start; the original
     _BodyTooLarge propagates instead."""
-    from app.main import BodySizeLimitMiddleware, _BodyTooLarge
+    from app.http_stack import BodySizeLimitMiddleware, _BodyTooLarge
 
     async def receive():
         return {"type": "http.request", "body": b"z" * (settings.max_body_bytes + 1), "more_body": False}

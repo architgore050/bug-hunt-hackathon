@@ -1,5 +1,5 @@
 [Unit]
-Description=Bug Hunt CTF evaluator/GT worker
+Description=Bug Hunt CTF evaluator worker (evaluator_worker.py)
 Documentation=file:///opt/bughunt/docs/DEPLOYMENT_RUNBOOK.md
 After=network-online.target
 Wants=network-online.target
@@ -9,10 +9,16 @@ Type=simple
 User=bughunt
 Group=bughunt
 WorkingDirectory=/opt/bughunt/backend
-EnvironmentFile=/etc/bughunt/bughunt.env
+# REM-002 Wave 4: the evaluator entrypoint is evaluator_worker.py (NOT the
+# legacy worker.py). /etc/bughunt/bughunt-worker.env is its OWN env file (no
+# longer shared with the API): DATABASE_URL_APP (evaluator_app) +
+# DATABASE_URL_GT (gt_reader) + ENVIRONMENT. Identity pinning inside
+# evaluator_worker.py refuses any other role pair at boot, so a stale env file
+# carrying app_api/gt_admin credentials makes this unit exit nonzero.
 # SIGTERM triggers the graceful drain (REM-070); the stop timeout must exceed
 # the longest job.
-ExecStart=/opt/bughunt/backend/.venv/bin/python worker.py
+EnvironmentFile=/etc/bughunt/bughunt-worker.env
+ExecStart=/opt/bughunt/backend/.venv/bin/python evaluator_worker.py
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=300
