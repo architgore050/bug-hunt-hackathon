@@ -380,3 +380,35 @@ deliverables were produced in Wave 0 and remain the complete gated packet:
   snapshot set; the living records are docs/implementation/DB-4/* per SPEC §9.
 
 ### Final review iterations (below)
+
+### Wave 6 review iterations + final gate
+
+- Iter 1 R1 (first dispatch hit the sub-agent turn limit; rerun tight-scope — REVIEW_W6_ITER1_R1.md):
+  SATISFIED — 0/0/3 nits (TODO parenthetical wording; "current at final push" phrasing; trailing
+  generic gt index line). TODO/DATA_MODEL/STATUS/honesty all PASS.
+- Iter 1 R2 (REVIEW_W6_ITER1_R2.md): SATISFIED-WITH-CHANGES — GO after one fold: STATUS.md
+  stale final-state (folded); wave-contract audit: 24 review records = waves 0-5 x 4 passes,
+  none missing; ownership six-point audit all PASS; canonical five TODO dispositions complete.
+- Iter 2 R1 (REVIEW_W6_ITER2_R1.md): PASS — docs-only working tree; fold accuracy verified;
+  honesty boundary clean; resuming-agent next action unambiguous.
+- Iter 2 R2 (REVIEW_W6_ITER2_R2.md): SATISFIED — all five tight checks PASS; closeable after
+  this record + the close-out commit/push + tmp-branch deletion (done below).
+- **Gate result: PASSED — Wave 6 and the DB-4 implementation PR close-out COMPLETE.**
+
+## Workstream final state (2026-12-03)
+
+- PR #70 (`fix/db-4-event-scoped-state-integrity` → fork `main`): OPEN, living, complete per
+  the plan — 10 commits, waves 0-6, four fresh-context review passes per wave (28 records),
+  zero outstanding blocker/major.
+- Implemented and verified on the branch: event-scoped participant queries end to end
+  (flow.py/levels.py/auto_submit.py/siblings + nine deterministic membership sites); migration
+  0026 (gt_revisions FK + revision unique; the two genuinely-missing execution FKs RESTRICT;
+  partial reviewer-queue index with EXPLAIN evidence; seed reset-order fix; F-D-06/07
+  grant-drift REVOKE); catalog/multi-event/upgrade/transition tests + CI shard wiring;
+  final evidence 309 passed + 1 expected key-gate skip, ruff clean, on real PG 16.2.
+- Correctly remaining: Wave 3 email identity BLOCKED on owner Q1/Q2 (packet in DECISIONS.md +
+  the PR body; zero activation-adjacent code shipped); Archit's migration-0003 slice rides his
+  OPEN upstream PR #93 (ownership preserved; integration evidence recorded — the tree needs no
+  further change when it merges).
+- CI: Actions never started any run for this PR's events (account/plane-side; workflow valid;
+  recorded in every status snapshot; no false CI claims anywhere in the corpus).

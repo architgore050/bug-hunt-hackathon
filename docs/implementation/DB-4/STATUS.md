@@ -26,7 +26,11 @@
 
 ## Current wave
 
-- Wave 4 CLOSED (migration 0026 + catalog tests, commit `74e920a`); Wave 3 BLOCKED on owner Q1/Q2 (correctly gated; packet complete in AUTH_EMAIL_BRIEF.md + DECISIONS.md); Wave 5 (Archit integration) IN PROGRESS. Waves 0/1/2 CLOSED (commits `bc94980`/`447e498`/`00ccff4`); PR #70 OPEN and current.
+- **FINAL STATE (Wave 6 close-out, 2026-12-03):** Waves 0/1/2/4/5 CLOSED (commits
+  `bc94980`/`447e498`/`00ccff4`/`74e920a`/`866f964`); Wave 3 BLOCKED on owner Q1/Q2
+  (correctly gated — packet complete in AUTH_EMAIL_BRIEF.md + DECISIONS.md, zero
+  activation-adjacent leakage, 4 reviewer passes); Wave 6 closing (docs sync `aa0477b` +
+  this record). PR #70 OPEN, living, current at the final push.
 
 ## Blockers
 
@@ -34,6 +38,8 @@
 
 ## Next action
 
-Wave 5 (Archit integration): local throwaway integration branch + his 0025 migration + the
-draft-upsert conflict-target flip + multi-event test activation + full verification; then
-Wave 6 close-out. Wave 3 stays blocked pending owner Q1/Q2 answers.
+For the owner/reviewer: answer Q1/Q2 (email identity + login tenant context) to unblock Wave 3
+activation; merge or comment on upstream PR #93 (Archit's slice) — when it lands on fork main,
+this PR needs no further changes to activate (integration evidence in WAVE_LOG Wave 5). For a
+resuming agent: everything needed is in this directory; start from WAVE_LOG's final entries and
+DECISIONS.md's pending questions.
