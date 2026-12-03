@@ -27,7 +27,21 @@ from .db_gt import gt_session
 from .errors import ApiError
 from .matching import GtBugView, GtLocation, decide
 from .review_decisions import REVIEW_ITEM_DECIDED_STATUS, requeues_second_review, submission_status_for
-from .scoring import add_ledger_entry, build_leaderboard, claim_award_unit, compute_award_points, save_snapshot
+from .scoring import (
+    DEFAULT_COMPONENT_WEIGHTS,
+    add_ledger_entry,
+    build_leaderboard,
+    claim_award_unit,
+    compute_award_points,
+    save_snapshot,
+)
+
+
+def _rubric_review_quality(rubric: dict) -> float:
+    """Raw rubric review quality (decision packet Q2, provisional): code_quality
+    x 0.4 + root_cause x 0.6. Callers apply their own floors/penalties on top;
+    hoisted so a ratification change to the two axes is one edit."""
+    return float(rubric.get("code_quality", 0)) * 0.4 + float(rubric.get("root_cause", 0)) * 0.6
 
 
 def _submission(session, submission_id: str):
@@ -130,11 +144,7 @@ def evaluate_submission(payload: dict) -> None:
         if sub["kind"] == "ctf_flag":
             jobs.enqueue(session, "verify_flag", {"submission_id": submission_id})
             return
-        weights = (
-            (sub["event_config"] or {})
-            .get("scoring", {})
-            .get("weights", {"functional_test": 0.5, "code_review": 0.3, "evidence_report": 0.2})
-        )
+        weights = (sub["event_config"] or {}).get("scoring", {}).get("weights", DEFAULT_COMPONENT_WEIGHTS)
         stage_cfg = sub["stage_config"] or {}
         rule_set = {
             "max_span": stage_cfg.get("max_span", 25),
@@ -421,14 +431,29 @@ def _apply_level_artifact_accept(session, sub, decision: str, rubric: dict) -> N
     from .award_units import resolve_stage_tickets
     from .scoring import finalize_submission_score
 
+    # Race hardening (review round 3, M1): serialize per-team artifact
+    # accepts END-TO-END, not just the finalize step. Without this lock,
+    # two concurrent apply_review_outcome workers for the same team relied
+    # on ON CONFLICT row-lock arbitration: the loser's INSERT stalls on the
+    # winner's uncommitted claim until the winner commits (convergent no-op
+    # for the loser), and divergent unit iteration order produced
+    # DeadlockDetected aborts - the job then retries and converges, so
+    # ledger integrity held, but the outcome was nondeterministic (which
+    # submission holds the pool depended on the deadlock victim) and the
+    # retry churn is operator noise. Taking the team row here, BEFORE the
+    # claim loop, makes the outcome deterministic first-come: worker A's
+    # claim+pay+finalize commits first; worker B then claims nothing, pays
+    # nothing, and finalizes a 0-point submission without reversing - no
+    # deadlock, no retry. The lock is re-taken inside
+    # finalize_submission_score by the SAME transaction - a no-op.
+    session.execute(
+        text("SELECT id FROM app.teams WHERE id = CAST(:tid AS uuid) FOR UPDATE"),
+        {"tid": str(sub["team_id"])},
+    )
     stage_id = str(sub["stage_id"])
     units = resolve_stage_tickets(session, stage_id)
-    weights = (
-        (sub["event_config"] or {})
-        .get("scoring", {})
-        .get("weights", {"functional_test": 0.5, "code_review": 0.3, "evidence_report": 0.2})
-    )
-    review_quality = float(rubric.get("code_quality", 0)) * 0.4 + float(rubric.get("root_cause", 0)) * 0.6
+    weights = (sub["event_config"] or {}).get("scoring", {}).get("weights", DEFAULT_COMPONENT_WEIGHTS)
+    review_quality = _rubric_review_quality(rubric)
     if decision == "accept_full":
         review_quality = max(review_quality, 0.5)
     if decision == "accept_partial":
@@ -590,8 +615,17 @@ def apply_review_outcome(payload: dict) -> None:
                 # nothing left to converge here (the non-artifact accept
                 # branch below behaves identically for decided items).
                 _apply_level_artifact_accept(session, sub, decision, rubric)
+                # Review fix (round 3, nit 2): an accepted artifact's
+                # evaluation is terminal (claims paid, submission score
+                # finalized), so evaluation_state must leave NEEDS_REVIEW -
+                # the artifact evaluator parked it there while the review
+                # was pending. No consumer today, but admin filters keyed on
+                # evaluation_state would otherwise show accepted artifacts as
+                # unfinished forever.
                 session.execute(
-                    text("UPDATE app.submissions SET status=:st WHERE id = CAST(:sid AS uuid)"),
+                    text(
+                        "UPDATE app.submissions SET status=:st, evaluation_state='SCORED' WHERE id = CAST(:sid AS uuid)"
+                    ),
                     {"st": submission_status_for(decision), "sid": submission_id},
                 )
                 return
@@ -603,12 +637,8 @@ def apply_review_outcome(payload: dict) -> None:
                 .scalars()
                 .all()
             )
-            weights = (
-                (sub["event_config"] or {})
-                .get("scoring", {})
-                .get("weights", {"functional_test": 0.5, "code_review": 0.3, "evidence_report": 0.2})
-            )
-            review_quality = float(rubric.get("code_quality", 0)) * 0.4 + float(rubric.get("root_cause", 0)) * 0.6
+            weights = (sub["event_config"] or {}).get("scoring", {}).get("weights", DEFAULT_COMPONENT_WEIGHTS)
+            review_quality = _rubric_review_quality(rubric)
             if decision == "accept_full":
                 review_quality = max(review_quality, 0.5)
             if decision == "accept_partial":
@@ -719,17 +749,11 @@ def apply_review_outcome(payload: dict) -> None:
             # the spot (code_review + evidence_report from the reviewer rubric); the
             # submission and its review item land in terminal 'decided' states. The old
             # path re-enqueued create_review_item for the same submission forever.
-            weights = (
-                (sub["event_config"] or {})
-                .get("scoring", {})
-                .get("weights", {"functional_test": 0.5, "code_review": 0.3, "evidence_report": 0.2})
-            )
+            weights = (sub["event_config"] or {}).get("scoring", {}).get("weights", DEFAULT_COMPONENT_WEIGHTS)
             severity_points = {"low": 10, "medium": 20, "high": 30, "critical": 50}
             report = sub["payload"] or {}
             bug_points = float(severity_points.get(str(report.get("claimed_severity") or "medium"), 20))
-            review_quality = max(
-                float(rubric.get("code_quality", 0)) * 0.4 + float(rubric.get("root_cause", 0)) * 0.6, 0.5
-            )
+            review_quality = max(_rubric_review_quality(rubric), 0.5)
             evidence_quality = max(float(rubric.get("evidence", 0)), 0.6)
             pts = compute_award_points(
                 bug_points, weights, test_fraction=0.0, review_quality=review_quality, evidence_quality=evidence_quality
@@ -837,11 +861,7 @@ def apply_test_results(payload: dict) -> None:
             .scalars()
             .all()
         )
-        weights = (
-            (sub["event_config"] or {})
-            .get("scoring", {})
-            .get("weights", {"functional_test": 0.5, "code_review": 0.3, "evidence_report": 0.2})
-        )
+        weights = (sub["event_config"] or {}).get("scoring", {}).get("weights", DEFAULT_COMPONENT_WEIGHTS)
         for unit_id in claims:
             if _has_component(session, submission_id, "functional_test", unit_id):
                 continue
@@ -919,23 +939,41 @@ def apply_level_test_results(payload: dict) -> None:
             return
         units = resolve_stage_tickets(session, str(sub["stage_id"]))
         unit_by_ticket = {u.ticket_id: u for u in units}
-        results = (
+        all_results = (
             session.execute(
                 text(
                     "SELECT ticket_id, tests_passed, tests_total FROM app.level_ticket_results "
-                    "WHERE stage_id = CAST(:s AS uuid) AND team_id = CAST(:t AS uuid) AND level_no = :lvl "
-                    "AND tests_passed >= 1"
+                    "WHERE stage_id = CAST(:s AS uuid) AND team_id = CAST(:t AS uuid) AND level_no = :lvl"
                 ),
                 {"s": str(sub["stage_id"]), "t": str(sub["team_id"]), "lvl": int(sub["stage_ordinal"])},
             )
             .mappings()
             .all()
         )
-        weights = (
-            (sub["event_config"] or {})
-            .get("scoring", {})
-            .get("weights", {"functional_test": 0.5, "code_review": 0.3, "evidence_report": 0.2})
-        )
+        # Review fix (round 3, m4): the fail-closed resolvability check must
+        # cover EVERY recorded ticket id, not only the tests_passed >= 1
+        # rows the payment loop walks: a zero-pass ticket whose id left the
+        # frozen stage config used to be silently skipped (the exact
+        # silent-skip behaviour the adjacent comment forbids). Score impact
+        # is zero (0 passes pays nothing), but the operator diagnostic -
+        # stage config changed after recording - must fire for those too.
+        unknown_ids = sorted({str(r["ticket_id"]) for r in all_results if str(r["ticket_id"]) not in unit_by_ticket})
+        if unknown_ids:
+            raise ApiError(
+                "VALIDATION_ERROR",
+                message=f"Unresolvable ticket ids: {', '.join(unknown_ids)}",
+                details={
+                    "tickets": {
+                        "unresolvable": unknown_ids,
+                        "message": (
+                            "Recorded ticket ids are no longer in the stage's frozen "
+                            "repair-ticket set; the stage config changed after recording."
+                        ),
+                    }
+                },
+            )
+        results = [r for r in all_results if int(r["tests_passed"]) >= 1]
+        weights = (sub["event_config"] or {}).get("scoring", {}).get("weights", DEFAULT_COMPONENT_WEIGHTS)
         unresolvable: list[str] = []
         paid_submissions: set[str] = set()
         for row in results:
@@ -949,6 +987,8 @@ def apply_level_test_results(payload: dict) -> None:
                 # counts apply_level_test_results) surfaces the anomaly to
                 # the operator. A silent continue would look like success
                 # while the team silently loses the component.
+                # (Unreachable after the pre-validation above; kept as
+                # defense in depth.)
                 unresolvable.append(row["ticket_id"])
                 continue
             # Review fix (wave 1, cycle 2): award payments attach to the
@@ -1064,11 +1104,7 @@ def release_feedback(payload: dict) -> None:
             raise RuntimeError(f"stage release blocked by unfinished work: {blockers}")
 
         cfg = stage["config"] or {}
-        weights = (
-            (stage["event_config"] or {})
-            .get("scoring", {})
-            .get("weights", {"functional_test": 0.5, "code_review": 0.3, "evidence_report": 0.2})
-        )
+        weights = (stage["event_config"] or {}).get("scoring", {}).get("weights", DEFAULT_COMPONENT_WEIGHTS)
         default_review_quality = float(
             (stage["event_config"] or {}).get("scoring", {}).get("default_review_quality", 0.8)
         )

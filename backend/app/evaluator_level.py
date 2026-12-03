@@ -31,7 +31,7 @@ from . import jobs
 from .db import app_session
 from .db_gt import gt_session
 from .matching import decide, decide_multi
-from .scoring import add_ledger_entry, claim_award_unit, compute_award_points
+from .scoring import DEFAULT_COMPONENT_WEIGHTS, add_ledger_entry, claim_award_unit, compute_award_points
 
 
 def _submission(session, submission_id: str):
@@ -121,6 +121,19 @@ def evaluate_level_submission(payload: dict) -> None:
             # serializes on the stage row. A legacy released stage with a NULL
             # marker stays workable so its release blockers can clear.
             return
+        # Review round 3 (M1 lock parity, R3-REVIEW question): serialize
+        # per-team claim loops like _apply_level_artifact_accept does. Two
+        # same-team report submissions whose flag lists name overlapping GT
+        # bug codes in different orders can otherwise interleave their
+        # per-unit claims and deadlock (REM-053's savepoint catches
+        # IntegrityError, not DeadlockDetected; the job retries to
+        # convergence, so ledger integrity holds - this lock removes the
+        # churn and makes first-come deterministic). Lock order matches
+        # every other team locker: stage FOR SHARE first, then teams.
+        session.execute(
+            text("SELECT id FROM app.teams WHERE id = CAST(:tid AS uuid) FOR UPDATE"),
+            {"tid": str(sub["team_id"])},
+        )
         session.execute(
             text("UPDATE app.submissions SET evaluation_state = 'EVALUATING' WHERE id = CAST(:sid AS uuid)"),
             {"sid": submission_id},
@@ -277,11 +290,7 @@ def evaluate_level_submission(payload: dict) -> None:
                     awarded.add(bug.code)
                     if first_matched_code is None:
                         first_matched_code = bug.code
-                    weights = (
-                        (sub["event_config"] or {})
-                        .get("scoring", {})
-                        .get("weights", {"functional_test": 0.5, "code_review": 0.3, "evidence_report": 0.2})
-                    )
+                    weights = (sub["event_config"] or {}).get("scoring", {}).get("weights", DEFAULT_COMPONENT_WEIGHTS)
                     points = compute_award_points(
                         float(bug.points),
                         weights,

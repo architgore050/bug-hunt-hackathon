@@ -87,8 +87,11 @@ test('the removed /admin/admins/reset path renders the 404 fallback, not a reset
 test('the shipped route table and login source contain no reset references', async () => {
   const appSrc = await readFile(APP_SRC, 'utf8')
   const loginSrc = await readFile(LOGIN_SRC, 'utf8')
-  assert.ok(!appSrc.includes('admins/reset'), 'StaffApp.tsx must not register a reset route')
-  assert.ok(!appSrc.includes('AdminPasswordReset'), 'StaffApp.tsx must not import the removed reset page')
-  assert.ok(!appSrc.includes('AdminResetWrapper'), 'StaffApp.tsx must not keep the removed route wrapper')
-  assert.ok(!loginSrc.includes('admins/reset'), 'AdminLogin.tsx must not link a reset route')
+  // Round 3 (m10): regexes survive reformats (quote style, line breaks)
+  // while keeping the removal contract exact. (REM-002 split: the staff
+  // artifact's StaffApp.tsx is the file under test.)
+  assert.ok(!/admins\/reset/.test(appSrc), 'StaffApp.tsx must not register a reset route')
+  assert.ok(!/AdminPasswordReset/.test(appSrc), 'StaffApp.tsx must not import the removed reset page')
+  assert.ok(!/AdminResetWrapper/.test(appSrc), 'StaffApp.tsx must not keep the removed route wrapper')
+  assert.ok(!/admins\/reset/.test(loginSrc), 'AdminLogin.tsx must not link a reset route')
 })

@@ -204,13 +204,15 @@ test('an anonymous visitor is navigated to the staff sign-in page and no console
     // STAFF app passes loginPath="/admin/login" (REM-002 Wave 4: unauthen-
     // ticated staff land on the staff sign-in page, never the public one).
     assert.equal(html.trim(), '', 'the anonymous branch must emit no markup at all')
+    // Round 3 (m10): intent regex instead of an exact source string - an
+    // innocent reformat (attribute order, quotes) must not break the check.
     const chromeSrc = await readFile(CHROME_SRC, 'utf8')
     assert.ok(
-      chromeSrc.includes('loginPath = \'/login\''),
+      /loginPath\s*=\s*["']\/login["']/.test(chromeSrc),
       'the shared guard defaults anonymous visitors to the participant /login',
     )
     assert.ok(
-      chromeSrc.includes('<Navigate to={loginPath} replace state={{ from: location.pathname }} />'),
+      /<Navigate\b[^>]*to=\{loginPath\}[^>]*state=\{\{\s*from:\s*location\.pathname\s*\}\}/.test(chromeSrc),
       'the guard source must send anonymous visitors to the sign-in page preserving the location',
     )
     const staffAppSrc = await readFile(
@@ -218,7 +220,7 @@ test('an anonymous visitor is navigated to the staff sign-in page and no console
       'utf8',
     )
     assert.ok(
-      staffAppSrc.includes('loginPath="/admin/login"'),
+      /loginPath=["']\/admin\/login["']/.test(staffAppSrc),
       'the staff app routes anonymous visitors to its own /admin/login',
     )
     assert.equal(calls.length, 0, 'an anonymous principal must fire zero admin requests')
