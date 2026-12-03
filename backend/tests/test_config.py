@@ -241,3 +241,52 @@ def test_participant_startup_env_check_names_variables_never_values(monkeypatch)
     assert any("DATABASE_URL_GT" in v for v in violations), violations
     assert any("GT_AUTHOR_PASSWORD" in v for v in violations), violations
     assert not any("super-secret" in v for v in violations), violations
+
+
+def test_participant_startup_env_check_covers_the_dotenv_channel(tmp_path, monkeypatch):
+    """PR final review R1 MINOR-2: a GT variable defined ONLY in the .env file
+    pydantic-settings reads (absent from os.environ) still fails the
+    participant startup check, by NAME, never by value."""
+    dotenv = tmp_path / ".env"
+    dotenv.write_text(
+        "# participant template\n"
+        "DATABASE_URL_APP=postgresql+psycopg://app_api:pw@127.0.0.1:5434/bughunt\n"
+        "DATABASE_URL_GT=postgresql+psycopg://gt_admin:dotenv-secret@127.0.0.1:5434/bughunt\n"
+        "EVALUATOR_SPLIT=1\n"
+        "GROUND_TRUTH_URL=x\n"
+        "export GT_AUTHOR_PASSWORD=dotenv-secret\n"
+        "JWT_SECRET=prod-random-secret-" + "a" * 40 + "\n"
+        "# commented DATABASE_URL_ADMIN=must-not-count\n"
+    )
+    monkeypatch.chdir(tmp_path)
+
+    names = config._dotenv_variable_names()
+    # Names only, and only from active assignments (comments excluded).
+    assert "DATABASE_URL_APP" in names
+    assert "DATABASE_URL_GT" in names
+    assert "EVALUATOR_SPLIT" in names
+    assert "GROUND_TRUTH_URL" in names
+    assert "GT_AUTHOR_PASSWORD" in names  # `export` prefix tolerated
+    assert "DATABASE_URL_ADMIN" not in names  # inside a comment
+
+    violations = config.validate_participant_startup()
+
+    assert any("DATABASE_URL_GT" in v and ".env" in v for v in violations), violations
+    assert any("EVALUATOR_SPLIT" in v and ".env" in v for v in violations), violations
+    assert any("GROUND_TRUTH_URL" in v and ".env" in v for v in violations), violations
+    assert any("GT_AUTHOR_PASSWORD" in v and ".env" in v for v in violations), violations
+    # Innocent names are not flagged, and the value never leaks.
+    assert not any("DATABASE_URL_APP" in v for v in violations), violations
+    assert not any("JWT_SECRET" in v for v in violations), violations
+    assert not any("dotenv-secret" in v for v in violations), violations
+
+
+def test_participant_startup_env_check_passes_without_a_dotenv_file(tmp_path, monkeypatch):
+    """No .env in the process cwd (CI, containers): no dotenv violations and
+    the check stays green for an otherwise clean environment."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "not-a-dotenv.txt").write_text("DATABASE_URL_GT=irrelevant\n")
+
+    assert config._dotenv_variable_names() == []
+    violations = config.validate_participant_startup()
+    assert not any(".env" in v for v in violations), violations

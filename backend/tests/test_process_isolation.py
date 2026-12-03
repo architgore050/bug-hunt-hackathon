@@ -1081,3 +1081,40 @@ def test_evaluator_pinning_decodes_percent_encoded_roles():
     assert _dsn_role("postgresql+psycopg://evaluator%5Fapp:pw@h/db") == "evaluator_app"
     assert _dsn_role("postgresql+psycopg://app%5Fapi:pw@h/db") == "app_api"
     assert _dsn_role("not a url") == ""
+
+
+# --- PR final review R1 NOTE-2: staff GT identity pinning regression tests ---
+
+
+def test_staff_pinning_rejects_wrong_gt_role():
+    """PR final review R1 NOTE-2: a wrong-but-present staff GT DSN (e.g. the
+    over-privileged legacy gt_admin credential) must not boot silently — the
+    staff GT DSN is pinned to gt_author in EVERY environment, mirroring the
+    evaluator worker's pinning (development here, so the production sentinel
+    is inert and only the pin can refuse)."""
+    from app.staff_app import init_staff_gt_engine
+
+    with pytest.raises(RuntimeError, match=r"Staff identity pinning failed.*gt_author"):
+        init_staff_gt_engine("postgresql+psycopg://gt_admin:not-the-dev-password@127.0.0.1:5499/bughunt")
+
+
+def test_staff_pinning_rejects_identity_override_query():
+    """A ?user= query parameter overrides the psycopg connect role and would
+    silently bypass staff pinning — rejected outright (W23-R2-a M1 pattern)."""
+    from app.staff_app import init_staff_gt_engine
+
+    with pytest.raises(RuntimeError, match="user=/username="):
+        init_staff_gt_engine("postgresql+psycopg://gt_author:pw@127.0.0.1:5499/bughunt?user=gt_admin")
+
+
+def test_staff_pinning_accepts_gt_author_and_initializes_engine(monkeypatch):
+    """The pinned role initializes the GT engine through the single wiring
+    point (engine creation stubbed so the test never mutates global state)."""
+    import app.staff_app as staff_app_module
+    from app.staff_app import init_staff_gt_engine
+
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(staff_app_module, "init_gt_engine", lambda url, name: calls.append((url, name)))
+
+    assert init_staff_gt_engine("postgresql+psycopg://gt_author:pw@127.0.0.1:5499/bughunt") is True
+    assert calls == [("postgresql+psycopg://gt_author:pw@127.0.0.1:5499/bughunt", "bughunt-staff-api")]

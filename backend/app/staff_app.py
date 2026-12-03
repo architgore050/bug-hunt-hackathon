@@ -82,10 +82,17 @@ def init_staff_gt_engine(
     keeps db_gt imports inside this module).
 
     W1-R2-a MAJOR-1: the production GT-DSN sentinel check lives HERE — the
-    single wiring point every caller goes through — so the staff app AND the
-    staff app refuses to boot on the dev-only GT credential (the
-    pre-split config did this for the merged app; the check must not regress
-    during the transition).
+    single wiring point every caller goes through — so the staff app (and,
+    until its Wave 4 deletion, the combined shim) refuses to boot on the
+    dev-only GT credential (the pre-split config did this for the merged
+    app; the check must not regress during the transition).
+
+    PR final review R1 NOTE-2 (defense-in-depth, mirroring the evaluator
+    worker): the GT DSN is IDENTITY-PINNED to the ``gt_author`` role in
+    every environment — a wrong-but-present DSN (e.g. the over-privileged
+    legacy ``gt_admin`` credential) must not boot silently, and a
+    ``user=``/``username=`` query parameter that would override the
+    connect role is refused. Names only, never values, in errors.
     """
     url = database_url_gt if database_url_gt is not None else get_staff_settings().database_url_gt
     if not url:
@@ -95,6 +102,19 @@ def init_staff_gt_engine(
         for v in gt_violations:
             log.critical("startup config violation: %s", v)
         raise RuntimeError("Refusing to start with an insecure GT configuration: " + "; ".join(gt_violations))
+    from .config import _dsn_role, dsn_has_identity_override
+
+    if dsn_has_identity_override(url):
+        raise RuntimeError(
+            "Staff identity pinning failed: a user=/username= query parameter would override "
+            "the connect role; configure the DSN role in the userinfo, not the query"
+        )
+    role = _dsn_role(url)
+    if role != "gt_author":
+        raise RuntimeError(
+            "Staff identity pinning failed: the GT DSN must use the gt_author role "
+            f"(got {role or 'an unparseable DSN'})"
+        )
     init_gt_engine(url, application_name)
     return True
 

@@ -482,7 +482,10 @@ def validate_gt_dsn_for_production(url: str, *, process_name: str) -> list[str]:
 # even carry GT credentials or the legacy acknowledgment bypass. Exact names
 # plus token-boundary GT matches (DATABASE_URL_GT, GT_*, *_GT_*) and
 # GROUND_TRUTH_* spellings — see _forbidden_env_violations for the precise
-# matcher (a bare substring match would false-positive on TARGET/PGTZ).
+# matcher (a bare substring match would false-positive on TARGET/PGTZ). The
+# scan covers BOTH os.environ and the dotenv file pydantic-settings reads
+# (.env in the process cwd), so a stale dev .env cannot smuggle a GT
+# credential past the check (PR final review R1 MINOR-2).
 FORBIDDEN_PARTICIPANT_ENV_EXACT = (
     "DATABASE_URL_GT",
     "DATABASE_URL_ADMIN",
@@ -536,11 +539,45 @@ def is_forbidden_participant_env(name: str) -> bool:
     return name in FORBIDDEN_PARTICIPANT_ENV_EXACT or "GT" in tokens or "GROUND_TRUTH" in upper
 
 
+def _dotenv_variable_names(path: str = ".env") -> list[str]:
+    """Names (never values) defined in the dotenv file pydantic-settings reads.
+
+    The shared ``Settings`` and the process-specific staff/evaluator settings
+    all use ``env_file=".env"`` resolved against the process cwd. A stale dev
+    ``.env`` carrying a GT DSN would otherwise reach pydantic-settings without
+    ever appearing in ``os.environ``, so the participant fail-closed check
+    scans the SAME file's variable names (PR final review R1 MINOR-2: no
+    dotenv blind spot). Only KEY names are extracted — values are never read,
+    so a refusal message can never echo a credential.
+    """
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.readlines()
+    except OSError:
+        return []
+    names: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        match = re.match(r"(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", stripped)
+        if match:
+            names.append(match.group(1))
+    return names
+
+
 def _forbidden_env_violations() -> list[str]:
     violations: list[str] = []
     for name in sorted(os.environ):
         if is_forbidden_participant_env(name):
             violations.append(f"forbidden environment variable present: {name}")
+    # Dotenv channel (PR final review R1 MINOR-2): pydantic-settings merges
+    # .env into Settings independently of os.environ, so the fail-closed
+    # check must scan the file's variable names too. Over-blocking is the
+    # safe failure here: the operator removes the stale variable.
+    for name in _dotenv_variable_names():
+        if is_forbidden_participant_env(name):
+            violations.append(f"forbidden variable defined in .env (dotenv channel): {name}")
     return violations
 
 
