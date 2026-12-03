@@ -87,6 +87,14 @@ def _ensure_packaging_flag_manifests() -> None:
     ]
     if all(path.exists() for path in needed):
         return
+    # NOTE (W4-R2-a carried minor, investigated and REJECTED): scrubbing
+    # JWT_SECRET here would break the sidequest consistency test by design —
+    # the suite regenerates BOTH the untracked plaintext manifests AND the
+    # tracked organizer/sidequest-flags.json under the workspace secret so
+    # they stay consistent (the committed file is the packaging-time
+    # reference; the workspace copy is generated state and must never be
+    # committed — see docs/implementation/REM-002/STATUS.md). The guard
+    # against accidental commits is procedural + review, matching baseline.
     proc = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts" / "build_marina_challenge.py"), "--flags-only"],
         capture_output=True,
