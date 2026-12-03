@@ -1,6 +1,6 @@
 # REM-002 / AUD-038 — Implementation STATUS
 
-**Last updated:** 2026-12-03 (Waves 0-5 + main-merge + PR final review COMPLETE: 2 rounds, 2 fresh-context reviewers, both SATISFIED, all findings fixed)
+**Last updated:** 2026-12-03 (Waves 0-5 + FOUR main merges absorbed + PR final review COMPLETE: 2 rounds, 2 fresh-context reviewers, both SATISFIED; CI-outage-era validation done locally against an embedded PostgreSQL — see WAVE_LOG 2026-12-03 entries; GitHub Actions has created no run repo-wide since 2026-12-01T21:28Z — owner action required)
 
 | Item | Value |
 |---|---|
@@ -9,7 +9,7 @@
 | Implementation PR | https://github.com/devansh1012007/bug-hunt-hackathon/pull/71 (living PR; all waves land on it) |
 | Related but SEPARATE PRs | #67 (scoring/admin workstream — untouched), #68 (REM-002 docs assignment), #69 (DB-4 docs) |
 | Current wave | Waves 0-5 CLOSED + post-merge integration DONE + PR FINAL REVIEW COMPLETE (round 1: reviewer 1 SATISFIED, fixes in 8e0b343; round 2: reviewer 2 SATISFIED, all 7 round-1 fixes VERIFIED, MINOR-B1 fixed). Review records: reviews/PR_R1_reviewer.md, reviews/PR_R2_reviewer.md |
-| Next action | Owner: run scripts/verify_split.py in the deployment environment (zero FAIL, zero SKIP), close D-003/D-004 decisions, then mark the TODO entry per its written criteria. Nothing further pending from the implementation side |
+| Next action | Owner: (1) restore GitHub Actions — no run has been created for ANY branch since 2026-12-01T21:28Z (run 46749153241 is a re-run stuck `queued` with zero jobs; pushes to main 2026-12-03 also trigger nothing) — then let CI validate 9f781c1; (2) run scripts/verify_split.py in the deployment environment (zero FAIL, zero SKIP); (3) close D-003/D-004 decisions; (4) mark the TODO entry per its written criteria. Nothing further pending from the implementation side |
 
 ## Wave state
 
