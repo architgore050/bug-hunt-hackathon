@@ -584,3 +584,22 @@ spec (never by side-picking):
   STATUS.md carries the renumber note. Dated REVIEW_*.md records intentionally keep
   historical citations. Chain verified: 0025_event_scoped (Archit) → 0026_level_ticket
   (creates table) → 0027_db4 (hardens grants after) — the CI failure mode is eliminated.
+
+### CI VERIFIED GREEN (2026-12-03, run 47082341253) — supersedes the account-hold record
+
+- The account-level Actions hold is LIFTED: push/PR event ingestion resumed and runs execute.
+  The push of the renumber commit (`23f5aea`) triggered the first full CI execution of this
+  branch: **CI run `47082341253` = SUCCESS (5m5s), all 15 jobs green** — Backend quality,
+  Challenge A/B parity, Frontend quality, Challenge Option B, ALL nine Backend tests shards
+  (v3.6-workspace 3m24s, v3.6-execution, participant 4m25s, admin-core, admin-followups,
+  evaluator, flow-and-workers 4m45s, auth, pytest+coverage), Source hygiene, gitleaks, and the
+  **Backend e2e journey — all 46 checks against the live stack (2m50s)**, including
+  Apply-migrations over the full 27-migration chain (0025_event_scoped → 0026_level_ticket →
+  0027_db4) and the seed. CodeQL run `47082341246` = SUCCESS (advisory, 3 analyzers).
+- PR #70 state after the fix: `mergeable: MERGEABLE / mergeState: CLEAN` — the merge conflicts
+  this workstream was opened to resolve are fully resolved and CI-verified.
+- Remaining annotations are pre-existing repo-wide warnings, not from this branch: Node.js 20
+  runner deprecation on actions/cache, and a React setState-in-effect advisory on the
+  pre-existing `src/components/event/ConfirmModal.tsx`.
+- This record supersedes the "no CI execution possible from 2026-12-01T21:28Z onward" entries
+  above (they were true when recorded; the hold ended between 09:29 and 09:35 UTC today).
