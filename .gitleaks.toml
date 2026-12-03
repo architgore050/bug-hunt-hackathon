@@ -16,6 +16,12 @@
 # secret, with plaintexts generated at packaging time and kept untracked. The
 # path scope (anchored to the single tracked file at the repo root) is
 # intentional; a real key in any other file, or under any other rule, still fails.
+# The prod-secret filler literal is a synthetic value inside the REM-002
+# process-isolation test fixture (backend/tests/test_process_isolation.py,
+# test_participant_app_boots_in_production_config): dummy filler env assigned
+# only within an ephemeral subprocess to prove the participant app boots in
+# production without ground-truth variables. No real credential; scoped to
+# that exact literal, same rationale as tok-journey-1234567890.
 [extend]
 useDefault = true
 
@@ -24,5 +30,5 @@ id = "generic-api-key"
 [rules.allowlist]
 condition = "OR"
 regexTarget = "match"
-regexes = ['(?i)idempotency[-_]?key', 'bughunt-rekey-v1', 'tok-journey-1234567890']
+regexes = ['(?i)idempotency[-_]?key', 'bughunt-rekey-v1', 'tok-journey-1234567890', 'prod-secret-0123456789abcdef0123456789abcdef']
 paths = ['^organizer/sidequest-flags\.json$']
