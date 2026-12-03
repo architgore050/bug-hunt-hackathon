@@ -376,3 +376,21 @@ def test_evidence_toolchain_files_exist(path):
     """The evidence toolchain this suite verifies must actually be present —
     a silently deleted script would turn every check above into a lie."""
     assert (REPO_ROOT / path).is_file(), f"{path} is missing from the evidence toolchain"
+
+
+def test_verify_split_redact_masks_exotic_passwords():
+    """W5-R1-a MINOR-1 (durable pin): DSN passwords containing '/' or '@'
+    must be fully masked; non-DSN text and password-less DSNs untouched."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "verify_split", pathlib.Path(__file__).resolve().parent.parent.parent / "scripts" / "verify_split.py"
+    )
+    vs = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vs)
+    assert vs.redact("postgresql://user:pa/ss@host/db") == "postgresql://user:***@host/db"
+    assert vs.redact("postgresql://user:p@ssw0rd@host/db") == "postgresql://user:***@host/db"
+    assert vs.redact("postgresql://user:plain@host:5434/db?x=1") == "postgresql://user:***@host:5434/db?x=1"
+    assert vs.redact("a://u:p@h1/d b://u2:p2@h2/x") == "a://u:***@h1/d b://u2:***@h2/x"
+    assert vs.redact("no-dsn plain text") == "no-dsn plain text"
+    assert vs.redact("postgresql://user@host/db") == "postgresql://user@host/db"

@@ -84,5 +84,9 @@
 ## Wave 5 — review cycle record — 2026-12-05
 
 Round 1 (dual, fresh): reviewer 1 (W5-R1-a) SATISFIED — 2 minors (redact backstop under-masks / and @ passwords; worker.py main() retirement undecided) + 3 notes; reviewer 2 (W5-R1-b) SATISFIED — 2 minors (CI_CD/TESTING_STRATEGY/STATUS doc currency) + 4 notes; §9 coverage table verified complete-or-explicitly-deferred; process-isolation CI job predicted green end-to-end (pyyaml present, verify_split --no-write exits 0 on fresh runners).
-Round 1 fixes (8fb2ed9): token-based redact() with unit-verified behavior; DECISIONS.md D-004 records worker.py main() retirement as owner decision; STATUS/CI docs currency; EVIDENCE.md regenerated at head.
+Round 1 fixes (8fb2ed9): token-based redact() (behavior verified by probe; durable unit test added in the round-2 commit); DECISIONS.md D-004 records worker.py main() retirement as owner decision; docs currency; EVIDENCE.md regenerated at head.
 Round 2: verification round (W5-R2) covering both reviewers' minor-fix confirmation + final battery.
+
+## Wave 5 — round 2 (W5-R2) — closure checklist — 2026-12-05
+
+Round-2 verifier: NOT SATISFIED at e177eef — closure blocker: round-1 fix commit orphaned `import re` in scripts/verify_split.py (repo-root ruff F401 → CI backend-quality red). Fixed (ruff --fix + format): repo-root ruff clean. Also landed: STATUS header-row currency, CI_CD_PIPELINE 'once wired' phrasing, durable redact() unit test in test_adversarial_isolation.py. All scoped batteries green at the closure commit (75 passed; 936 collected; guards exit 0; verify_split --no-write exit 0). Wave 5 CLOSED code-side; deployment-environment evidence + D-003/D-004 remain owner-gated by design.

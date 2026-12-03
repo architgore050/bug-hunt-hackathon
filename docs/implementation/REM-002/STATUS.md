@@ -8,8 +8,8 @@
 | Implementation branch | `fix/rem-002-process-isolation` |
 | Implementation PR | https://github.com/devansh1012007/bug-hunt-hackathon/pull/71 (living PR; all waves land on it) |
 | Related but SEPARATE PRs | #67 (scoring/admin workstream — untouched), #68 (REM-002 docs assignment), #69 (DB-4 docs) |
-| Current wave | Wave 5 — adversarial verification, readiness evidence, docs, TODO closure — implementation DONE (agent W5-A); lead owes ci.yml shard-guard wiring + the >=2-reviewer review round |
-| Next action | LEAD: add `backend/tests/test_adversarial_isolation.py` to ci.yml (REM-081 guard currently fails on exactly that file — natural home: the process-isolation job, no DB needed), then run the Wave 5 review cycles; owner decisions (DECISIONS.md D-003) stay open (admin hostname/D-001, cutover date, gt_admin/scheduler revocation) — deployment gates stay closed until answered |
+| Current wave | Wave 5 CLOSED code-side (round-2 checklist landed); program complete pending owner-gated deployment evidence |
+| Next action | Owner: run scripts/verify_split.py in the deployment environment, close D-003/D-004 decisions, then mark the TODO entry per its written criteria. Nothing further pending from the implementation side |
 
 ## Wave state
 

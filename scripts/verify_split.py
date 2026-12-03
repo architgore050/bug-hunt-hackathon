@@ -58,7 +58,6 @@ import argparse
 import datetime
 import os
 import pathlib
-import re
 import socket
 import subprocess
 import sys
@@ -68,6 +67,7 @@ BACKEND = REPO_ROOT / "backend"
 DEFAULT_REPORT = REPO_ROOT / "docs" / "implementation" / "REM-002" / "EVIDENCE.md"
 
 PASS, FAIL, SKIP = "PASS", "FAIL", "SKIP"
+
 
 def redact(text: str) -> str:
     """Mask DSN passwords; nothing else in this tool's output is secret.

@@ -46,7 +46,7 @@ This job keeps the original `Backend tests (pytest + coverage)` check name so br
 
 ### Job 5: process-isolation (REM-002, no database)
 
-Runs `python -m pytest tests/test_process_isolation.py` (plus the Wave 5 adversarial file once wired) with NO postgres service: the structural participant/GT process-isolation tests (fail-closed startup in subprocesses, import graph, route inventories, allowlists, compose/systemd manifest assertions) need no database. The job also runs `bash scripts/check_no_evaluator_split.sh --compose-check` — the retired-acknowledgment grep guard plus YAML/Dockerfile structural assertions of the split stack (api = participant app with no GT env; staff-api with no published port; worker = evaluator_worker.py on evaluator_app+gt_reader).
+Runs `python -m pytest tests/test_process_isolation.py` (plus the Wave 5 adversarial file wired since Wave 5) with NO postgres service: the structural participant/GT process-isolation tests (fail-closed startup in subprocesses, import graph, route inventories, allowlists, compose/systemd manifest assertions) need no database. The job also runs `bash scripts/check_no_evaluator_split.sh --compose-check` — the retired-acknowledgment grep guard plus YAML/Dockerfile structural assertions of the split stack (api = participant app with no GT env; staff-api with no published port; worker = evaluator_worker.py on evaluator_app+gt_reader).
 
 ### Job 6: backend-e2e (split stack)
 
