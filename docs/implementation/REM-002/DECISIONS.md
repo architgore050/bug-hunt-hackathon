@@ -35,3 +35,10 @@ Sent/recording the packet. Owner (Devansh) answers pending. Program proceeds on 
 - Production cutover date + whether any live/staging environment currently runs the combined API (spec §12 Q4).
 - `gt_admin`/`scheduler` revocation sign-off (Wave 5).
 - Admin hostname availability (Cloudflare Access) before D1.
+
+
+## D-004 — worker.py legacy main() retirement — 2026-12-05 (W5-R1-a MINOR-2)
+
+`backend/worker.py` still ships `main()`, the legacy combined entrypoint (accepts any DSN roles, holds GT). No manifest (compose/systemd/run_dev/CI/Dockerfile) references it since Wave 4; `evaluator_worker.py` is the only worker entrypoint, identity-pinned to evaluator_app + gt_reader. The `main()` function remains because `test_evaluator_worker_validates_gt_dsn` and dev muscle-memory use it, and its removal is a behavioral deletion best taken with the legacy-role revocation (D-001 Q5 / Wave 5 owner sign-off) rather than piecemeal.
+
+**Decision (recorded, pending owner confirmation):** keep `worker.py` as a dev-only library + legacy entrypoint until the gt_admin/scheduler revocation sign-off; then delete `main()` (keep `run_loop`), update its test, and add a guard-script entry refusing any new manifest reference to `worker.py` as an entrypoint. Interim guard: `scripts/check_no_evaluator_split.sh --compose-check` already asserts the compose worker entrypoint is `evaluator_worker.py`.

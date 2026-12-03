@@ -10,7 +10,6 @@
 | Related but SEPARATE PRs | #67 (scoring/admin workstream — untouched), #68 (REM-002 docs assignment), #69 (DB-4 docs) |
 | Current wave | Wave 5 — adversarial verification, readiness evidence, docs, TODO closure — implementation DONE (agent W5-A); lead owes ci.yml shard-guard wiring + the >=2-reviewer review round |
 | Next action | LEAD: add `backend/tests/test_adversarial_isolation.py` to ci.yml (REM-081 guard currently fails on exactly that file — natural home: the process-isolation job, no DB needed), then run the Wave 5 review cycles; owner decisions (DECISIONS.md D-003) stay open (admin hostname/D-001, cutover date, gt_admin/scheduler revocation) — deployment gates stay closed until answered |
-| Blockers | None code-side. ci.yml shard guard WILL FAIL until the lead lists test_adversarial_isolation.py (simulated locally: exactly one missing file) |
 
 ## Wave state
 

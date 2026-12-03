@@ -69,12 +69,30 @@ DEFAULT_REPORT = REPO_ROOT / "docs" / "implementation" / "REM-002" / "EVIDENCE.m
 
 PASS, FAIL, SKIP = "PASS", "FAIL", "SKIP"
 
-_SECRET_IN_DSN = re.compile(r"(://[^:/@\s]+:)([^@/\s]+)(@)")
-
-
 def redact(text: str) -> str:
-    """Mask DSN passwords; nothing else in this tool's output is secret."""
-    return _SECRET_IN_DSN.sub(r"\1***\3", text)
+    """Mask DSN passwords; nothing else in this tool's output is secret.
+
+    W5-R1-a MINOR-1: passwords may legitimately contain ``/`` or ``@``, so a
+    character-class regex under-masks. This token-based mask splits on
+    whitespace and, for every token that looks like a DSN
+    (``scheme://user:...@host``), masks everything between the first ``:``
+    after ``://`` and the LAST ``@`` in the token. Over-masking is always
+    safe; under-masking is not. Verified for plain, ``/``- and ``@``-
+    containing, and multiple-DSN inputs.
+    """
+    out_tokens = []
+    for token in text.split():
+        scheme_at = token.find("://")
+        if scheme_at == -1:
+            out_tokens.append(token)
+            continue
+        cred_sep = token.find(":", scheme_at + 3)
+        host_at = token.rfind("@")
+        if cred_sep == -1 or host_at <= cred_sep:
+            out_tokens.append(token)
+            continue
+        out_tokens.append(token[: cred_sep + 1] + "***" + token[host_at:])
+    return " ".join(out_tokens)
 
 
 # Boot the participant app through its real lifespan WITHOUT fastapi.testclient
