@@ -457,3 +457,51 @@ def test_staff_graph_check_is_wired_into_ci():
     detection."""
     text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "check_staff_graph_routes.py" in text, "ci.yml must run scripts/check_staff_graph_routes.py"
+
+
+# --- REM-002 review L-13: the staff route-family list has ONE source ------------
+
+
+def test_staff_route_family_lists_share_one_source():
+    """L-13: the staff route-family list used to be enumerated in five places
+    (config, test inventories, the vite dev proxy, the e2e probes, the
+    runbook) with no single source of truth — the drift vector behind the
+    H-3 class. app.config.FORBIDDEN_PARTICIPANT_ROUTE_PREFIXES +
+    FORBIDDEN_PARTICIPANT_ROUTES are now the canonical definition (the
+    participant startup scan enforces them; the inventories pin the route
+    unions); this test pins the remaining SURFACES to that definition so
+    proxy or doc drift fails CI instead of surfacing at event time.
+    """
+    import re
+
+    from app.config import FORBIDDEN_PARTICIPANT_ROUTE_PREFIXES, FORBIDDEN_PARTICIPANT_ROUTES
+
+    # (1) The vite dev proxy: plain prefix keys == the canonical prefixes.
+    vite = (REPO_ROOT / "frontend" / "vite.config.ts").read_text(encoding="utf-8")
+    start = vite.index("const staffProxy = {")
+    proxy_block = vite[start : vite.index("const participantProxy", start)]
+    plain_keys = set(re.findall(r"^\s*'(/v1/[a-z]+)':", proxy_block, re.MULTILINE))
+    assert plain_keys == set(FORBIDDEN_PARTICIPANT_ROUTE_PREFIXES), (
+        f"vite staffProxy prefixes drifted from config: {plain_keys ^ set(FORBIDDEN_PARTICIPANT_ROUTE_PREFIXES)}"
+    )
+
+    # (2) The vite dev proxy: one regex key per exact forbidden tuple
+    # (FastAPI {param} placeholders -> [^/]+ segments).
+    regex_keys = set(re.findall(r"'\^(/v1/[^']+)\$':", proxy_block))
+    for _method, path in FORBIDDEN_PARTICIPANT_ROUTES:
+        vite_shape = re.sub(r"\{[^}]+\}", "[^/]+", path)
+        assert vite_shape in regex_keys, f"vite staffProxy is missing the relocated staff route {path}"
+
+    # (3) The runbook's gateway route map names every family and every
+    # relocated route (operators route by this list).
+    runbook = (REPO_ROOT / "docs" / "DEPLOYMENT_RUNBOOK.md").read_text(encoding="utf-8")
+    for prefix in FORBIDDEN_PARTICIPANT_ROUTE_PREFIXES:
+        assert f"`{prefix}`" in runbook, f"RUNBOOK §6.6 no longer names the staff family {prefix}"
+    for _method, path in FORBIDDEN_PARTICIPANT_ROUTES:
+        assert path.split("{", 1)[0] in runbook, f"RUNBOOK §6.6 no longer names the relocated staff route {path}"
+
+    # (4) The e2e journey probes one representative per family (pinned
+    # separately above); the prefixes it probes must all be canonical.
+    journey = (REPO_ROOT / "scripts" / "e2e_journey.py").read_text(encoding="utf-8")
+    for prefix in FORBIDDEN_PARTICIPANT_ROUTE_PREFIXES:
+        assert f"{prefix}/" in journey, f"e2e_journey.py lost its {prefix} probe"

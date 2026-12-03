@@ -249,6 +249,17 @@ def set_status(incident_id: str, body: StatusIn, request: Request, p: Principal 
     incident_id = _require_uuid(incident_id, "incident_id")
     with app_session() as s:
         row = _incident_row(s, incident_id, p.tenant_id)
+        # REM-002 review L-4: lock the incident row FOR UPDATE before the
+        # transition check (the same lock apply_penalty takes) — the unlocked
+        # read + bare UPDATE let two concurrent organizer PATCHes land an
+        # illegal transition (e.g. both reading 'open' and both moving to
+        # 'resolved' while one should have failed).
+        locked_status = s.execute(
+            text("SELECT status FROM app.incidents WHERE id = CAST(:id AS uuid) FOR UPDATE"),
+            {"id": incident_id},
+        ).scalar_one_or_none()
+        if locked_status is not None and locked_status != row["status"]:
+            row = {**row, "status": locked_status}
         if body.status not in STATUS_TRANSITIONS[row["status"]]:
             raise ApiError("VALIDATION_ERROR", details={"status": f"Cannot change {row['status']} to {body.status}."})
         s.execute(

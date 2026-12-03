@@ -75,6 +75,37 @@ MARKERS=(
   "sourceMappingURL"
 )
 
+# check_dist_freshness <dist_dir> — REM-002 review L-14: the scan certifies
+# BUILT bytes; a stale artifact certifies nothing (a source edit followed by
+# a scan of the OLD dist passes green and proves nothing about the new code).
+# Fails loudly when any build input (frontend/src, the entry HTMLs, the vite
+# configs) is newer than the newest file in the artifact. NOT part of
+# scan_dist: the self-test exercises scan_dist against fixture trees that
+# are (correctly) newer than everything in the repo.
+check_dist_freshness() {
+  local dist="$1"
+  local newest_dist_file
+  newest_dist_file="$(find "$dist" -type f -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -n 1 | cut -d' ' -f2-)"
+  if [ -z "$newest_dist_file" ]; then
+    return 0  # scan_dist reports the missing/empty build below
+  fi
+  local stale_input
+  stale_input="$(find \
+    "$REPO_ROOT/frontend/src" \
+    "$REPO_ROOT/frontend/index.html" \
+    "$REPO_ROOT/frontend/admin.html" \
+    "$REPO_ROOT/frontend/vite.config.ts" \
+    "$REPO_ROOT/frontend/vite.config.staff.ts" \
+    -type f -newer "$newest_dist_file" -print -quit 2>/dev/null || true)"
+  if [ -n "$stale_input" ]; then
+    echo "FAIL: the built participant artifact is STALE — ${stale_input#$REPO_ROOT/} is newer than the newest dist file." >&2
+    echo "       Rebuild first (npm run build in frontend/); scanning a stale artifact proves nothing." >&2
+    return 1
+  fi
+  echo "  FRESH  artifact is newer than every build input"
+  return 0
+}
+
 # scan_dist <dist_dir> — prints a per-marker report; returns nonzero when any
 # violation is found. Kept as a function so --self-test can exercise it
 # against fixture trees.
@@ -228,6 +259,35 @@ run_self_test() {
   mkdir -p "$tmp/case"
   check_case "empty dist dir (no JS emitted)" fail
 
+  # L-14: the staleness guard itself — a fresh fixture passes, a dist older
+  # than a build input fails loudly.
+  local fresh_tmp
+  fresh_tmp="$(mktemp -d)"
+  mkdir -p "$fresh_tmp/dist/assets" "$fresh_tmp/frontend/src"
+  echo "x" >"$fresh_tmp/dist/assets/index-x.js"
+  echo "x" >"$fresh_tmp/frontend/src/App.tsx"
+  echo "x" >"$fresh_tmp/frontend/index.html"
+  echo "x" >"$fresh_tmp/frontend/admin.html"
+  echo "x" >"$fresh_tmp/frontend/vite.config.ts"
+  echo "x" >"$fresh_tmp/frontend/vite.config.staff.ts"
+  # Deterministic ordering (files created in the same shell command can share
+  # a timestamp): force the artifact old, then rebuild-new for the pass case.
+  touch -d "2000-01-01 00:00:00" "$fresh_tmp/dist/assets/index-x.js"
+  if REPO_ROOT="$fresh_tmp" check_dist_freshness "$fresh_tmp/dist" >/dev/null 2>&1; then
+    echo "  self-test FAIL (expected fail): stale artifact (newer src) accepted" >&2
+    failures=$((failures + 1))
+  else
+    echo "  self-test OK   (expected fail): stale artifact (newer src) rejected"
+  fi
+  touch "$fresh_tmp/dist/assets/index-x.js"
+  if REPO_ROOT="$fresh_tmp" check_dist_freshness "$fresh_tmp/dist" >/dev/null 2>&1; then
+    echo "  self-test OK   (expected pass): rebuilt artifact accepted"
+  else
+    echo "  self-test FAIL (expected pass, got fail): fresh artifact rejected" >&2
+    failures=$((failures + 1))
+  fi
+  rm -rf "$fresh_tmp"
+
   rm -rf "$tmp"
   if [ "$failures" -ne 0 ]; then
     echo "participant artifact scan self-test: $failures case(s) FAILED" >&2
@@ -242,6 +302,7 @@ case "${1:-}" in
     ;;
   "")
     echo "participant artifact scan: $DIST_PARTICIPANT"
+    check_dist_freshness "$DIST_PARTICIPANT" || exit 1
     scan_dist "$DIST_PARTICIPANT"
     ;;
   *)

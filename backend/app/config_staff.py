@@ -2,10 +2,11 @@
 
 The staff API is a separate process with its own credential boundary: it MAY
 hold a GT authoring DSN (``database_url_gt``) which its lifespan passes to
-``app.db_gt.init_gt_engine``. This module is imported only by the staff app
-(and the transitional combined shim, which shares the staff half's wiring);
-the participant app must never import it — enforced by the participant
-startup checks and the import-graph tests.
+``app.db_gt.init_gt_engine`` (identity-pinned to ``gt_author`` in every
+environment — PR final review R1 NOTE-2). This module is imported only by
+the staff app; the participant app must never import it — enforced by the
+participant startup checks and the import-graph tests (the transitional
+combined shim that also imported it was deleted in Wave 4).
 
 The default env name stays ``DATABASE_URL_GT``: the PROCESS BOUNDARY, not the
 variable name, separates the staff authoring credential from the evaluator's
@@ -28,10 +29,12 @@ class StaffSettings(BaseSettings):
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
-    # GT authoring DSN (gt_author role in Wave 3; today gt_admin). Empty means
-    # "this staff process has no GT access": the app still constructs and its
-    # non-GT routes work, but gt-dependent routes raise at call time. Tests
-    # that need GT inject the URL via the constructor, never via the env.
+    # GT authoring DSN — identity-pinned to the gt_author role in every
+    # environment (Wave 3 + PR final review R1 NOTE-2; the legacy gt_admin
+    # credential is refused at boot). Empty means "this staff process has no
+    # GT access": the app still constructs and its non-GT routes work, but
+    # gt-dependent routes raise at call time. Tests that need GT inject the
+    # URL via the constructor, never via the env.
     database_url_gt: str = ""
 
 

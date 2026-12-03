@@ -2,12 +2,15 @@
 
 Claims jobs with FOR UPDATE SKIP LOCKED + leases, runs handlers outside the
 claim transaction, retries with backoff, dead-letters after max attempts.
-Run with:  python worker.py  (see scripts/run_dev.sh)
 
 REM-002 Wave 3: the LOOP lives in :func:`run_loop` so the real evaluator
 entrypoint (``backend/evaluator_worker.py``: evaluator_app + gt_reader
-identities) runs the exact same semantics as this legacy combined entrypoint
-(app_api + gt_admin env DSNs until Wave 4 retires it).
+identities — what compose/systemd/run_dev.sh all run) executes the exact
+same semantics as this legacy combined entrypoint. REM-002 review M-6 /
+D-004: ``main()`` here is a legacy rollback entrypoint, identity-pinned to
+the SAME pair (evaluator_app + gt_reader — it refuses anything else at
+boot), wired into NO deployment manifest; it is kept only until the
+legacy-role revocation sign-off, then deleted.
 
 REM-021: the singleton auto-submit deadline scan is guarded by a PostgreSQL
 session advisory lock, so with N workers running only the elected leader runs
@@ -119,10 +122,16 @@ def _try_acquire_leader_lock() -> bool:
     # evaluator_app DSN) locks on ITS OWN identity instead of the import-time
     # app_api default a ``from app.db import app_engine`` binding would freeze.
     conn = db.app_engine.connect().execution_options(isolation_level="AUTOCOMMIT")
-    acquired = conn.execute(
-        text("SELECT pg_try_advisory_lock(:k) AS acquired"),
-        {"k": AUTO_SUBMIT_LEADER_LOCK_KEY},
-    ).scalar()
+    try:
+        acquired = conn.execute(
+            text("SELECT pg_try_advisory_lock(:k) AS acquired"),
+            {"k": AUTO_SUBMIT_LEADER_LOCK_KEY},
+        ).scalar()
+    except BaseException:
+        # REM-002 review L-9: a failure between connect() and the lock query
+        # used to leak the pool connection until GC; close it deterministically.
+        conn.close()
+        raise
     if not acquired:
         conn.close()
         return False

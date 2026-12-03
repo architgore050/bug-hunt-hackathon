@@ -254,16 +254,17 @@ def _run_isolated(code: str):
     """Run a snippet in a fresh interpreter (no test-order gt materialization)."""
     import subprocess
 
-    from conftest import BACKEND
-
     # REM-002: the snippet imports the participant app, so the child env must
     # be GT-free exactly like a real participant process (fail-closed startup
     # would otherwise reject the boot for reasons unrelated to the assertion).
-    env = {
-        k: v
-        for k, v in os.environ.items()
-        if k not in ("DATABASE_URL_GT", "DATABASE_URL_ADMIN", "EVALUATOR_SPLIT") and "GT" not in k.upper()
-    }
+    # REM-002 review L-11: the scrub uses the PRODUCTION token-boundary
+    # matcher (config.is_forbidden_participant_env) instead of the old blunt
+    # "GT" substring filter, so the child keeps innocent variables (PGTZ,
+    # TARGET, ...) and the rule can never drift from the real startup check.
+    from app.config import is_forbidden_participant_env
+    from conftest import BACKEND
+
+    env = {k: v for k, v in os.environ.items() if not is_forbidden_participant_env(k)}
     return subprocess.run(
         [sys.executable, "-c", code],
         cwd=str(BACKEND),

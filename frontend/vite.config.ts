@@ -11,10 +11,13 @@ import tailwindcss from '@tailwindcss/vite'
 //
 // Dev (Wave 1 process split, scripts/run_dev.sh): the participant API runs
 // on http://127.0.0.1:8100 and the staff/admin API on http://127.0.0.1:8101.
-// Staff route families are proxied to :8101 and everything else to :8100,
-// mirroring the production gateway contract, so the refresh cookie stays
-// first-party on both origins. `npm run dev:staff` (vite.config.staff.ts)
-// instead proxies EVERYTHING to the staff API for admin/reviewer work.
+// Staff route families are proxied to :8101 and everything else to :8100 —
+// the intentional single-origin REHEARSAL shape: both families are reachable
+// through this one dev origin so the refresh cookie stays first-party.
+// Production is stricter (RUNBOOK §6.6): the public gateway REJECTS the
+// staff families; they are served on the separate admin origin only.
+// `npm run dev:staff` (vite.config.staff.ts) instead proxies EVERYTHING to
+// the staff API for admin/reviewer work.
 const staffProxy = {
   '/v1/admin': { target: 'http://127.0.0.1:8101', changeOrigin: false },
   '/v1/review': { target: 'http://127.0.0.1:8101', changeOrigin: false },

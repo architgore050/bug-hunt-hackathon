@@ -238,9 +238,19 @@ def evaluate_submission(payload: dict) -> None:
             # REM-007 (rescore idempotency): the team already holds this award
             # unit (e.g. a rescore re-ran the deterministic match); terminal
             # duplicate, no review item, no re-enqueue.
+            # REM-002 review L-6: only a STILL-EVALUABLE submission may be
+            # labeled duplicate — at-least-once redelivery of a job whose
+            # earlier delivery already matched used to flip the label
+            # matched_auto -> duplicate (points/claims/ledger stay exactly-once
+            # either way; the guard mirrors verify_flag's committed-effect
+            # early-exit). A submission already decided/ledgered keeps its
+            # stronger terminal label.
             session.execute(
-                text("UPDATE app.submissions SET status='duplicate' WHERE id = CAST(:sid AS uuid)"),
-                {"sid": submission_id},
+                text(
+                    "UPDATE app.submissions SET status='duplicate' "
+                    "WHERE id = CAST(:sid AS uuid) AND status = ANY(CAST(:evaluable AS varchar[]))"
+                ),
+                {"sid": submission_id, "evaluable": list(ARTIFACT_EVALUABLE_STATUSES)},
             )
         else:  # needs_review
             session.execute(

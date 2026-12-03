@@ -336,3 +336,55 @@ def test_gt_authoring_is_a_forbidden_participant_module():
     the static AST test (test_process_isolation) already forbids the import;
     the runtime scan is the last line of defense and was blind to it."""
     assert "app.gt_authoring" in config.FORBIDDEN_PARTICIPANT_MODULES
+
+
+# --- REM-002 review L-10: GT DSN dev-sentinel coverage (restored) ---------------
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # The pre-split default sentinel itself.
+        "postgresql+psycopg://gt_admin:gt_admin_dev@127.0.0.1:5434/bughunt",
+        # Dev passwords on any other host or port (the whole-URL sentinel
+        # could never catch these).
+        "postgresql+psycopg://gt_author:gt_author_dev@db.internal:6543/bughunt",
+        "postgresql+psycopg://gt_reader:gt_reader_dev@postgres:5432/bughunt",
+        # Cross-paired role/password: every dev password is public, so the
+        # wrong role's password in a GT DSN is refused too.
+        "postgresql+psycopg://gt_author:gt_admin_dev@db.internal:5432/bughunt",
+        # A percent-encoded dev credential still authenticates as the dev
+        # password and must not evade the guard.
+        "postgresql+psycopg://gt_author:gt%5Fauthor%5Fdev@db.internal:5432/bughunt",
+        # Query parameters must not hide the credential.
+        "postgresql+psycopg://gt_reader:gt_reader_dev@db.internal:5432/bughunt?sslmode=require",
+    ],
+)
+def test_gt_dsn_dev_sentinels_are_refused_in_production(monkeypatch, url):
+    """REM-002 review L-10: the split moved GT validation to
+    validate_gt_dsn_for_production and the old parametrized dev-sentinel
+    cases were lost — restored here (remote-host dev password, cross-paired
+    role/password, percent-encoded dev password)."""
+    from app.config import validate_gt_dsn_for_production
+
+    _clean_production_settings(monkeypatch)
+    violations = validate_gt_dsn_for_production(url, process_name="probe")
+    assert violations, f"GT dev credential must be refused in production: {url}"
+    assert any("dev-only" in v for v in violations), violations
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "postgresql+psycopg://gt_author:real-random-secret@db.internal:5432/bughunt",
+        "postgresql+psycopg://gt_reader:another-real-secret@postgres:5432/bughunt?sslmode=require",
+    ],
+)
+def test_gt_dsn_production_credentials_are_accepted(monkeypatch, url):
+    """The sentinel gate must not over-reject: a genuinely rotated GT
+    credential on any host passes (so the check cannot be 'fixed' by
+    refusing everything)."""
+    from app.config import validate_gt_dsn_for_production
+
+    _clean_production_settings(monkeypatch)
+    assert validate_gt_dsn_for_production(url, process_name="probe") == []

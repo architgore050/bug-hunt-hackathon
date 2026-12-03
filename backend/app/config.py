@@ -461,12 +461,24 @@ def dsn_has_identity_override(url: str) -> bool:
     """True when the DSN query string carries user/username — psycopg lets a
     ``?user=`` parameter override the connect role, which would silently
     bypass role pinning (W23-R2-a M1). Such DSNs are rejected outright by the
-    identity-pinned entrypoints."""
+    identity-pinned entrypoints.
+
+    REM-002 review L-8: a ``role=`` token inside ``?options=-c role=...``
+    overrides the session role the same way (SET ROLE at connect time) and is
+    rejected too — defense in depth; exploiting it also needs role
+    membership the bootstrap never grants. Ordinary libpq options (e.g.
+    ``options=-c timezone=UTC`` in every test DSN) stay allowed.
+    """
     try:
         query = parse_qsl(urlsplit(url).query, keep_blank_values=True)
     except ValueError:
         return True  # unparseable query: fail closed
-    return any(key.lower() in ("user", "username") for key, _value in query)
+    if any(key.lower() in ("user", "username") for key, _value in query):
+        return True
+    for key, value in query:
+        if key.lower() == "options" and re.search(r"(?:^|\s)-c\s*role\s*=", value.strip(), re.IGNORECASE):
+            return True
+    return False
 
 
 def validate_gt_dsn_for_production(url: str, *, process_name: str) -> list[str]:

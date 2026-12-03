@@ -130,12 +130,14 @@ while IFS= read -r -d '' file; do
   scan_file "$file"
 done < <(find "$REPO_ROOT/deploy" -type f ! -name '*.md' -print0 2>/dev/null)
 
-# Runtime scripts (shell + python) under scripts/, minus this guard itself and
+# Runtime scripts (shell + python) under scripts/ (RECURSIVE — REM-002 review
+# L-7: -maxdepth 1 let future scripts under scripts/tests/ and
+# scripts/architecture/ escape the guard), minus this guard itself and
 # markdown docs.
 while IFS= read -r -d '' file; do
   [ "$file" = "$REPO_ROOT/scripts/check_no_evaluator_split.sh" ] && continue
   scan_file "$file"
-done < <(find "$REPO_ROOT/scripts" -maxdepth 1 -type f \( -name '*.sh' -o -name '*.py' \) -print0 2>/dev/null)
+done < <(find "$REPO_ROOT/scripts" -type f \( -name '*.sh' -o -name '*.py' \) -print0 2>/dev/null)
 
 # Shipped backend code: the app package and top-level modules (entrypoints,
 # seed). Tests are covered by the allowlist above.

@@ -69,10 +69,18 @@ def admit_session(body: SessionAdmitIn, p: Principal = Depends(get_principal)):
     with app_session() as s:
         member = _member_context(s, p.id, p.tenant_id)
         workspace_id = _uuid(body.workspace_id, "workspace_id")
+        # REM-002 review L-5: the workspace row is locked FOR UPDATE so the
+        # admission serializes against the submission fence (which locks
+        # stage -> workspace row). The unlocked read used to let a session be
+        # admitted for a workspace the fence froze a moment later — harmless
+        # residue (downstream consumers re-check and fail closed), but a dead
+        # row all the same. practice.admit_session re-reads the row inside
+        # this same transaction, so the lock covers it. No lock-order cycle:
+        # this path takes no other row lock.
         ws = (
             s.execute(
                 text(
-                    "SELECT team_id, event_id, level_no, auth_version, write_epoch, revision, status FROM app.workspace_state WHERE workspace_id = CAST(:w AS uuid)"
+                    "SELECT team_id, event_id, level_no, auth_version, write_epoch, revision, status FROM app.workspace_state WHERE workspace_id = CAST(:w AS uuid) FOR UPDATE"
                 ),
                 {"w": workspace_id},
             )

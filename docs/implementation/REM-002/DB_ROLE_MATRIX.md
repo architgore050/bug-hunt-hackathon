@@ -53,7 +53,7 @@ A migration that adds a write-set table must extend the explicit INSERT/UPDATE l
 | Participant API (`app.participant_app`) | `DATABASE_URL_APP` → `app_api` | — (forbidden by startup) | unchanged |
 | Staff API (`app.staff_app`) | `DATABASE_URL_APP` → `admin_api` (Wave 4 wiring) | `DATABASE_URL_GT` → `gt_author` | two sessions, explicit two-phase boundary |
 | Evaluator worker (`backend/evaluator_worker.py`) | `DATABASE_URL_APP` → `evaluator_app` (bound via `db.init_app_engine`) | `DATABASE_URL_GT` → `gt_reader` | real entrypoint since W3; fails fast without either DSN |
-| Legacy combined worker (`backend/worker.py`) | import-time default (`app_api`) | `DATABASE_URL_GT` → `gt_reader` (PR final R3: identity-pinned, refuses any other role and `?user=` overrides) | legacy rollback entrypoint — wired into NO manifest since Wave 4 (D-004); `main()` is kept only until the legacy-role revocation sign-off, then deleted |
+| Legacy combined worker (`backend/worker.py`) | `DATABASE_URL_APP` → `evaluator_app` (REM-002 review M-6: pinned + rebound via `db.init_app_engine`, identical contract to the real entrypoint — a staff-env `python worker.py` refuses at boot instead of running the loop as `admin_api`) | `DATABASE_URL_GT` → `gt_reader` (PR final R3: identity-pinned, refuses any other role and `?user=` overrides) | legacy rollback entrypoint — wired into NO manifest since Wave 4 (D-004); `main()` is kept only until the legacy-role revocation sign-off, then deleted |
 | Seed (operator only, spec §5.5) | app DSN (`app_api`/explicit) | derived `gt_author` (env-overridable) | `--reset` cleanup (app TRUNCATEs + gt DELETEs + audit re-provisioning) runs on the `DATABASE_URL_ADMIN` owner connection |
 
 ## Retirement (Wave 5, after owner sign-off)
