@@ -33,6 +33,7 @@ Cannot be executed against a stub: this script runs against the live stack
 
 import argparse
 import json
+import re
 import sys
 import time
 import urllib.parse
@@ -576,6 +577,105 @@ def repair_level_phase(atok, rtok, tok, event_id, level_no, specs):
     return submission_id
 
 
+_TRANSIENT_RELEASE_KEYS = frozenset(
+    {
+        "open_review_items",
+        "pending_scoring_jobs",
+        "unresolved_submissions",
+        "pending_auto_submit_participants",
+    }
+)
+_OPEN_REVIEW_ITEMS_RE = re.compile(r"^\d+ open review items$")
+
+
+def _release_probe(atok: str, sid: str) -> tuple[int, str, dict | None]:
+    """One QUIET release round trip: (status, body, blockers dict or None).
+
+    Never records. The release route is idempotent (a second POST after
+    publication answers 200 already_published), so probing IS releasing:
+    the first 200 has published the stage.
+    """
+    code, text = raw_request(
+        "POST",
+        f"/v1/admin/stages/{sid}/release",
+        atok,
+        body=json.dumps({"action": "release", "reason": "journey"}).encode(),
+        content_type="application/json",
+        base=STAFF_BASE,
+    )
+    return code, text, _release_blockers_from(text)
+
+
+def _release_blockers_from(text: str) -> dict | None:
+    """Best-effort blockers from a failed release body, both API shapes.
+
+    The REM-006 preflight raises RELEASE_BLOCKED with details.blockers (a
+    LIST of strings); the per-stage work counter raises VALIDATION_ERROR with
+    details.release_blocked (a DICT of counts). For the transient check the
+    list form is normalized into a pseudo-dict {"open_review_items": n} when
+    every element is the "N open review items" shape; anything else (open
+    disputes, audit chain) reads as non-transient. Returns None when the body
+    carries no recognizable blockers (treat as non-transient).
+    """
+    try:
+        details = (json.loads(text).get("error") or {}).get("details") or {}
+    except json.JSONDecodeError:
+        return None
+    blockers = details.get("release_blocked")
+    if isinstance(blockers, dict):
+        return blockers
+    listed = details.get("blockers")
+    if isinstance(listed, list) and listed and all(_OPEN_REVIEW_ITEMS_RE.match(str(b)) for b in listed):
+        return {"open_review_items": sum(int(str(b).split()[0]) for b in listed)}
+    return None
+
+
+def _barrier_is_transient(blockers: dict | None) -> bool:
+    """True when every nonzero blocker is work this helper can clear itself.
+
+    Open review items (evaluation-created), queued/running scoring jobs,
+    submissions awaiting their review decision and the deadline scanner's
+    promised auto-submits all resolve within seconds via the accept loop,
+    the drains or the scanner itself. Anything else (dead jobs, open
+    disputes, audit chain) needs an operator, not a retry.
+    """
+    if blockers is None:
+        return False
+    return not {k: v for k, v in blockers.items() if v and k not in _TRANSIENT_RELEASE_KEYS}
+
+
+def _accept_queue_once(rtok: str, label: str) -> bool:
+    """Fetch the review queue and accept every actionable item once.
+
+    Returns True when at least one item was claimed (the caller drains and
+    re-probes); claims/decisions are recorded as the journey checks they are.
+    """
+    q = call("GET", "/v1/review/queue", rtok, None, 200, "review queue", record=False)
+    items = q.get("items") or q.get("queue") or []
+    for it in items:
+        iid = it.get("review_item_id") or it.get("id") or it.get("item_id")
+        call("POST", f"/v1/review/items/{iid}/claim", rtok, {}, 200, f"claim {str(iid)[:8]}")
+        call(
+            "POST",
+            f"/v1/review/items/{iid}/decision",
+            rtok,
+            {
+                "decision": "accept_full",
+                "rubric": {
+                    "functionality": 1.0,
+                    "root_cause": 1.0,
+                    "code_quality": 1.0,
+                    "testing": 1.0,
+                    "evidence": 1.0,
+                },
+                "notes": "journey accept",
+            },
+            200,
+            f"decide {str(iid)[:8]}",
+        )
+    return bool(items)
+
+
 def release_stage(atok, rtok, event_id, sid, label):
     """Clear the REM-006 release barrier for one stage, then release it.
 
@@ -584,57 +684,56 @@ def release_stage(atok, rtok, event_id, sid, label):
     empty, drain again, and only then attempt the release. The prior order
     (fetch queue -> accept -> drain -> release) raced its own drains: items
     created by evaluations that finished during the final drain were never
-    fetched, so the attempt hit the barrier it had just cleared. Eight
-    attempts with the full blockers dict printed on failure keep a persistent
-    barrier diagnosable from the log alone.
+    fetched, so the attempt hit the barrier it had just cleared.
+
+    Two barriers are TRANSIENT by design and are converged on QUIETLY
+    (unrecorded probes) inside every attempt, after the drains and queue
+    clearing — the probe that first answers 200 has published (the release
+    route is idempotent; later calls see already_published):
+      * review items created by evaluations that committed between the last
+        queue fetch and the probe (accept loop + drain + re-probe),
+      * the deadline promise: participants still inside a level when the
+        stage ended are owed an auto-submit; the worker's deadline scanner
+        fires at ended_at + grace_seconds, and jobs.stage_release_blockers
+        is deliberately time-unconditional, so the release legitimately
+        refuses with ONLY pending_auto_submit_participants during that
+        window (wait + re-probe).
+    Any OTHER blocker (dead scoring jobs, open disputes, audit chain) skips
+    the quiet phase and is recorded loudly with the full blockers detail:
+    eight recorded attempts keep a persistent barrier diagnosable from the
+    log alone.
     """
     for attempt in range(1, 9):
         jobs_drained(atok, event_id, label=f"{label} pre-drain {attempt}")
         for _ in range(8):
-            q = call("GET", "/v1/review/queue", rtok, None, 200, "review queue", record=False)
-            items = q.get("items") or q.get("queue") or []
-            if not items:
+            if not _accept_queue_once(rtok, label):
                 break
-            for it in items:
-                iid = it.get("review_item_id") or it.get("id") or it.get("item_id")
-                call("POST", f"/v1/review/items/{iid}/claim", rtok, {}, 200, f"claim {str(iid)[:8]}")
-                call(
-                    "POST",
-                    f"/v1/review/items/{iid}/decision",
-                    rtok,
-                    {
-                        "decision": "accept_full",
-                        "rubric": {
-                            "functionality": 1.0,
-                            "root_cause": 1.0,
-                            "code_quality": 1.0,
-                            "testing": 1.0,
-                            "evidence": 1.0,
-                        },
-                        "notes": "journey accept",
-                    },
-                    200,
-                    f"decide {str(iid)[:8]}",
-                )
             jobs_drained(atok, event_id, label=f"{label} accept-round drain (round)")
         jobs_drained(atok, event_id, label=f"{label} post-accept drain {attempt}")
-        code, text = raw_request(
-            "POST",
-            f"/v1/admin/stages/{sid}/release",
-            atok,
-            body=json.dumps({"action": "release", "reason": "journey"}).encode(),
-            content_type="application/json",
-            base=STAFF_BASE,
-        )
+        # Quiet convergence over the transient barrier classes. Each probe
+        # that comes back blocked ONLY by clearable work is worked (accept
+        # newly-created items, drain) and re-probed; a probe blocked only by
+        # the auto-submit window just waits out the scanner.
+        quiet_deadline = time.monotonic() + 120
+        while True:
+            code, text, blockers = _release_probe(atok, sid)
+            if code == 200:
+                check(True, f"{label} (attempt {attempt}; transient barrier converged)")
+                jobs_drained(atok, event_id, label=f"{label} publication drain")
+                return
+            if not _barrier_is_transient(blockers) or time.monotonic() > quiet_deadline:
+                break
+            clearable = blockers.get("open_review_items") or blockers.get("unresolved_submissions") or blockers.get("pending_scoring_jobs")
+            if clearable and _accept_queue_once(rtok, label):
+                jobs_drained(atok, event_id, label=f"{label} quiet-round drain")
+                continue
+            # nothing actionable in the queue (or only the auto-submit
+            # window): wait for the worker to commit and re-probe
+            time.sleep(3)
         ok = code == 200
         detail = f"[{code} vs 200] {text[:600]}"
-        if not ok:
-            try:
-                blockers = ((json.loads(text).get("error") or {}).get("details") or {}).get("release_blocked")
-                if blockers:
-                    detail += f" | blockers={blockers}"
-            except json.JSONDecodeError:
-                pass
+        if not ok and blockers:
+            detail += f" | blockers={blockers}"
         check(ok, f"{label} (attempt {attempt})", detail)
         if ok:
             # The release action enqueues the feedback-publication job

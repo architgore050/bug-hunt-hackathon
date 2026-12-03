@@ -180,6 +180,10 @@ def test_gt_reader_has_no_audit_grants(_test_db):
     with psycopg.connect(GT_READER_DSN) as conn, conn.cursor() as cur:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute("SELECT count(*) FROM audit.entries")
+        # The refused statement poisons the open transaction (psycopg3 runs
+        # everything in one unless told otherwise); roll it back so the
+        # follow-up privilege probe is not InFailedSqlTransaction.
+        conn.rollback()
         assert not cur.execute("SELECT has_schema_privilege('audit', 'USAGE')").fetchone()[0]
 
 
@@ -387,6 +391,10 @@ def test_evaluator_app_has_no_gt_schema_access_at_all(_test_db):
     with psycopg.connect(EVALUATOR_APP_DSN) as conn, conn.cursor() as cur:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute("SELECT count(*) FROM gt.gt_bugs")
+        # Same transaction-abort discipline as the gt_reader audit probe: the
+        # refused statement must not leak InFailedSqlTransaction into the
+        # follow-up schema-privilege check.
+        conn.rollback()
         assert not cur.execute("SELECT has_schema_privilege('gt', 'USAGE')").fetchone()[0]
 
 
@@ -562,7 +570,10 @@ def _default_privileges(cur) -> set[tuple[str, str, str, str]]:
         "JOIN pg_roles r ON r.oid = a.grantee "
         "JOIN pg_namespace n ON n.oid = d.defaclnamespace "
         "WHERE r.rolname IN ('admin_api', 'evaluator_app', 'gt_reader', 'gt_author') "
-        "AND pg_get_userbyid(d.defacluserid) = current_user"
+        # defaclrole replaced defacluserid in the PG16 catalogs (the CI
+        # service container is postgres:17); same meaning: the role that ran
+        # the ALTER DEFAULT PRIVILEGES.
+        "AND pg_get_userbyid(d.defaclrole) = current_user"
     )
     return {(row[0], row[1], row[2], row[3]) for row in cur.fetchall()}
 
