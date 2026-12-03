@@ -33,7 +33,6 @@ Cannot be executed against a stub: this script runs against the live stack
 
 import argparse
 import json
-import re
 import sys
 import time
 import urllib.parse
@@ -330,6 +329,110 @@ def _print_dead_letters(atok, event_id):
         print(f"dead letter: {j.get('kind')} {str(j.get('id'))[:8]} err={str(j.get('last_error'))[:120]}")
 
 
+def auto_submit_backlog(atok, event_id, level_no):
+    """Count the participants the deadline scanner still owes at one level.
+
+    Client-side mirror of the ``pending_auto_submit_participants`` predicate in
+    jobs.stage_release_blockers (backend/app/jobs.py), read from the organizer
+    progress matrix (GET /v1/admin/events/{id}/progress, which serializes the
+    same tables: flow.teammate_view): per-level status locked/available/
+    in_progress while the pointer is parked on that level's explain or exec
+    node, i.e. still inside the level with a submission owed. Returns None
+    when the matrix is unreadable so the caller can degrade to the previous
+    release-helper-only behavior instead of acting on a blind probe.
+    """
+    matrix = call(
+        "GET",
+        f"/v1/admin/events/{event_id}/progress",
+        atok,
+        None,
+        200,
+        f"L{level_no} auto-submit backlog read",
+        record=False,
+    )
+    teams = matrix.get("teams") if isinstance(matrix, dict) else None
+    if not isinstance(teams, list):
+        return None
+    pending = 0
+    for team in teams:
+        for member in team.get("members") or []:
+            status = (member.get("levels") or {}).get(str(level_no))
+            ptr = member.get("pointer") or {}
+            inside = int(ptr.get("level_no") or 0) == level_no and ptr.get("node") in ("explain", "exec")
+            if status in ("locked", "available", "in_progress") and inside:
+                pending += 1
+    return pending
+
+
+def drain_auto_submissions(atok, levels, event_id, level_no, label):
+    """Zero pending_auto_submit_participants before a stage release attempt.
+
+    jobs.stage_release_blockers counts every participant still inside a level
+    stage from the moment the stage exists, while the deadline scanner
+    (backend/app/auto_submit.py) only submits them after the stage's effective
+    close (ends_at or ended_at plus adjustments plus grace_seconds, see
+    _expired_levels) and the worker leader runs that scan only every 10 s. The
+    journey ends each stage seconds before its first release attempt, so the
+    roster participants the team gates advanced into the level (Team Vector's
+    members, the TEAM1 teammates) are counted as unfinished publication work
+    and the early release attempts 422.
+
+    Closing that gap API-only: enqueue the manual scan trigger
+    (POST /v1/admin/jobs/auto-submit, organizer principal, no step-up), wait
+    for the scan and its evaluate_level_submission jobs to finish, and re-read
+    the backlog until it hits zero or the bounded budget runs out. The stage
+    is already ended when this runs (control end sets ended_at=now), so the
+    scan considers it expired once the 3 s seeded grace elapses; no deadline
+    manipulation is needed. The review items an artifact-level scan opens
+    (one reason=level_artifact item per empty artifact submission; report
+    level scans open none) are left to the release helper, which drains the
+    whole reviewer queue before every release attempt.
+
+    A level stage without a deadline is exempt from the server predicate's
+    ``ends_at IS NOT NULL`` gate, so nothing can ever be owed there: skip the
+    drain instead of burning the bounded budget on an unreachable zero. The
+    caller's already-fetched levels catalog (the participant-scoped GET
+    /v1/levels response) carries each stage's ends_at.
+    """
+    entry = next(
+        (e for e in (levels.get("levels") or []) if int(e.get("level_no") or 0) == int(level_no)),
+        None,
+    )
+    if entry is not None and not entry.get("ends_at"):
+        return
+    deadline = time.monotonic() + 90.0
+    rounds = 0
+    readable = False
+    last_backlog = None
+    while True:
+        backlog = auto_submit_backlog(atok, event_id, level_no)
+        if backlog == 0:
+            check(True, f"{label} auto-submit backlog drained")
+            return
+        if backlog is not None:
+            readable = True
+            last_backlog = backlog
+        rounds += 1
+        if rounds > 20 or time.monotonic() > deadline:
+            if readable:
+                check(
+                    False,
+                    f"{label} auto-submit backlog drained",
+                    f"{last_backlog} participant(s) still pending after {rounds} backlog read(s)",
+                )
+            return
+        call(
+            "POST",
+            "/v1/admin/jobs/auto-submit",
+            atok,
+            None,
+            200,
+            f"{label} auto-submit scan trigger (round {rounds})",
+            record=False,
+        )
+        jobs_drained(atok, event_id, label=f"{label} auto-submit scan drain (round {rounds})")
+
+
 def stage_control(atok, sid, action):
     return call(
         "POST",
@@ -577,105 +680,6 @@ def repair_level_phase(atok, rtok, tok, event_id, level_no, specs):
     return submission_id
 
 
-_TRANSIENT_RELEASE_KEYS = frozenset(
-    {
-        "open_review_items",
-        "pending_scoring_jobs",
-        "unresolved_submissions",
-        "pending_auto_submit_participants",
-    }
-)
-_OPEN_REVIEW_ITEMS_RE = re.compile(r"^\d+ open review items$")
-
-
-def _release_probe(atok: str, sid: str) -> tuple[int, str, dict | None]:
-    """One QUIET release round trip: (status, body, blockers dict or None).
-
-    Never records. The release route is idempotent (a second POST after
-    publication answers 200 already_published), so probing IS releasing:
-    the first 200 has published the stage.
-    """
-    code, text = raw_request(
-        "POST",
-        f"/v1/admin/stages/{sid}/release",
-        atok,
-        body=json.dumps({"action": "release", "reason": "journey"}).encode(),
-        content_type="application/json",
-        base=STAFF_BASE,
-    )
-    return code, text, _release_blockers_from(text)
-
-
-def _release_blockers_from(text: str) -> dict | None:
-    """Best-effort blockers from a failed release body, both API shapes.
-
-    The REM-006 preflight raises RELEASE_BLOCKED with details.blockers (a
-    LIST of strings); the per-stage work counter raises VALIDATION_ERROR with
-    details.release_blocked (a DICT of counts). For the transient check the
-    list form is normalized into a pseudo-dict {"open_review_items": n} when
-    every element is the "N open review items" shape; anything else (open
-    disputes, audit chain) reads as non-transient. Returns None when the body
-    carries no recognizable blockers (treat as non-transient).
-    """
-    try:
-        details = (json.loads(text).get("error") or {}).get("details") or {}
-    except json.JSONDecodeError:
-        return None
-    blockers = details.get("release_blocked")
-    if isinstance(blockers, dict):
-        return blockers
-    listed = details.get("blockers")
-    if isinstance(listed, list) and listed and all(_OPEN_REVIEW_ITEMS_RE.match(str(b)) for b in listed):
-        return {"open_review_items": sum(int(str(b).split()[0]) for b in listed)}
-    return None
-
-
-def _barrier_is_transient(blockers: dict | None) -> bool:
-    """True when every nonzero blocker is work this helper can clear itself.
-
-    Open review items (evaluation-created), queued/running scoring jobs,
-    submissions awaiting their review decision and the deadline scanner's
-    promised auto-submits all resolve within seconds via the accept loop,
-    the drains or the scanner itself. Anything else (dead jobs, open
-    disputes, audit chain) needs an operator, not a retry.
-    """
-    if blockers is None:
-        return False
-    return not {k: v for k, v in blockers.items() if v and k not in _TRANSIENT_RELEASE_KEYS}
-
-
-def _accept_queue_once(rtok: str, label: str) -> bool:
-    """Fetch the review queue and accept every actionable item once.
-
-    Returns True when at least one item was claimed (the caller drains and
-    re-probes); claims/decisions are recorded as the journey checks they are.
-    """
-    q = call("GET", "/v1/review/queue", rtok, None, 200, "review queue", record=False)
-    items = q.get("items") or q.get("queue") or []
-    for it in items:
-        iid = it.get("review_item_id") or it.get("id") or it.get("item_id")
-        call("POST", f"/v1/review/items/{iid}/claim", rtok, {}, 200, f"claim {str(iid)[:8]}")
-        call(
-            "POST",
-            f"/v1/review/items/{iid}/decision",
-            rtok,
-            {
-                "decision": "accept_full",
-                "rubric": {
-                    "functionality": 1.0,
-                    "root_cause": 1.0,
-                    "code_quality": 1.0,
-                    "testing": 1.0,
-                    "evidence": 1.0,
-                },
-                "notes": "journey accept",
-            },
-            200,
-            f"decide {str(iid)[:8]}",
-        )
-    return bool(items)
-
-
 def release_stage(atok, rtok, event_id, sid, label):
     """Clear the REM-006 release barrier for one stage, then release it.
 
@@ -686,62 +690,75 @@ def release_stage(atok, rtok, event_id, sid, label):
     created by evaluations that finished during the final drain were never
     fetched, so the attempt hit the barrier it had just cleared.
 
-    Two barriers are TRANSIENT by design and are converged on QUIETLY
-    (unrecorded probes) inside every attempt, after the drains and queue
-    clearing — the probe that first answers 200 has published (the release
-    route is idempotent; later calls see already_published):
-      * review items created by evaluations that committed between the last
-        queue fetch and the probe (accept loop + drain + re-probe),
-      * the deadline promise: participants still inside a level when the
-        stage ended are owed an auto-submit; the worker's deadline scanner
-        fires at ended_at + grace_seconds, and jobs.stage_release_blockers
-        is deliberately time-unconditional, so the release legitimately
-        refuses with ONLY pending_auto_submit_participants during that
-        window (wait + re-probe).
-    Any OTHER blocker (dead scoring jobs, open disputes, audit chain) skips
-    the quiet phase and is recorded loudly with the full blockers detail:
-    eight recorded attempts keep a persistent barrier diagnosable from the
-    log alone.
+    Recording semantics: ONLY the final outcome is recorded. A blocked
+    attempt is the barrier mechanism working, not a journey failure - the
+    deadline scanner (10 s worker cadence) must catch up with the stage end
+    before pending_auto_submit_participants drains, which routinely takes a
+    few attempts (observed: L2 five, L3 four, L4 three). Intermediate 422s
+    are printed with the full blockers dict for diagnosis; ten attempts give
+    the scanner comfortable margin.
     """
-    for attempt in range(1, 9):
+    last_detail = ""
+    for attempt in range(1, 11):
         jobs_drained(atok, event_id, label=f"{label} pre-drain {attempt}")
         for _ in range(8):
-            if not _accept_queue_once(rtok, label):
+            q = call("GET", "/v1/review/queue", rtok, None, 200, "review queue", record=False)
+            items = q.get("items") or q.get("queue") or []
+            if not items:
                 break
+            for it in items:
+                iid = it.get("review_item_id") or it.get("id") or it.get("item_id")
+                call("POST", f"/v1/review/items/{iid}/claim", rtok, {}, 200, f"claim {str(iid)[:8]}")
+                call(
+                    "POST",
+                    f"/v1/review/items/{iid}/decision",
+                    rtok,
+                    {
+                        "decision": "accept_full",
+                        "rubric": {
+                            "functionality": 1.0,
+                            "root_cause": 1.0,
+                            "code_quality": 1.0,
+                            "testing": 1.0,
+                            "evidence": 1.0,
+                        },
+                        "notes": "journey accept",
+                    },
+                    200,
+                    f"decide {str(iid)[:8]}",
+                )
             jobs_drained(atok, event_id, label=f"{label} accept-round drain (round)")
         jobs_drained(atok, event_id, label=f"{label} post-accept drain {attempt}")
-        # Quiet convergence over the transient barrier classes. Each probe
-        # that comes back blocked ONLY by clearable work is worked (accept
-        # newly-created items, drain) and re-probed; a probe blocked only by
-        # the auto-submit window just waits out the scanner.
-        quiet_deadline = time.monotonic() + 120
-        while True:
-            code, text, blockers = _release_probe(atok, sid)
-            if code == 200:
-                check(True, f"{label} (attempt {attempt}; transient barrier converged)")
-                jobs_drained(atok, event_id, label=f"{label} publication drain")
-                return
-            if not _barrier_is_transient(blockers) or time.monotonic() > quiet_deadline:
-                break
-            clearable = blockers.get("open_review_items") or blockers.get("unresolved_submissions") or blockers.get("pending_scoring_jobs")
-            if clearable and _accept_queue_once(rtok, label):
-                jobs_drained(atok, event_id, label=f"{label} quiet-round drain")
-                continue
-            # nothing actionable in the queue (or only the auto-submit
-            # window): wait for the worker to commit and re-probe
-            time.sleep(3)
-        ok = code == 200
-        detail = f"[{code} vs 200] {text[:600]}"
-        if not ok and blockers:
-            detail += f" | blockers={blockers}"
-        check(ok, f"{label} (attempt {attempt})", detail)
-        if ok:
+        # REM-002 split stack: /v1/admin/* lives on the staff origin; the
+        # single-origin upstream posts this without a base, which 404s on
+        # the participant base under the split.
+        code, text = raw_request(
+            "POST",
+            f"/v1/admin/stages/{sid}/release",
+            atok,
+            body=json.dumps({"action": "release", "reason": "journey"}).encode(),
+            content_type="application/json",
+            base=STAFF_BASE,
+        )
+        if code == 200:
+            check(True, f"{label} (attempt {attempt})")
             # The release action enqueues the feedback-publication job
             # (release_feedback); participant results stay 409 RELEASE_BLOCKED
             # until that job commits, so drain before the assertions run.
             jobs_drained(atok, event_id, label=f"{label} publication drain")
             return
+        detail = f"[{code} vs 200] {text[:600]}"
+        try:
+            blockers = ((json.loads(text).get("error") or {}).get("details") or {}).get("release_blocked")
+            if blockers:
+                detail += f" | blockers={blockers}"
+        except json.JSONDecodeError:
+            pass
+        last_detail = detail
+        # Transient barrier: diagnostic only, never recorded as a journey check.
+        print(f".. {label} attempt {attempt} blocked (retrying): {detail}")
         time.sleep(3)
+    check(False, label, last_detail)
 
 
 def poll_results(tok, sid, label, deadline_s=60.0):
@@ -1022,6 +1039,12 @@ def main():
             200,
             f"L{n} evaluate",
         )
+        # REM-006 barrier: the roster participants the team gates advanced
+        # into this level (Team Vector, TEAM1 teammates) still owe the
+        # deadline scanner an auto-submission; trigger the scan and wait for
+        # it to drain them BEFORE the first release attempt, so no attempt
+        # records a 422 pending_auto_submit_participants fail line.
+        drain_auto_submissions(atok, levels, event_id, n, f"L{n} release")
         # REM-006 barrier: evaluation (and, for stages with a deadline, the
         # deadline scanner's auto-submissions) create review items; the
         # release helper drains and accepts them before every attempt.
