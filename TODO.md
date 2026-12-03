@@ -126,6 +126,17 @@ current tree before starting.
   for dead jobs.
 - [ ] **DB-4. Constraint and index hardening.** **Assigned to: Devansh (remaining unassigned DB-4 scope and participant query integration).** Preserve Archit's in-progress migration-0003 `event_id` uniqueness subtask recorded in §6 / deferred remainders: Archit retains that migration work; Devansh owns the remaining constraints/indexes and end-to-end application query/event-context integration, coordinating against Archit's migration. Do not duplicate or remove his work.
   Tenant-scope `app.users.email` uniqueness only after resolving the corresponding login/tenant identity contract; add the FK and `(challenge_version_id, revision_no)` unique constraint to `gt.gt_revisions`; add only genuinely missing FKs on the 0019 execution plane (`execution_jobs.team_id`/`worker_id`, `execution_leases.worker_id`, `execution_results.lease_id`) after checking the actual schema; add a useful `review_items.status` index; integrate the migration-0003 event-scoped uniqueness changes with all participant flow, draft and auto-submit queries. The `execution_jobs.team_id` FK may already exist and `worker_id` may not be a real column: verify before changing. DB-4 is one workstream; do not create a duplicate migration for Archit's subtask.
+  **DB-4 implementation status (2026-12-03, living PR #70 `fix/db-4-event-scoped-state-integrity`,
+  unmerged):** the Devansh-owned remainder is implemented on that branch — event-scoped
+  participant queries end to end (flow/levels/auto_submit/siblings + nine deterministic
+  membership sites, DECISIONS D-2), migration `0026_db4_constraint_hardening.sql`
+  (gt_revisions FK + revision uniqueness, the two genuinely-missing execution FKs, the
+  partial reviewer-queue index, seed reset-order fix + the F-D-06/07 grant-drift REVOKE),
+  catalog/multi-event/upgrade tests, and the Archit-integration evidence (throwaway branch,
+  13/13 activation tests). Still open by design: tenant-scoped email uniqueness is BLOCKED on
+  the owner Q1/Q2 answers (packet in the PR), and the migration-0003 slice rides Archit's
+  open upstream PR #93 (preserved above). This checkbox stays unchecked until those resolve
+  and the PR merges; see docs/implementation/DB-4/ for the full evidence trail.
 - [x] **DB-5. Seed/reset and grant safety (F-D-06/07).** Add a production guard
   that refuses to run `seed.py` against a non-dev `DATABASE_URL`; guard
   `seed.py --reset` TRUNCATE behind an explicit flag; tighten the `app_api`

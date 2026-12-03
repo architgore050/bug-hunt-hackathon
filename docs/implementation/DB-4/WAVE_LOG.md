@@ -359,3 +359,24 @@ deliverables were produced in Wave 0 and remain the complete gated packet:
 - **Gate result: PASSED — Wave 5 closed.** The integration evidence stands: when Archit's PR
   #93 merges, the tree needs NO further DB-4 changes to activate (conflict target flip rides
   his commit; the multi-event tests un-skip; the transitional module retires itself).
+
+---
+
+## Wave 6 — documentation sync, final adversarial pass, close-out
+
+- docs/DATA_MODEL.md synced to the verified branch state: review_items' two indexes (incl.
+  the 0026 partial active-queue index + the SCHEMA_MAP §6 service-range pointer);
+  execution_leases.worker_id FK (RESTRICT, nullable); execution_results.lease_id FK (RESTRICT,
+  nullable); gt_revisions FK + (challenge_version_id, revision_no) unique. Participant keys
+  section untouched (rides Archit's PR, which carries his own DATA_MODEL.md update).
+- TODO.md DB-4 entry: progress note added (implementation status, living PR #70, blockers
+  listed) with the checkbox LEFT OPEN (email identity blocked on owner Q1/Q2; Archit's slice
+  rides his open upstream PR #93; attribution wording preserved verbatim).
+- STATUS.md: final state recorded below.
+- Final verification (fresh bughunt_test, 26-migration chain, PG 16.2): **309 passed + 1
+  expected key-gate skip, zero failures** (190 + 119 across the full regression slices incl.
+  all DB-4 suites); ruff format --check: 127 files already formatted; ruff check: clean.
+- The audit corpus (docs/audit/*) intentionally untouched: it is the frozen historical
+  snapshot set; the living records are docs/implementation/DB-4/* per SPEC §9.
+
+### Final review iterations (below)

@@ -44,7 +44,7 @@ Readable and writable by `app_api` and `gt_admin`.
 ### Submissions and evaluation
 
 - `submissions`: the central table. `tenant_id`, `event_id`, `stage_id`, `challenge_version_id`, `team_id nullable`, `author_id` FKs; `kind VARCHAR(20)` (bug_report | ctf_flag); `idempotency_key VARCHAR(80)` with `UNIQUE (author_id, idempotency_key)` (DAT-02); `payload JSONB NOT NULL` (canonical client payload); `payload_hash VARCHAR(64)` (canonical JSON hash used for replay detection); `status VARCHAR(24) DEFAULT 'received'` (received | matched_auto | needs_review | in_review | decided | ledgered | rejected_auto | duplicate | disputed); `receipt_code VARCHAR(16) UNIQUE` (HMAC-derived, printed to participants); `title VARCHAR(160)`; `file_path`, `line_start`, `line_end`, `category`, `flag_code VARCHAR(200)` (plaintext at rest in app schema; verification compares HMACs, flags are low-value material); `received_at TIMESTAMPTZ NOT NULL` (the single acceptance clock value, ADR-012); `feedback_released BOOLEAN DEFAULT false` (verdict visibility switch, INT-01); `matched_bug_code VARCHAR(40)`; `points_visible NUMERIC(10,2) DEFAULT 0`; `created_at`. Indexes: stage, tenant, team, event, author, `(stage_id, received_at)`, `(team_id, status)`; the composite indexes serve the cap/cooldown queries in the submission transaction.
-- `review_items`: `submission_id FK`, `status DEFAULT 'open'` (open | claimed | decided), `claimed_by FK`, `claimed_at`, `priority INTEGER DEFAULT 5` (lower = more urgent; unplanned_valid promotion items get 2), `reason VARCHAR(120)`. Index on submission.
+- `review_items`: `submission_id FK`, `status DEFAULT 'open'` (open | claimed | decided), `claimed_by FK`, `claimed_at`, `priority INTEGER DEFAULT 5` (lower = more urgent; unplanned_valid promotion items get 2), `reason VARCHAR(120)`. Indexes: `ix_app_review_items_submission_id` (submission) and the partial `ix_app_review_items_active_queue` `(priority, created_at, id) WHERE status IN ('open','claimed')` (0026, DB-4) — the reviewer queue's default filter + ordering; claimed_by-stacked and explicit-status shapes stay outside/inside the predicate as recorded in docs/implementation/DB-4/SCHEMA_MAP.md §6.
 - `reviews`: `submission_id FK`, `reviewer_id FK`, `decision VARCHAR(30)`, `rubric JSONB` (five 0..1 criteria), `quality NUMERIC(3,2) DEFAULT 1.0`, `notes`, `is_double_review BOOLEAN DEFAULT false` (column exists; double-review flow is not wired in v1, EVA-02 follow-up).
 - `disputes`: `submission_id FK`, `team_id FK`, `statement TEXT`, `status DEFAULT 'open'` (open | upheld | rejected), `resolution`, `resolved_by FK`, `resolved_at`.
 
@@ -200,13 +200,18 @@ now but stay dormant behind their feature flags.
   pass_label IS NOT NULL` - exactly one job per judging pass (§9 two-pass
   idempotency).
 - `execution_leases` (§12.5): `lease_id UUID PK`, `job_id` FK,
-  `attempt_number CHECK >= 1`, `nonce TEXT`, `worker_id`, `state` CHECK
+  `attempt_number CHECK >= 1`, `nonce TEXT`, `worker_id` (FK to
+  `execution_workers(worker_id)`, `ON DELETE RESTRICT`, nullable — 0026, DB-4;
+  worker deletion is blocked while lease history references it), `state` CHECK
   `active | expired | revoked | completed`, `lease_expires_at TIMESTAMPTZ NOT
   NULL`, `created_at`, `renewed_at`, `UNIQUE (job_id, attempt_number)`.
   `uq_execution_leases_one_active`: UNIQUE `(job_id) WHERE state='active'` -
   the database permits one valid active lease per job.
 - `execution_results` (§12.6): `result_id UUID PK`, `job_id` FK,
-  `attempt_number`, `lease_id`, `nonce`, `status` CHECK `accepted | stale |
+  `attempt_number`, `lease_id` (FK to `execution_leases(lease_id)`, `ON DELETE
+  RESTRICT`, nullable — 0026, DB-4; lease deletion is blocked while result
+  history references it; stale results are retained evidence by design),
+  `nonce`, `status` CHECK `accepted | stale |
   rejected` (stale results are retained audit evidence and can never overwrite
   an accepted result), `exit_code`, `output_text`, `output_truncated`,
   `output_bytes`, `structured_result JSONB`, `result_hash`,
@@ -321,7 +326,7 @@ No `app_api` grants at all; written/read only via the `gt_admin` engine (`db.gt_
 - `gt_aliases`: `bug_id FK`, `keyword VARCHAR(120)`, `weight NUMERIC(3,2)`; the deterministic matcher's alias-evidence input.
 - `gt_flags`: `challenge_version_id`, `flag_key VARCHAR(40)`, `code_hash VARCHAR(64)` (HMAC of the plaintext flag), `points`, `max_awards INTEGER NOT NULL`, `position_label`, `UNIQUE (challenge_version_id, code_hash)` plus the `0005_ground_truth_flag_keys.sql` unique index on `(challenge_version_id, flag_key)`.
 - `gt_test_cases`: `bug_id FK`, `name`, `description`, `expected_result`, `comparison`. Reserved for the hidden functional-test suite; organizer-recorded results arrive via the admin API in v1 (ADR-019), the table is not yet read by any code path.
-- `gt_revisions`: `challenge_version_id`, `revision_no`, `reason`, `payload JSONB` (the seeded bug/flag codes). Corrections are new revisions, never in-place edits (DAT-04).
+- `gt_revisions`: `challenge_version_id` (FK to `app.challenge_versions(id)`, `ON DELETE RESTRICT` — 0026, DB-4; version deletion is blocked while revision history references it), `revision_no`, `reason`, `payload JSONB` (the seeded bug/flag codes). Corrections are new revisions, never in-place edits (DAT-04). `UNIQUE (challenge_version_id, revision_no)` (0026, DB-4): one revision number per challenge version.
 
 Indexes: challenge_version_id on bugs/flags/revisions, bug_id on aliases/locations/test_cases.
 
