@@ -36,3 +36,12 @@ ad202e0f180cf6af28cdeb0f504b7852c16af144:organizer/sidequest-flags.json:generic-
 # pre-fix env wiring (the recon doc that scoped REM-002). It is a feature
 # toggle, not a credential; no secret material exists on that line.
 a59f59ec34ca4a0fa230b8d3b7373c061e1eb34f:docs/implementation/REM-002/WAVE0_RECON.md:generic-api-key:227
+#
+# .github/workflows/ci.yml - the matched value is the container-smoke job's
+#   JWT_SECRET env for `docker compose up --wait`, an obvious dev-placeholder
+#   ("smoke-..." prefix) set on a throwaway runner. docker-compose.yml's own
+#   header documents these as dev-only placeholders, and production boots with
+#   dev secrets are refused by validate_production_config (REM-025), so the
+#   value cannot authenticate anything real. Same class as the auth_provider
+#   fixture token below: no server or secret involved.
+087d3890650a820f2324d1864c587c2e5b82d5e2:.github/workflows/ci.yml:generic-api-key:511

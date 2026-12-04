@@ -46,10 +46,10 @@ def test_chunked_body_over_global_cap_is_rejected_early(client):
 
     assert r.status_code == 413, r.text
     body = r.json()["error"]
-    # REM-002 review M-20: one guard, one route-aware code — a streamed
-    # over-limit login body now answers the SAME PAYLOAD_TOO_LARGE the
-    # declared-Content-Length path always did (the old inner guard hardcoded
-    # SUBMISSION_INVALID here).
+    # REM-002 review M-20 (merged with upstream review F1): one guard, one
+    # route-aware code — a streamed over-limit login body answers the SAME
+    # PAYLOAD_TOO_LARGE the declared-Content-Length path always did (the old
+    # guard hardcoded SUBMISSION_INVALID here).
     assert body["code"] == "PAYLOAD_TOO_LARGE"
     assert body["request_id"]
     assert r.headers["X-Request-Id"] == body["request_id"]
@@ -77,9 +77,97 @@ def test_chunked_admin_upload_over_cap_is_rejected_before_buffering(client):
     )
 
     assert r.status_code == 413, r.text
-    # M-20: route-aware code on the streamed path too (admin file uploads are
-    # not workspace-change bodies; the generic PAYLOAD_TOO_LARGE applies).
+    # M-20 (merged with upstream review F1): route-aware code on the streamed
+    # path too (admin file uploads are not workspace-change bodies; the
+    # generic PAYLOAD_TOO_LARGE applies).
     assert r.json()["error"]["code"] == "PAYLOAD_TOO_LARGE"
+
+
+def test_chunked_workspace_patch_over_cap_keeps_submission_invalid(client):
+    """The workspace route keeps its submission-contract code on the streamed
+    transport too: _body_size_error_code's special case must hold whichever
+    path sheds the body (upstream review F1). The declared transport already
+    answers SUBMISSION_INVALID here; this pins the chunked path."""
+    from app.config import settings
+
+    chunks = (b"x" * (64 * 1024) for _ in range(settings.workspace_max_bytes // (64 * 1024) + 1))
+    r = client.patch(
+        "/v1/workspaces/00000000-0000-0000-0000-000000000000/changes",
+        content=chunks,
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert r.status_code == 413, r.text
+    assert r.json()["error"]["code"] == "SUBMISSION_INVALID"
+
+
+def test_early_shed_413_and_400_carry_the_security_header_baseline(client):
+    """Review F6: an over-cap declared body and a malformed Content-Length are
+    shed by the inner BodyLimitMiddleware (REM-002 review M-20), and the
+    raw ASGI envelope flows up through the request-context middleware, whose
+    post-call_next header block applies _apply_security_headers to it — so
+    the same logical failure carries the security-header baseline a normal
+    response gets. The malformed Content-Length answers the catalog status
+    for VALIDATION_ERROR (422, matching the ApiError envelope a handler
+    would raise for bad input)."""
+    from app.config import settings
+
+    baseline = {
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, no-store",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "no-referrer",
+    }
+    over = client.post(
+        "/v1/auth/login",
+        content=b" " * (settings.max_body_bytes + 1),
+        headers={"Content-Type": "application/json"},
+    )
+    assert over.status_code == 413, over.text
+    assert over.json()["error"]["code"] == "PAYLOAD_TOO_LARGE"
+    for name, value in baseline.items():
+        assert over.headers[name] == value, name
+
+    malformed = client.post(
+        "/v1/auth/login",
+        content=b"{}",
+        headers={"Content-Type": "application/json", "Content-Length": "abc"},
+    )
+    # VALIDATION_ERROR's catalog status (422) — the guard emits the ApiError
+    # envelope for the malformed header, matching what a handler raising
+    # VALIDATION_ERROR returns (the old HTTP-layer shed hardcoded 400).
+    assert malformed.status_code == 422, malformed.text
+    assert malformed.json()["error"]["code"] == "VALIDATION_ERROR"
+    for name, value in baseline.items():
+        assert malformed.headers[name] == value, name
+
+
+def test_admin_upload_over_cap_envelope_is_uniform_across_transports(client):
+    """Review F1 closure evidence: a genuinely over-cap admin upload answers
+    the SAME 413 envelope code and message whichever transport carries it --
+    a declared Content-Length (shed by the HTTP guard) or a chunked stream
+    (shed by the ASGI guards). Both used to disagree on the code."""
+    signed_in = login(client, "admin@example.com", STAFF_PW)
+    admin = TestClient(client.app)
+    admin.headers.update({"Authorization": f"Bearer {signed_in['access_token']}"})
+    admin.post("/v1/auth/step-up", json={"password": STAFF_PW}).raise_for_status()
+    url = f"/v1/admin/challenges/{uuid.uuid4()}/files"
+    over = b"x" * (640 * 1024 + 2)  # above max_admin_file_body_bytes (512 KiB + 128 KiB headroom)
+
+    declared = admin.post(url, files={"file": ("over.js", over, "text/javascript")})
+    assert declared.status_code == 413, declared.text
+
+    chunked = admin.post(
+        url,
+        content=_chunked_multipart(over),
+        headers={"Content-Type": "multipart/form-data; boundary=bhctf-boundary-test"},
+    )
+    assert chunked.status_code == 413, chunked.text
+
+    declared_body = declared.json()["error"]
+    chunked_body = chunked.json()["error"]
+    assert declared_body["code"] == chunked_body["code"] == "PAYLOAD_TOO_LARGE"
+    assert declared_body["message"] == chunked_body["message"]
 
 
 def test_chunked_body_under_cap_is_processed_normally(client):

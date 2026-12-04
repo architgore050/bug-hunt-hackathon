@@ -202,6 +202,22 @@ def test_response_started_guard_prevents_double_response():
     assert len(starts) == 1 and starts[0]["status"] == 200
 
 
+def test_body_too_large_is_base_exception_on_purpose():
+    """The short-circuit must stay a BaseException: FastAPI's request handler
+    wraps body parsing in a broad ``except Exception`` that would otherwise
+    convert the guard's stop into a 400 before the middleware can answer 413
+    (the docstring on the class spells this out). The historical duplicate
+    ``_BodyTooLarge(Exception)`` definition made which class was live depend
+    on definition order (review F5); with a single definition left, this pins
+    that choice so a reintroduced Exception variant cannot silently win."""
+    # REM-002 Wave 4: the guard moved from the retired app/main.py shim into
+    # app.http_stack.py (the split apps share one stack), so the pin targets
+    # the live module.
+    import app.http_stack as http_stack
+
+    assert not issubclass(http_stack._BodyTooLarge, Exception)
+
+
 def test_normal_request_processing_is_preserved(client):
     payload = {"email": "nobody@example.com", "password": "not-a-real-password"}
     response = client.post("/v1/auth/login", json=payload)

@@ -62,7 +62,7 @@ cd backend && .venv/bin/python seed.py --reset
 scripts/run_dev.sh --no-seed   # participant API :8100 (app_api), staff/admin API :8101
                                # (admin_api + gt_author), evaluator (evaluator_app + gt_reader)
 # 6. frontend
-cd frontend && npm install && npm run dev   # proxies /v1 to :8100
+cd frontend && npm ci && npm run dev   # proxies /v1 to :8100
 ```
 
 Verification: `scripts/e2e_journey.py --base http://127.0.0.1:8100 --staff-base http://127.0.0.1:8101`
