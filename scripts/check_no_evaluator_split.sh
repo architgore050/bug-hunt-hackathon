@@ -173,14 +173,30 @@ def check(condition, message):
 compose = yaml.safe_load(open(f"{repo}/docker-compose.yml", encoding="utf-8"))
 services = compose.get("services", {})
 
-API_ENV_ALLOWED = {"DATABASE_URL_APP", "ENVIRONMENT", "PROFILE", "FRONTEND_ORIGIN", "JWT_SECRET"}
-STAFF_ENV_ALLOWED = API_ENV_ALLOWED | {"DATABASE_URL_GT"}
-# REM-002 review H-1: JWT_SECRET is REQUIRED on the worker — the evaluator
-# mints receipt codes keyed by the shared root secret (auto_submit.py /
-# workspace_submissions.py receipt_code paths), and a production boot without
-# it dies at the import-time config gate. FRONTEND_ORIGIN stays forbidden (the
-# evaluator has no HTTP surface).
-WORKER_ENV_ALLOWED = {"DATABASE_URL_APP", "DATABASE_URL_GT", "ENVIRONMENT", "JWT_SECRET"}
+API_ENV_ALLOWED = {"DATABASE_URL_APP", "ENVIRONMENT", "PROFILE", "FRONTEND_ORIGIN", "JWT_SECRET", "VERIFICATION_SECRET"}
+# PR-71 review F2/D-005: the staff portal signs with its OWN root
+# (JWT_SECRET_STAFF) and every process that writes audit/receipt material
+# carries VERIFICATION_SECRET. The staff service deliberately has NO plain
+# JWT_SECRET (the participant signing root) — the whole point of the
+# per-portal key separation is that the two API planes cannot verify each
+# other's tokens.
+STAFF_ENV_ALLOWED = {
+    "DATABASE_URL_APP",
+    "ENVIRONMENT",
+    "PROFILE",
+    "FRONTEND_ORIGIN",
+    "JWT_SECRET_STAFF",
+    "VERIFICATION_SECRET",
+    "DATABASE_URL_GT",
+}
+# Decision D-005, executed (PR-71 review): the evaluator's keyed outputs
+# (receipt codes, flag hashes, audit-chain links, execution receipts) derive
+# from the VERIFICATION chain, so the worker carries VERIFICATION_SECRET and
+# MUST NOT carry JWT_SECRET at all — the JWT root is API-plane business and
+# keeping it in the worker env would preserve the exact cross-plane key
+# exposure D-005 records. FRONTEND_ORIGIN stays forbidden (the evaluator has
+# no HTTP surface).
+WORKER_ENV_ALLOWED = {"DATABASE_URL_APP", "DATABASE_URL_GT", "ENVIRONMENT", "VERIFICATION_SECRET"}
 
 
 def dsn_role(raw):
@@ -205,6 +221,11 @@ if api:
         check("app.participant_app:app" in joined, "compose api: entrypoint override does not target app.participant_app:app")
     for published in api.get("ports", []) or []:
         check(str(published).startswith("127.0.0.1:"), f"compose api: published port {published} must bind loopback only")
+    # PR-71 review finding 5: the participant container probes READINESS
+    # (/readyz: schema + jobs + feature_flags), not just liveness (/health),
+    # so a half-migrated schema cannot look "healthy" while failing requests.
+    api_healthcheck = " ".join(api.get("healthcheck", {}).get("test", []) or [])
+    check("/readyz" in api_healthcheck, "compose api: healthcheck must probe /readyz (readiness, not liveness)")
 
 # --- staff-api: own credentials, NO published port, /readyz healthcheck --------
 staff = services.get("staff-api")
@@ -222,6 +243,11 @@ if staff:
     check("/readyz" in healthcheck, "compose staff-api: healthcheck must probe /readyz")
     staff_cors = str(env.get("FRONTEND_ORIGIN", ""))
     check(staff_cors.startswith("${STAFF_FRONTEND_ORIGIN:?"), "compose staff-api: FRONTEND_ORIGIN must use the required-variable form ${STAFF_FRONTEND_ORIGIN:?...} (REM-002 review L-3: no silent fallback to the participant origin)")
+    # PR-71 review F2: the staff service signs with JWT_SECRET_STAFF and must
+    # never carry the PARTICIPANT root; required-variable form, no literals.
+    check("JWT_SECRET" not in env, "compose staff-api: must NOT carry JWT_SECRET (the participant signing root; staff signs with JWT_SECRET_STAFF — PR-71 review F2)")
+    check(str(env.get("JWT_SECRET_STAFF", "")).startswith("${JWT_SECRET_STAFF:?"), "compose staff-api: JWT_SECRET_STAFF must use the required-variable form ${JWT_SECRET_STAFF:?...} (no literal or dev-default secret in the manifest)")
+    check(str(env.get("VERIFICATION_SECRET", "")).startswith("${VERIFICATION_SECRET:?"), "compose staff-api: VERIFICATION_SECRET must use the required-variable form ${VERIFICATION_SECRET:?...}")
 
 # --- worker: the REAL evaluator entrypoint on its pinned identities ------------
 worker = services.get("worker")
@@ -232,8 +258,15 @@ if worker:
     env = dict(worker.get("environment", {}) or {})
     extra = sorted(set(env) - WORKER_ENV_ALLOWED)
     check(not extra, f"compose worker: env carries unexpected variables: {extra}")
-    check("JWT_SECRET" in env, "compose worker: JWT_SECRET is required — the evaluator mints receipt codes keyed by the shared root secret (REM-002 review H-1)")
-    check(str(env.get("JWT_SECRET", "")).startswith("${JWT_SECRET:?"), "compose worker: JWT_SECRET must use the required-variable form ${JWT_SECRET:?...} (no literal or dev-default secret in the manifest)")
+    # Decision D-005, executed (PR-71 review): the worker's keyed outputs
+    # derive from VERIFICATION_SECRET, not the JWT root — JWT_SECRET is
+    # FORBIDDEN here now (it was required pre-split; keeping it would defeat
+    # the point of the split).
+    check("JWT_SECRET" not in env, "compose worker: JWT_SECRET must NOT be set (decision D-005: the worker's receipt/flag/audit key families derive from VERIFICATION_SECRET; the JWT root is API-plane business)")
+    check(
+        str(env.get("VERIFICATION_SECRET", "")).startswith("${VERIFICATION_SECRET:?"),
+        "compose worker: VERIFICATION_SECRET must use the required-variable form ${VERIFICATION_SECRET:?...} (no literal or dev-default secret in the manifest)",
+    )
     check("FRONTEND_ORIGIN" not in env, "compose worker: the evaluator has no HTTP surface (no FRONTEND_ORIGIN)")
     check(dsn_role(env.get("DATABASE_URL_APP", "")) == "evaluator_app", f"compose worker: DATABASE_URL_APP role must be evaluator_app (got {dsn_role(env.get('DATABASE_URL_APP', ''))!r})")
     check(dsn_role(env.get("DATABASE_URL_GT", "")) == "gt_reader", f"compose worker: DATABASE_URL_GT role must be gt_reader (got {dsn_role(env.get('DATABASE_URL_GT', ''))!r})")

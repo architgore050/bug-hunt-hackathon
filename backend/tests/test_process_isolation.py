@@ -51,9 +51,15 @@ def _subprocess_env(**extra: str) -> dict[str, str]:
 
     Uses the SAME matcher as the production startup check
     (config.is_forbidden_participant_env) so test scrubbing can never drift
-    from the real rule (W1-R2-a MINOR-3).
+    from the real rule (W1-R2-a MINOR-3). BUGHUNT_PROCESS is scrubbed too:
+    the in-process pytest environment may carry a marker set by whichever
+    app module was imported first (module-level setdefault), and a leaked
+    marker would silently change which production secret floors the
+    subprocess enforces — each subprocess must declare its own identity,
+    exactly like a production unit/compose service.
     """
     env = {k: v for k, v in os.environ.items() if not config.is_forbidden_participant_env(k)}
+    env.pop("BUGHUNT_PROCESS", None)
     env["DATABASE_URL_APP"] = DUMMY_APP_URL
     env.update(extra)
     return env
@@ -851,12 +857,17 @@ def test_participant_app_boots_in_production_config():
         [
             "import os, sys",
             "sys.path.insert(0, '.')",
-            # A realistic production participant configuration: real secret, "
+            # A realistic production participant configuration: real secrets, "
             # real app DSN, deployed origin — and NO GT variables at all.
+            # VERIFICATION_SECRET (PR-71 review / D-005): the participant API
+            # mints submission receipts and writes audit-chain entries, so it
+            # carries the verification root alongside the participant JWT
+            # root. It deliberately does NOT carry JWT_SECRET_STAFF.
             "os.environ.update({",
             "    'ENVIRONMENT': 'production',",
             "    'PROFILE': 'd1-free-vm',",
             "    'JWT_SECRET': 'prod-secret-0123456789abcdef0123456789abcdef',",
+            "    'VERIFICATION_SECRET': 'prod-verification-0123456789abcdef0123456789abcdef',",
             "    'DATABASE_URL_APP': 'postgresql+psycopg://app_api:prod-pass@db.internal:5432/bughunt',",
             "    'FRONTEND_ORIGIN': 'https://bughunt.example.com',",
             "})",
@@ -1339,6 +1350,10 @@ def test_evaluator_pinning_rejects_wrong_app_role(monkeypatch):
         database_url_app = "postgresql+psycopg://app_api:pw@127.0.0.1:5499/bughunt"
         database_url_gt = "postgresql+psycopg://gt_reader:pw@127.0.0.1:5499/bughunt"
 
+    # D-005 (resolved): the worker's own boot gate requires VERIFICATION_SECRET
+    # before the identity pinning runs; satisfy it so THIS test still asserts
+    # the pinning refusal (the secret gate has its own dedicated tests below).
+    monkeypatch.setattr(evaluator_worker.shared_settings, "verification_secret", "x" * 48)
     # evaluator_worker imported the function into its own namespace — patch
     # THAT reference (patching the source module would not affect it).
     monkeypatch.setattr(evaluator_worker, "get_evaluator_settings", lambda: _S())
@@ -1403,7 +1418,10 @@ def _worker_env(**extra: str) -> dict[str, str]:
     """An evaluator-worker-process environment (NOT participant-scrubbed):
     the worker legitimately carries both DSNs. Non-dev passwords and an
     unreachable port so the production sentinel checks pass and the boot
-    reaches the engine probe instead of the DB."""
+    reaches the engine probe instead of the DB. BUGHUNT_PROCESS is scrubbed
+    so the subprocess's own entrypoint sets it (a marker leaked from the
+    in-process pytest environment would change which secret floors the
+    subprocess enforces — the worker sets "evaluator" itself at import)."""
     env = {k: v for k, v in os.environ.items() if k.upper() != "DATABASE_URL_APP" and k.upper() != "DATABASE_URL_GT"}
     env.update(
         {
@@ -1413,35 +1431,67 @@ def _worker_env(**extra: str) -> dict[str, str]:
         }
     )
     env.pop("JWT_SECRET", None)
+    env.pop("JWT_SECRET_STAFF", None)
+    env.pop("BUGHUNT_PROCESS", None)
     env.update(extra)
     return env
 
 
-def test_evaluator_worker_production_boot_requires_jwt_secret():
-    """REM-002 review H-1 regression: the documented production worker env
+def test_evaluator_worker_production_boot_requires_verification_secret():
+    """D-005 (resolved) regression: the documented production worker env
     (DATABASE_URL_APP + DATABASE_URL_GT + ENVIRONMENT=production) minus
-    JWT_SECRET crash-loops at the import-time config gate — the receipt-code
-    key family derives from the shared root secret, so the worker must carry
-    it (compose/systemd/.env.example now document and require it)."""
+    VERIFICATION_SECRET refuses to boot. The gate that fires in production is
+    the IMPORT-TIME shared config gate (every process writes or verifies
+    receipt/flag/audit-chain material, so the verification root is required
+    everywhere); the evaluator's own main() gate (below) is the belt that
+    also covers development boots. JWT_SECRET is NOT part of the worker env
+    at all anymore — the process marker set by the entrypoint exempts the
+    worker from the shared JWT_SECRET floor (compose/systemd/.env templates
+    require VERIFICATION_SECRET instead)."""
     result = _run("import evaluator_worker\nevaluator_worker.main()\n", env=_worker_env())
     assert result.returncode != 0
     combined = result.stdout + result.stderr
-    assert "JWT_SECRET configuration is invalid for production" in combined, combined[-800:]
+    assert "VERIFICATION_SECRET configuration is invalid for production" in combined, combined[-800:]
+    # The failure is the import-time gate, before main() runs at all.
+    assert "SystemExit" not in combined.split("ValueError")[0], combined[-800:]
 
 
-def test_evaluator_worker_production_boot_with_jwt_secret_reaches_engine_probe():
-    """REM-002 review H-1/M-2: WITH JWT_SECRET the production boot passes the
-    config gate and the identity pinning, and dies at the boot-time engine
-    PROBE (M-2) with a named-variable diagnostic — not per-job, not at the
-    JWT gate. Proves both that the shipped env shape boots past config and
+def test_evaluator_worker_dev_boot_requires_verification_secret_at_its_own_gate(monkeypatch):
+    """D-005 belt: in DEVELOPMENT the shared config gate does not run (the
+    secret floors are production semantics), so the evaluator entrypoint
+    carries its own fail-fast check — a dev worker without verification
+    material refuses to boot instead of minting receipt codes under the
+    development fallback root (run_dev.sh and compose both set the variable,
+    so this only fires on hand-rolled launches)."""
+    import evaluator_worker
+
+    class _S:
+        database_url_app = "postgresql+psycopg://evaluator_app:pw@127.0.0.1:1/bughunt"
+        database_url_gt = "postgresql+psycopg://gt_reader:pw@127.0.0.1:1/bughunt"
+
+    monkeypatch.setattr(evaluator_worker.shared_settings, "verification_secret", "")
+    monkeypatch.setattr(evaluator_worker, "get_evaluator_settings", lambda: _S())
+    with pytest.raises(SystemExit, match="VERIFICATION_SECRET is not configured") as excinfo:
+        evaluator_worker.main()
+    # The refusal names the retired variable too: an operator migrating a
+    # pre-split env file learns JWT_SECRET is no longer the worker's secret.
+    assert "JWT_SECRET is no longer part of this process's requirements" in str(excinfo.value)
+
+
+def test_evaluator_worker_production_boot_with_verification_secret_reaches_engine_probe():
+    """D-005/M-2: WITH VERIFICATION_SECRET (and NO JWT_SECRET at all — the
+    worker env never carries the JWT root anymore) the production boot passes
+    the config gate and the identity pinning, and dies at the boot-time engine
+    PROBE (M-2) with a named-variable diagnostic — not per-job, not at a
+    secret gate. Proves both that the shipped env shape boots past config and
     that a bad DB credential/host is a boot failure."""
     result = _run(
         "import evaluator_worker\nevaluator_worker.main()\n",
-        env=_worker_env(JWT_SECRET="x" * 48),
+        env=_worker_env(VERIFICATION_SECRET="x" * 48),
     )
     assert result.returncode != 0
     combined = result.stdout + result.stderr
-    assert "JWT_SECRET configuration is invalid" not in combined, combined[-800:]
+    assert "VERIFICATION_SECRET is not configured" not in combined, combined[-800:]
     assert "identity pinning failed" not in combined, combined[-800:]
     assert "the app (evaluator_app) engine could not connect" in combined, combined[-800:]
     assert "DATABASE_URL_APP" in combined, combined[-800:]
@@ -1854,11 +1904,20 @@ def test_staff_app_refuses_unreachable_gt_engine_in_production():
         for k, v in os.environ.items()
         if k.upper() not in {"DATABASE_URL_APP", "DATABASE_URL_GT", "PROFILE", "FRONTEND_ORIGIN"}
     }
+    # The subprocess must declare its own process identity (a marker leaked
+    # from the in-process pytest environment would skew the secret floors).
+    env.pop("BUGHUNT_PROCESS", None)
+    env.pop("JWT_SECRET_STAFF", None)
     env.update(
         {
             "DATABASE_URL_APP": "postgresql+psycopg://admin_api:real-pass@127.0.0.1:1/bughunt",
             "ENVIRONMENT": "production",
             "JWT_SECRET": "x" * 48,
+            # PR-71 review F2/D-005: the production staff env carries its own
+            # signing root (distinct from the participant root) and the shared
+            # verification root — both validated staff-side at boot.
+            "JWT_SECRET_STAFF": "y" * 48,
+            "VERIFICATION_SECRET": "z" * 48,
             "PROFILE": "d1-free-vm",
             "FRONTEND_ORIGIN": "https://event.example.edu",
         }

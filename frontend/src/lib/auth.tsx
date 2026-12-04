@@ -11,11 +11,12 @@ export function homePathFor(role: Role): string {
   //
   // REM-002 PR final R3 (reviewer 4 F-7): staff console paths ('/review',
   // '/admin') no longer live in this SHARED module (it ships in the public
-  // participant artifact): the participant SPA has no such routes, and staff
-  // users on the public origin get the landing page - their consoles live on
-  // the ADMIN origin. The staff entry computes its own paths via
-  // staffHomePathFor (src/staff/paths.ts, staff-only import graph), and the
-  // CI participant-artifact scan bans the literals outright.
+  // participant artifact): the participant SPA has no such routes. Since the
+  // PR #71 review (finding 4) the SERVER also refuses a valid staff
+  // credential at the participant login with 403 AUTH_WRONG_PORTAL (the UI
+  // renders a portal handoff), so the staff-role branch below is unreachable
+  // belt-only: it exists so a future regression still lands somewhere sane
+  // instead of crashing on a missing route.
   if (role === 'participant') return '/dashboard'
   return '/'
 }

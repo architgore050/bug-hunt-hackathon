@@ -14,13 +14,14 @@ Wave 3 is the IDENTITY this process boots with, built from its own settings
   gt_bugs/gt_aliases/gt_locations/gt_flags ONLY — the evaluator can read the
   answer key but never write or alter it).
 
-The process also reads ``JWT_SECRET`` (REM-002 review H-1): the deadline
-auto-submit and fenced workspace-submit paths mint verifiable receipt codes,
-whose v0 key family derives from the shared root secret — the evaluator is a
-CONSUMER of that key material, so its env file/compose block carries the
-variable (names only here; see docs/DEPLOYMENT_RUNBOOK.md §6). A longer-term
-option to split the receipt key family onto its own root is recorded as owner
-decision D-005 in docs/implementation/REM-002/DECISIONS.md.
+The worker carries ``VERIFICATION_SECRET`` (owner decision D-005, resolved):
+the deadline auto-submit and fenced workspace-submit paths mint verifiable
+receipt codes, flag hashes and audit-chain links, and those key families
+derive from the VERIFICATION chain — no longer from the API's shared JWT
+root. The worker therefore does NOT receive ``JWT_SECRET`` at all (per-portal
+JWT signing, PR-71 review F2, is API-plane business); it refuses to boot
+without verification material so a misconfigured deployment fails at start
+instead of minting unverifiable receipts per job.
 
 Both DSNs are validated for production (dev-only credential sentinels) and
 the process fails fast when either is missing: an evaluator without GT access
@@ -39,8 +40,19 @@ Run with:  python evaluator_worker.py   (Wave 4 wires compose/systemd here)
 from __future__ import annotations
 
 import logging
+import os
+
+# D-005 (resolved): declare the process identity BEFORE any app import so the
+# shared config's production gates know which secrets THIS process consumes.
+# The evaluator's keyed outputs (receipt codes, flag hashes, audit-chain
+# links, execution receipts) derive from VERIFICATION_SECRET, not the JWT
+# root, so the worker neither carries nor is gated on JWT_SECRET in
+# production (config.PROCESS_MARKER_ENV / EVALUATOR_PROCESS). setdefault: an
+# explicit operator/test override always wins.
+os.environ.setdefault("BUGHUNT_PROCESS", "evaluator")
 
 from app import db
+from app.config import settings as shared_settings
 from app.config import validate_app_dsn_for_production, validate_gt_dsn_for_production
 from app.config_evaluator import get_evaluator_settings
 from app.db_gt import get_gt_engine, init_gt_engine
@@ -76,6 +88,21 @@ def _probe_engine(engine, *, label: str, env_var: str) -> None:
 def main() -> None:
     """Boot the evaluator worker on its own least-privilege identities."""
     settings = get_evaluator_settings()
+    # D-005 (resolved): the worker's keyed outputs (receipt codes, flag
+    # hashes, audit-chain links, execution receipts) derive from the
+    # VERIFICATION chain, so the worker requires VERIFICATION_SECRET instead
+    # of JWT_SECRET. Fail fast with the variable NAME in the message (never
+    # the value): without verification material every receipt the worker
+    # mints would be unverifiable by the API, which is a silent scoring
+    # integrity outage, not a crash the supervisor can restart on.
+    if not shared_settings.verification_secret:
+        raise SystemExit(
+            "VERIFICATION_SECRET is not configured: the evaluator worker mints receipt codes, "
+            "flag hashes and audit-chain links from the verification key chain (owner decision "
+            "D-005), not from the JWT root. Set VERIFICATION_SECRET (a unique random secret of "
+            "at least 32 bytes, e.g. `openssl rand -base64 48`) so worker-minted values verify "
+            "against the API; JWT_SECRET is no longer part of this process's requirements"
+        )
     # Fail fast with the variable NAME in the message (never the value):
     # without its own app identity the process would silently run as the
     # import-time app_api default, which is exactly the over-privilege this

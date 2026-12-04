@@ -39,6 +39,13 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 BACKEND = REPO_ROOT / "backend"
 sys.path.insert(0, str(BACKEND))
 
+# PR-71 review finding 2 harness: the staff-identity rebind fixture lives in
+# tests/staff_identity.py. Importing it here (after the sys.path setup above)
+# registers it for every test module in this directory, so tests requesting
+# ``staff_identity_app_session`` as a parameter do not each need the import
+# (which ruff rightly flags: a parameter use is not an import use).
+from staff_identity import staff_identity_app_session  # noqa: E402,F401  (pytest fixture registration)
+
 TEST_DB = os.environ.get("TEST_DB", "bughunt_test")
 # Port follows PGPORT (dev cluster default 5434; the CI service container
 # exports PGPORT=5433). Keep scripts/dev_db.sh and backend/.env in sync.
@@ -62,6 +69,9 @@ ADMIN_URL = f"postgresql+psycopg://pgadmin@127.0.0.1:{PGPORT}/{TEST_DB}?options=
 os.environ["DATABASE_URL_APP"] = APP_URL
 os.environ["ENVIRONMENT"] = "development"
 os.environ["JWT_SECRET"] = "test-secret-not-for-production-0123456789abcdef32bytes"
+# PR-71 review F2: staff-portal tokens sign with a SEPARATE root secret
+# (JWT_SECRET_STAFF). Tests exercise key separation exactly like production.
+os.environ["JWT_SECRET_STAFF"] = "test-staff-secret-not-for-production-0123456789ab"
 # REM-002 Wave 1: the pytest process must be a GT-free ENVIRONMENT (the
 # participant app's fail-closed startup rejects these names in every
 # environment). GT/admin access in tests goes through the explicit URLs
@@ -241,6 +251,18 @@ class _GatewayDispatch:
     identical CORS stacks answer before routing) goes to the participant
     app.
 
+    PR-71 review F2: the auth, leaderboard and announcements routers are
+    mounted on BOTH apps, so a route-table match alone cannot decide the
+    target — and since per-portal JWT key separation, the two apps verify
+    tokens with DIFFERENT audiences and signing chains. Shared routes are
+    therefore dispatched by the caller's PORTAL, derived from the bearer
+    token's audience (an UNVERIFIED peek used for ROUTING ONLY — the target
+    app still verifies the signature, the audience and the role claim) or,
+    for cookie-only refresh calls, from the refresh-cookie name. This mirrors
+    production, where the request's Origin/Host (not the route table) decides
+    which portal serves a shared route. Unauthenticated shared requests
+    (login/refresh/preflight) default to the participant app.
+
     Lifespan: NONE runs in this process (PR final R3, reviewer 3 F-3 —
     corrected from the earlier "staff lifespan runs" claim). The ``client``
     fixture yields the TestClient WITHOUT entering its context manager, so
@@ -256,20 +278,84 @@ class _GatewayDispatch:
         self.participant_app = participant_app
         self.staff_app = staff_app
 
-    def _staff_handles(self, scope) -> bool:
+    def _matches(self, app, scope) -> bool:
         from starlette.routing import Match
 
-        for route in self.staff_app.routes:
+        for route in app.routes:
             match, _child_scope = route.matches(scope)
             if match is Match.FULL:
                 return True
         return False
 
+    def _staff_handles(self, scope) -> bool:
+        return self._matches(self.staff_app, scope)
+
+    @staticmethod
+    def _header(scope, name: str) -> str:
+        wanted = name.encode("latin-1").lower()
+        for key, value in scope.get("headers") or ():
+            if key.lower() == wanted:
+                return value.decode("latin-1")
+        return ""
+
+    @classmethod
+    def _caller_portal(cls, scope) -> str | None:
+        """Routing-only peek at the caller's portal (PR-71 review F2).
+
+        The bearer token's ``aud`` claim decides the target app for shared
+        routes; without a bearer, a staff refresh cookie routes the refresh
+        to the staff app. Deliberately UNVERIFIED: signature, audience and
+        role verification stay with the target app's auth stack — this only
+        picks WHICH app that should be, exactly like the production gateway
+        uses the request's host. A malformed token routes to the participant
+        app, which then rejects it through the real verification path.
+        """
+        import base64
+        import binascii
+        import json as _json
+
+        authorization = cls._header(scope, "authorization")
+        scheme, _, token = authorization.partition(" ")
+        if scheme.lower() == "bearer" and token.count(".") == 2:
+            payload_b64 = token.split(".")[1]
+            try:
+                claims = _json.loads(base64.urlsafe_b64decode(payload_b64 + "=" * (-len(payload_b64) % 4)))
+            except (ValueError, binascii.Error):
+                claims = None
+            if isinstance(claims, dict):
+                if claims.get("aud") == "bughunt-admin":
+                    return "staff"
+                if claims.get("aud") == "bughunt-participant":
+                    return "participant"
+        cookie_header = cls._header(scope, "cookie")
+        if cookie_header:
+            from http.cookies import SimpleCookie
+
+            jar = SimpleCookie()
+            try:
+                jar.load(cookie_header)
+            except Exception:  # noqa: BLE001 - a broken cookie header is not the gateway's problem
+                jar = {}
+            from app.config import settings as _settings
+
+            if _settings.staff_refresh_cookie_name in jar:
+                return "staff"
+            if _settings.refresh_cookie_name in jar:
+                return "participant"
+        return None
+
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":
             await self._no_lifespan(scope, receive, send)
             return
-        target = self.staff_app if self._staff_handles(scope) else self.participant_app
+        staff_match = self._staff_handles(scope)
+        if staff_match and self._matches(self.participant_app, scope):
+            # Shared route (auth/leaderboard/announcements on both apps):
+            # route by the caller's portal, the way the production
+            # origin-based gateway does by host.
+            target = self.staff_app if self._caller_portal(scope) == "staff" else self.participant_app
+        else:
+            target = self.staff_app if staff_match else self.participant_app
         await target(scope, receive, send)
 
     async def _no_lifespan(self, scope, receive, send):
@@ -359,29 +445,75 @@ def staff_client(seeded_db, _clear_rate_limits, _gt_engine, _app_engine_lock, mo
 STAFF_PW = "Dev-only!Passw0rd!"
 
 
-def organizer_client(client: TestClient) -> TestClient:
-    """An organizer-authenticated TestClient reusing the given client's app."""
-    resp = client.post("/v1/auth/login", json={"email": "organizer@example.com", "password": STAFF_PW})
-    assert resp.status_code == 200, resp.text
-    org = resp.json()
-    oc = TestClient(client.app)
-    oc.headers.update({"Authorization": f"Bearer {org['access_token']}"})
-    return oc
+def login_response(client: TestClient, email: str, password: str = STAFF_PW, headers: dict | None = None):
+    """POST the shared login on the portal that serves the account (PR-71 F4).
+
+    The composite gateway serves the SHARED auth routes from the participant
+    app (the public origin), and the portal gate in routers/auth.py now
+    refuses a valid credential on the portal that does not serve its role
+    with 403 AUTH_WRONG_PORTAL. This helper resolves the account's portal up
+    front — the same decision a handoff-following client makes after the
+    server's redirect — and posts the login straight to the right app: the
+    role peek below is ROUTING ONLY, and the target app's real auth stack
+    still verifies the password, the portal gate, the session rules and the
+    audit trail. Tests that pin the gate itself must use the portal-specific
+    clients (participant_app_client / staff_client), which is exactly what
+    tests/test_auth_portal_gate.py does.
+    """
+    from app.db import app_session
+    from sqlalchemy import text as _text
+
+    role = None
+    with app_session() as s:
+        role = s.execute(_text("SELECT role FROM app.users WHERE lower(email) = :e"), {"e": email.lower()}).scalar()
+    if role in ("reviewer", "organizer", "admin"):
+        # A staff account signs in against the STAFF app. The composite
+        # gateway exposes it as .staff_app; a portal-specific client (for
+        # example participant_app_client) has no staff app to offer and keeps
+        # its own routing, which correctly surfaces the portal gate there.
+        staff_app = getattr(client.app, "staff_app", None)
+        if staff_app is not None:
+            return TestClient(staff_app).post(
+                "/v1/auth/login", json={"email": email, "password": password}, headers=headers
+            )
+    return client.post("/v1/auth/login", json={"email": email, "password": password}, headers=headers)
 
 
 def login(client, email: str, password: str = STAFF_PW) -> dict:
-    r = client.post("/v1/auth/login", json={"email": email, "password": password})
+    """Sign ``email`` in (asserting 200) on the portal that serves the account.
+
+    PR-71 review F4: participant accounts sign in on the participant origin,
+    staff accounts on the staff origin; see login_response for the routing
+    contract and where the gate itself is tested.
+    """
+    r = login_response(client, email, password)
     assert r.status_code == 200, r.text
     return r.json()
+
+
+def organizer_client(client: TestClient) -> TestClient:
+    """An organizer-authenticated TestClient reusing the given client's app.
+
+    PR-71 review F4: the organizer credential is served by the STAFF portal,
+    so the sign-in goes through login() (staff-app-backed). The returned
+    bearer carries the staff audience, and the composite gateway routes the
+    authenticated organizer requests to the staff app.
+    """
+    org = login(client, "organizer@example.com")
+    oc = TestClient(client.app)
+    oc.headers.update({"Authorization": f"Bearer {org['access_token']}"})
+    return oc
 
 
 def participant_client(client, email: str) -> TestClient:
     """A participant client with rules accepted, on a live event and active stage.
 
     Idempotent: calling it twice within one test continues from current state
-    instead of replaying forbidden transitions.
+    instead of replaying forbidden transitions. The organizer bootstrap below
+    signs in through login() (PR-71 F4: staff credentials are served by the
+    staff app), while the participant sign-in stays on the public origin.
     """
-    org = client.post("/v1/auth/login", json={"email": "organizer@example.com", "password": STAFF_PW}).json()
+    org = login(client, "organizer@example.com")
     oc = TestClient(client.app)
     oc.headers.update({"Authorization": f"Bearer {org['access_token']}"})
     # Admin lifecycle routes (event status / readiness / stage control) are

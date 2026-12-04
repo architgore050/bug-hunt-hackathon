@@ -171,8 +171,13 @@ def test_admin_upload_over_cap_envelope_is_uniform_across_transports(client):
 
 
 def test_chunked_body_under_cap_is_processed_normally(client):
-    """Streaming requests within the cap must not be falsely rejected."""
-    payload = json.dumps({"email": "organizer@example.com", "password": STAFF_PW}).encode()
+    """Streaming requests within the cap must not be falsely rejected.
+
+    PR #71 review F4: the shared login is served by the PARTICIPANT app on
+    this (public-origin) composite client and refuses staff credentials with
+    AUTH_WRONG_PORTAL, so the streamed login uses a participant account —
+    the transport behavior under test is portal-independent."""
+    payload = json.dumps({"email": "p1.team1@example.com", "password": STAFF_PW}).encode()
     chunks = (payload[i : i + 1024] for i in range(0, len(payload), 1024))
 
     r = _post_chunked(client, "/v1/auth/login", chunks, "application/json")

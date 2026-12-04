@@ -9,8 +9,15 @@ unit tests alone are insufficient").
 
 Roles under test (W3 identities):
 
-- ``admin_api``    staff API app side: app DML mirror of app_api + audit writer,
-                   NO gt privileges at all.
+- ``app_api``         participant API: the general DML quartet on schema app,
+                   narrowed on the authorization-sensitive tables (PR #71
+                   review finding 2, P1: users is UPDATE-password_hash-only,
+                   sessions/refresh_tokens lose DELETE, feature_flags and
+                   schema_migrations are SELECT-only). Probes below.
+- ``admin_api``    staff API app side: full DML quartet on app (the mirror of
+                   the pre-narrowing app_api grant; the staff process
+                   legitimately manages roles, password resets and session
+                   revocation) + audit writer, NO gt privileges at all.
 - ``evaluator_app`` evaluator worker app side: SELECT on every app table;
                    INSERT/UPDATE exactly on the traced worker write set
                    (handlers + job queue + leader cycle); DELETE exactly on
@@ -26,8 +33,9 @@ module SKIPS cleanly so DB-less sandboxes stay green — in CI the bootstrap ste
 always provides the database, so a skip there would itself be a red flag worth
 investigating.
 
-The app_api matrix stays asserted by tests/test_seed_reset_safety.py; the
-app_api/gt denials and the gt_author/gt_reader behavioral probes also live in
+The app_api quartet-on-every-table matrix (with the same narrowed exception
+set) stays asserted by tests/test_seed_reset_safety.py; the app_api/gt
+denials and the gt_author/gt_reader behavioral probes also live in
 tests/test_gt_isolation.py (the two files are kept consistent).
 """
 
@@ -103,6 +111,34 @@ EVALUATOR_UPDATE_SET = EVALUATOR_INSERT_UPDATE | EVALUATOR_UPDATE_ONLY
 
 GT_READER_TABLES = {"gt_bugs", "gt_aliases", "gt_locations", "gt_flags"}
 GT_AUTHOR_TABLES = {"gt_bugs", "gt_locations", "gt_aliases", "gt_flags", "gt_revisions"}
+
+# --- app_api: the narrowed authorization surface (PR #71 finding 2, P1) --------
+# The PUBLIC participant API process runs as app_api, so the general DML
+# quartet it holds on schema app must be narrowed on the tables backing
+# authorization. Map: table -> the table-level privilege set app_api must
+# hold after the bootstrap narrowing (information_schema.role_table_grants
+# shows table-level grants only; the users column grant is asserted separately
+# via column_privileges and the behavioral probes below).
+APP_API_DSN = f"postgresql://app_api:app_api_dev@127.0.0.1:{PGPORT}/{TEST_DB}"
+APP_API_NARROWED_TABLE_PRIVILEGES = {
+    # UPDATE survives ONLY on the password_hash column (first-password claim,
+    # routers/auth.py login); role/token_version/email/name/tenant_id/... stay
+    # unwritable, so the SQL-injection role flip of PR #71 finding 2 dies at
+    # the privilege layer instead of relying on the JWT checks alone.
+    "users": {"SELECT"},
+    # Login/refresh/logout/eviction/step-up INSERT/UPDATE sessions; revocation
+    # is UPDATE revoked_at, the participant code never DELETEs a session.
+    "sessions": {"SELECT", "INSERT", "UPDATE"},
+    # Rotation and family revocation INSERT/UPDATE refresh_tokens; retiring a
+    # token is UPDATE status, rotation never deletes.
+    "refresh_tokens": {"SELECT", "INSERT", "UPDATE"},
+    # Runtime flags are admin-plane writes (routers/admin.py ops flags); the
+    # participant process only reads them per request (app/feature_flags.py).
+    "feature_flags": {"SELECT"},
+    # scripts/migrate.sh (pgadmin) is the sole writer; the runtime only probes
+    # the table in readyz (http_stack.py).
+    "schema_migrations": {"SELECT"},
+}
 
 
 def _database_available() -> bool:
@@ -429,6 +465,124 @@ def test_evaluator_app_can_audit_write_and_rollback(_test_db):
         conn.rollback()
 
 
+# --- app_api: the participant runtime's narrowed authorization surface --------
+
+
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        # The PR #71 finding 2 escalation itself: every role/token flip on
+        # app.users through the participant credential must fail at the
+        # privilege layer (42501), independent of the JWT-side defenses.
+        "UPDATE app.users SET role = 'admin' WHERE false",
+        "UPDATE app.users SET token_version = token_version + 1 WHERE false",
+        "UPDATE app.users SET email = 'escalate@example.com' WHERE false",
+        "UPDATE app.users SET name = name WHERE false",
+        "INSERT INTO app.users (id) SELECT id FROM app.users WHERE false",
+        "DELETE FROM app.users WHERE false",
+    ],
+)
+def test_app_api_cannot_escalate_through_users_writes(_test_db, stmt):
+    with psycopg.connect(APP_API_DSN) as conn, conn.cursor() as cur:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(stmt)
+
+
+def test_app_api_first_claim_and_row_lock_surface_still_work(_test_db):
+    """The two legitimate app.users write paths of the participant process
+    (routers/auth.py): the first-password claim UPDATEs password_hash only,
+    and login/refresh serialize with SELECT ... FOR UPDATE on the users row —
+    PostgreSQL permits FOR UPDATE when UPDATE is held on at least one column,
+    which is exactly the column-level grant shape the bootstrap installs."""
+    with psycopg.connect(APP_API_DSN) as conn, conn.cursor() as cur:
+        cur.execute("UPDATE app.users SET password_hash = 'probe' WHERE false")
+        assert cur.rowcount == 0
+        cur.execute("SELECT id FROM app.users WHERE false FOR UPDATE")
+        assert cur.rowcount == 0
+        conn.rollback()
+
+
+def test_app_api_users_privileges_are_select_plus_password_hash_column(_test_db):
+    """Catalog view of the narrowing: app.users carries only SELECT at the
+    table level for app_api, and the sole column-level grant is UPDATE on
+    password_hash (the column-privilege probe is what makes an accidental
+    table-level UPDATE re-grant visible)."""
+    with psycopg.connect(ADMIN_DSN) as conn, conn.cursor() as cur:
+        grants = _grants(cur, "app_api", "app")
+        assert grants["users"] == {"SELECT"}
+        cur.execute(
+            "SELECT column_name FROM information_schema.column_privileges "
+            "WHERE grantee = 'app_api' AND table_schema = 'app' AND table_name = 'users' "
+            "AND privilege_type = 'UPDATE'"
+        )
+        assert {row[0] for row in cur.fetchall()} == {"password_hash"}
+
+
+def test_app_api_refresh_rotation_never_deletes(_test_db):
+    """Token rotation and family revocation (routers/auth.py refresh/logout/
+    eviction) INSERT/UPDATE app.refresh_tokens; retirement is UPDATE status,
+    so DELETE stays revoked even though the general grant includes it."""
+    with psycopg.connect(APP_API_DSN) as conn, conn.cursor() as cur:
+        cur.execute("INSERT INTO app.refresh_tokens SELECT * FROM app.refresh_tokens WHERE false")
+        assert cur.rowcount == 0
+        cur.execute("UPDATE app.refresh_tokens SET status = 'revoked' WHERE false")
+        assert cur.rowcount == 0
+        conn.rollback()
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute("DELETE FROM app.refresh_tokens WHERE false")
+
+
+def test_app_api_session_lifecycle_keeps_insert_update_denies_delete(_test_db):
+    """Login INSERTs a session row; refresh/logout/eviction/step-up UPDATE it
+    (revoked_at, last_seen_at, step_up_at); the participant code never DELETEs
+    a session, so that privilege stays revoked."""
+    with psycopg.connect(APP_API_DSN) as conn, conn.cursor() as cur:
+        cur.execute("INSERT INTO app.sessions SELECT * FROM app.sessions WHERE false")
+        assert cur.rowcount == 0
+        cur.execute("UPDATE app.sessions SET last_seen_at = now() WHERE false")
+        assert cur.rowcount == 0
+        conn.rollback()
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute("DELETE FROM app.sessions WHERE false")
+
+
+@pytest.mark.parametrize(
+    "stmt",
+    [
+        "UPDATE app.feature_flags SET enabled = enabled WHERE false",
+        "INSERT INTO app.feature_flags (name) SELECT name FROM app.feature_flags WHERE false",
+        "DELETE FROM app.feature_flags WHERE false",
+        "UPDATE app.schema_migrations SET filename = filename WHERE false",
+        "INSERT INTO app.schema_migrations (filename) SELECT filename FROM app.schema_migrations WHERE false",
+        "DELETE FROM app.schema_migrations WHERE false",
+    ],
+)
+def test_app_api_cannot_write_runtime_flag_or_migration_tables(_test_db, stmt):
+    """app.feature_flags is admin-plane (routers/admin.py; the runtime reads it
+    via app/feature_flags.py) and app.schema_migrations belongs to
+    scripts/migrate.sh; the runtime only probes it in readyz (http_stack.py)."""
+    with psycopg.connect(APP_API_DSN) as conn, conn.cursor() as cur:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            cur.execute(stmt)
+
+
+def test_app_api_narrowed_table_matrix(_test_db):
+    """The narrowed set straight from the catalog, both directions: the five
+    authorization-sensitive tables carry exactly the narrowed privilege sets,
+    and every OTHER app table keeps the full DML quartet (so the narrowing
+    cannot silently widen into the general runtime surface either)."""
+    with psycopg.connect(ADMIN_DSN) as conn, conn.cursor() as cur:
+        grants = _grants(cur, "app_api", "app")
+    quartet = {"SELECT", "INSERT", "UPDATE", "DELETE"}
+    assert grants, "app_api has no app grants at all"
+    for table, expected in APP_API_NARROWED_TABLE_PRIVILEGES.items():
+        assert grants[table] == expected, (table, grants[table])
+    rest = {t: p for t, p in grants.items() if t not in APP_API_NARROWED_TABLE_PRIVILEGES}
+    assert rest, "the general app surface disappeared"
+    for table, privs in rest.items():
+        assert privs == quartet, (table, privs)
+
+
 # --- admin_api: the staff API app-side identity --------------------------------
 
 
@@ -536,16 +690,38 @@ def test_admin_api_can_audit_write_and_rollback(_test_db):
         conn.rollback()
 
 
-def test_admin_api_dml_matrix_matches_app_api(_test_db):
-    """admin_api must hold exactly the same table-privilege map as app_api (the
-    mirror), so a future narrowing of one is visible against the other."""
+def test_admin_api_control_still_manages_users_in_rolled_back_tx(_test_db):
+    """Control group for the PR #71 narrowing: the STAFF process (admin_api)
+    keeps the full app.users surface — role management, token_version bumps,
+    account creation and removal are its legitimate job (routers/admin.py,
+    auth.staff_router) — proven inside a transaction that is rolled back."""
+    with psycopg.connect(ADMIN_API_DSN) as conn, conn.cursor() as cur:
+        cur.execute("UPDATE app.users SET role = 'admin' WHERE false")
+        assert cur.rowcount == 0
+        cur.execute("UPDATE app.users SET token_version = token_version + 1 WHERE false")
+        assert cur.rowcount == 0
+        cur.execute("INSERT INTO app.users (id) SELECT id FROM app.users WHERE false")
+        assert cur.rowcount == 0
+        cur.execute("DELETE FROM app.users WHERE false")
+        assert cur.rowcount == 0
+        conn.rollback()
+
+
+def test_admin_api_dml_matrix_is_full_quartet_and_superset_of_app_api(_test_db):
+    """PR #71 finding 2 made the two runtime identities deliberately
+    asymmetric: admin_api keeps the full DML quartet on every app table while
+    app_api is narrowed on the authorization-sensitive set. Pinning BOTH sides
+    keeps a future widening of app_api (or narrowing of admin_api) visible
+    against the other."""
     with psycopg.connect(ADMIN_DSN) as conn, conn.cursor() as cur:
         admin_grants = _grants(cur, "admin_api", "app")
         app_grants = _grants(cur, "app_api", "app")
+    quartet = {"SELECT", "INSERT", "UPDATE", "DELETE"}
     assert admin_grants and app_grants
     assert set(admin_grants) == set(app_grants)
     for table in admin_grants:
-        assert admin_grants[table] == app_grants[table], table
+        assert admin_grants[table] == quartet, table
+        assert app_grants[table] == APP_API_NARROWED_TABLE_PRIVILEGES.get(table, quartet), table
 
 
 # --- schema-level, sequences, default privileges --------------------------------

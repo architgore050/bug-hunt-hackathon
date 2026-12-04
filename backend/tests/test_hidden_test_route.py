@@ -20,7 +20,13 @@ from flow_helpers import TEAM1, flow_client, go_live, lock_repo, open_level_wind
 
 
 def _enable_hidden_tests(client) -> TestClient:
-    """Enable the runtime flag with a step-up-confirmed admin."""
+    """Enable the runtime flag with a step-up-confirmed admin.
+
+    Every caller must request the ``staff_identity_app_session`` fixture: the
+    ops-flag route writes app.feature_flags, admin_api's surface in production
+    (PR #71 review finding 2), which the shared pytest engine's app_api role
+    cannot INSERT/UPDATE."""
+
     signed_in = login(client, "admin@example.com", STAFF_PW)
     admin = TestClient(client.app)
     admin.headers.update({"Authorization": f"Bearer {signed_in['access_token']}"})
@@ -64,7 +70,7 @@ def _run_tests(pc: TestClient, level_no: int):
     return pc.post(f"/v1/levels/{level_no}/tests/run", headers={"Idempotency-Key": f"run-{uuid.uuid4()}"})
 
 
-def test_hidden_tests_unavailable_without_runner(client, tmp_path, monkeypatch):
+def test_hidden_tests_unavailable_without_runner(client, staff_identity_app_session, tmp_path, monkeypatch):
     go_live(client)
     _enable_hidden_tests(client)
     monkeypatch.setattr(settings, "hidden_test_runner_path", "")
@@ -78,7 +84,7 @@ def test_hidden_tests_unavailable_without_runner(client, tmp_path, monkeypatch):
     assert r.json()["error"]["code"] == "HIDDEN_TESTS_UNAVAILABLE"
 
 
-def test_hidden_tests_blocked_for_unopened_level(client, tmp_path, monkeypatch):
+def test_hidden_tests_blocked_for_unopened_level(client, staff_identity_app_session, tmp_path, monkeypatch):
     """A team still inside Level 1 must not reach the runner for Level 2."""
     go_live(client)
     _enable_hidden_tests(client)
@@ -100,7 +106,7 @@ def test_hidden_tests_blocked_for_unopened_level(client, tmp_path, monkeypatch):
     assert not argv_file.exists()
 
 
-def test_hidden_tests_blocked_before_repo_lock(client, tmp_path, monkeypatch):
+def test_hidden_tests_blocked_before_repo_lock(client, staff_identity_app_session, tmp_path, monkeypatch):
     go_live(client)
     _enable_hidden_tests(client)
     argv_file = _stub_runner(tmp_path)
@@ -115,7 +121,7 @@ def test_hidden_tests_blocked_before_repo_lock(client, tmp_path, monkeypatch):
     assert not argv_file.exists()
 
 
-def test_hidden_tests_run_for_open_level(client, tmp_path, monkeypatch):
+def test_hidden_tests_run_for_open_level(client, staff_identity_app_session, tmp_path, monkeypatch):
     go_live(client)
     _enable_hidden_tests(client)
     argv_file = _stub_runner(tmp_path)
@@ -141,7 +147,7 @@ def test_hidden_tests_run_for_open_level(client, tmp_path, monkeypatch):
     assert len(argv[2]) == 36  # challenge_version_id (uuid)
 
 
-def test_hidden_test_runner_child_env_is_scrubbed_at_spawn(client, tmp_path, monkeypatch):
+def test_hidden_test_runner_child_env_is_scrubbed_at_spawn(client, staff_identity_app_session, tmp_path, monkeypatch):
     """REM-002 review H-5: the env scrub must hold at the SPAWN, not only at
     the helper seam. The stub runner records its real process environment;
     with the API-process environment poisoned the way a merged dev process
@@ -181,7 +187,7 @@ def test_hidden_test_runner_child_env_is_scrubbed_at_spawn(client, tmp_path, mon
         assert "secret-jwt-value" not in str(value), f"runner child env leaked the JWT secret via {key}"
 
 
-def test_hidden_tests_blocked_after_level_submitted(client, tmp_path, monkeypatch):
+def test_hidden_tests_blocked_after_level_submitted(client, staff_identity_app_session, tmp_path, monkeypatch):
     """After the level pointer moved on, the runner must not run that level."""
     from flow_helpers import submit_empty
 

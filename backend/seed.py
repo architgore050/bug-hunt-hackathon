@@ -99,7 +99,7 @@ sys.path.insert(0, str(BACKEND))
 from app import security  # noqa: E402
 from app.audit import audit_write  # noqa: E402
 from app.config import settings  # noqa: E402
-from app.db import app_session, uuid7  # noqa: E402
+from app.db import uuid7  # noqa: E402
 from app.db_gt import gt_session, init_gt_engine  # noqa: E402
 from app.flow import init_participant_flow  # noqa: E402
 from sqlalchemy import Engine, create_engine, text  # noqa: E402
@@ -798,7 +798,14 @@ def main(
         # gt_author session (its actual write set). A crash mid-reset leaves a
         # partially cleared dev database; recovery is simply running --reset
         # again.
-        with app_session() as s:
+        # PR #71 review finding 2 (P1): the app DELETEs run on the privileged
+        # owner session too. The list clears app.users, app.sessions and
+        # app.refresh_tokens, and the participant runtime role (app_api) no
+        # longer holds DELETE/INSERT there — a wholesale re-provision is an
+        # operator action, never a participant-code path, so the owner
+        # connection is the honest credential for it (same reasoning as the
+        # TRUNCATEs above).
+        with _admin_session(effective_admin_url) as s:
             for stmt in (
                 "DELETE FROM app.execution_workers",
                 "INSERT INTO app.execution_workers (worker_id, vm_role, compute_state, execution_slots, no_inference_attested) "
@@ -860,7 +867,17 @@ def main(
         print("existing data cleared")
 
     now = datetime.now(UTC)
-    with app_session() as s:
+    # PR #71 review finding 2 (P1): the app-side seeding transaction runs on
+    # the privileged owner session. It INSERTs app.users rows (staff and
+    # participants), and the participant runtime role (app_api) must no longer
+    # be able to INSERT users — an attacker with SQL execution through the
+    # participant service could otherwise mint a staff account with a known
+    # password. Account provisioning is a staff/operator action in the live
+    # system (auth.staff_router on admin_api, admin.py user management), so
+    # the seed — the operator form of the same action — uses the owner
+    # credential. Keeping ONE transaction preserves the original all-or-
+    # nothing seeding semantics (tenants/users/events/teams commit together).
+    with _admin_session(effective_admin_url) as s:
         tenant_id = str(uuid7())
         s.execute(
             text(

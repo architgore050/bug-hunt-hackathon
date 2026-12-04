@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping
 from typing import Any
 
 from fastapi import Depends, FastAPI, Request
@@ -483,8 +483,18 @@ def add_ops_flags_endpoint(app: FastAPI) -> None:
         return {"flags": flags_status()}
 
 
-def add_readyz_endpoint(app: FastAPI) -> None:
-    """Register GET /readyz (app-surface readiness probe)."""
+def add_readyz_endpoint(app: FastAPI, *, extra_checks: Mapping[str, Callable[[], bool]] | None = None) -> None:
+    """Register GET /readyz (app-surface readiness probe).
+
+    ``extra_checks`` (default None) appends per-process dependency probes to
+    the checks dict: each callable returns True (reported "up") or False
+    ("down"), a raised exception counts as "down", and any "down" entry
+    makes the response 503. It exists for the STAFF app's GT-engine probe
+    (PR #71 review: the staff process is the GT-authoring surface, so its
+    readiness must include the GT engine). The participant app passes
+    nothing and keeps the app-surface-only body — see the invariant comment
+    inside the handler.
+    """
 
     @app.get("/readyz")
     def readyz():
@@ -505,6 +515,9 @@ def add_readyz_endpoint(app: FastAPI) -> None:
         # not run evaluation, so readiness is the app surface only (app DB,
         # schema, jobs). The evaluator/GT process reports its own readiness;
         # a GT outage must not pull the participant API out of load balancing.
+        # PR #71 review: that invariant still holds — the GT probe reaches
+        # /readyz ONLY through the staff app's extra_checks wiring below, so
+        # the participant body can never gain a database_gt key by drift.
         if checks["database_app"] == "up":
             try:
                 with app_session() as s:
@@ -519,7 +532,15 @@ def add_readyz_endpoint(app: FastAPI) -> None:
                 checks["schema"] = "down"
         else:
             checks["schema"] = "unknown"
-        ready = checks["database_app"] == "up" and checks.get("schema") == "up"
+        for name, check in (extra_checks or {}).items():
+            # Per-process dependency probes (staff GT engine): a probe must
+            # never be able to crash readiness — a raise counts as "down" so
+            # the 503 body still names the failed check.
+            try:
+                checks[name] = "up" if check() else "down"
+            except Exception:  # noqa: BLE001 - readiness reports the failure, not the reason
+                checks[name] = "down"
+        ready = all(value == "up" for value in checks.values())
         return JSONResponse(
             status_code=200 if ready else 503,
             content={"status": "ready" if ready else "not-ready", "checks": checks},

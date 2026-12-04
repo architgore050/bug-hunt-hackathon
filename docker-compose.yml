@@ -34,9 +34,13 @@
 # Usage:
 #   POSTGRES_PASSWORD=... APP_API_PASSWORD=... ADMIN_API_PASSWORD=... \
 #     EVALUATOR_APP_PASSWORD=... GT_READER_PASSWORD=... GT_AUTHOR_PASSWORD=... \
-#     JWT_SECRET=... docker compose up --build
-#   (GT_ADMIN_PASSWORD/SCHEDULER_PASSWORD remain for the frozen legacy roles
-#   the bootstrap still creates for rollback safety until Wave 5 revokes them.)
+#     JWT_SECRET=... JWT_SECRET_STAFF=... VERIFICATION_SECRET=... \
+#     STAFF_FRONTEND_ORIGIN=... docker compose up --build
+#   (JWT_SECRET signs participant tokens; JWT_SECRET_STAFF signs staff-portal
+#   tokens; VERIFICATION_SECRET is the receipt/flag/audit-chain key root shared
+#   by api + staff-api + worker — decision D-005. GT_ADMIN_PASSWORD/
+#   SCHEDULER_PASSWORD remain for the frozen legacy roles the bootstrap still
+#   creates for rollback safety until Wave 5 revokes them.)
 
 services:
   postgres:
@@ -132,6 +136,13 @@ services:
       PROFILE: ${PROFILE:-d0-local}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      # PR #71 review (per-process secrets, decision D-005): the participant
+      # API mints submission receipts and writes audit-chain entries, and that
+      # key family derives from VERIFICATION_SECRET — NOT from the JWT root.
+      # This service must never receive JWT_SECRET_STAFF (the staff-portal
+      # signing root) or DATABASE_URL_GT (the participant app fails closed on
+      # it by design).
+      VERIFICATION_SECRET: ${VERIFICATION_SECRET:?set VERIFICATION_SECRET}
     depends_on:
       db-init:
         condition: service_completed_successfully
@@ -146,7 +157,14 @@ services:
     ports:
       - "127.0.0.1:8100:8100"
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health')\""]
+      # PR #71 review: READINESS, not liveness — the staff service already
+      # probed /readyz while this one probed /health (liveness only), so an
+      # api that booted against a missing or half-migrated schema (no
+      # app.schema_migrations / app.jobs / app.feature_flags) looked
+      # "healthy" while failing every real request. /readyz verifies the
+      # schema surface; /health stays the lightweight public liveness probe.
+      # Timing values unchanged (boot follows db-init: bootstrap + migrations).
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/readyz')\""]
       # Boot follows db-init (bootstrap + migrations); do not mark the api
       # unhealthy while it is still starting.
       start_period: 30s
@@ -187,7 +205,15 @@ services:
       # console credentials-CORS against the public origin. Dev:
       # STAFF_FRONTEND_ORIGIN=http://localhost:5174 (the staff dev server).
       FRONTEND_ORIGIN: "${STAFF_FRONTEND_ORIGIN:?set STAFF_FRONTEND_ORIGIN (the staff/admin origin; dev uses http://localhost:5174)}"
-      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      # PR #71 review F2/F4 (per-process secrets): the staff portal signs its
+      # tokens with its OWN root (JWT_SECRET_STAFF), so a participant-root
+      # token can never authenticate as staff and vice versa; the receipt/
+      # flag/audit-chain key family derives from VERIFICATION_SECRET (the
+      # staff process writes audit and receipt material). This service
+      # deliberately receives NO plain JWT_SECRET (the participant signing
+      # root) — only the staff root and the shared verification root.
+      JWT_SECRET_STAFF: ${JWT_SECRET_STAFF:?set JWT_SECRET_STAFF}
+      VERIFICATION_SECRET: ${VERIFICATION_SECRET:?set VERIFICATION_SECRET}
     depends_on:
       db-init:
         condition: service_completed_successfully
@@ -219,15 +245,14 @@ services:
       DATABASE_URL_APP: postgresql+psycopg://evaluator_app:${EVALUATOR_APP_PASSWORD:-evaluator_app_dev}@postgres:5432/bughunt
       DATABASE_URL_GT: postgresql+psycopg://gt_reader:${GT_READER_PASSWORD:-gt_reader_dev}@postgres:5432/bughunt
       ENVIRONMENT: ${ENVIRONMENT:-development}
-      # REM-002 review H-1: the evaluator mints verifiable receipt codes
-      # (deadline auto-submit, fenced workspace submits) whose key family
-      # derives from the shared root secret, so the worker genuinely CONSUMES
-      # JWT_SECRET — without it a production boot (ENVIRONMENT=production)
-      # dies at the import-time config gate and crash-loops. Required-variable
+      # Decision D-005, executed (PR #71 review): the receipt/flag/
+      # audit-chain key family now derives from VERIFICATION_SECRET, so the
+      # worker carries ONLY that root — the evaluator has no HTTP surface and
+      # no longer holds the platform's auth JWT root at all. Required-variable
       # form so a verbatim production deploy fails at `docker compose config`
-      # instead of at runtime. Splitting the receipt key family onto its own
-      # root is owner decision D-005 (docs/implementation/REM-002/DECISIONS.md).
-      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      # instead of at runtime (replaces the pre-D-005 JWT_SECRET wiring from
+      # REM-002 review H-1; docs/implementation/REM-002/DECISIONS.md).
+      VERIFICATION_SECRET: ${VERIFICATION_SECRET:?set VERIFICATION_SECRET}
     depends_on:
       db-init:
         condition: service_completed_successfully

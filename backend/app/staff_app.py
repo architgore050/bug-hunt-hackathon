@@ -10,11 +10,21 @@ credential behind ``gt_session`` to the narrowly scoped ``gt_author`` role.
 
 GT wiring: the lifespan calls ``init_gt_engine`` ONLY when a GT URL is
 configured (``StaffSettings.database_url_gt`` — env ``DATABASE_URL_GT`` for
-operators, constructor injection for tests). When no URL is configured the
-app still constructs — route/dependency tests can run without GT — but
+operators, constructor injection for tests). In PRODUCTION a missing URL is
+refused at boot twice over (PR #71 review):
+``config_staff.validate_staff_production_settings`` (the brace, run right
+after the shared production config validation) and the no-GT-engine branch
+below (the belt). In development the app still constructs without GT —
+route/dependency tests can run without it — logging a warning, and
 gt-dependent routes raise ``RuntimeError("gt engine not initialized for
-this process")`` at call time. That is the documented guard; it fails
+this process")`` at call time. That is the documented dev guard; it fails
 closed, never silently degrades.
+
+Staff readiness (PR #71 review): the staff /readyz carries a ``database_gt``
+check (SELECT 1 on this process's GT engine via
+``staff_gt_readiness_probe``), wired through ``add_readyz_endpoint(...,
+extra_checks=...)``. The participant /readyz never gains the key — a GT
+outage must not pull the participant API out of load balancing.
 
 ``auth``, ``leaderboard`` and ``announcements`` are mounted here as well as
 on the participant app (same handlers, same server-side auth) so staff log
@@ -28,12 +38,31 @@ and GT-free).
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import asynccontextmanager
+
+# PR-71 review F2: declare the process identity BEFORE any app import so the
+# shared config's production gates know which secrets THIS process consumes.
+# The staff portal signs with JWT_SECRET_STAFF and encrypts its refresh
+# successors on the staff chain, so the staff env file carries NO participant
+# JWT_SECRET (compose and the systemd unit assert its absence); the marker
+# exempts this process from the shared JWT_SECRET floor accordingly.
+# setdefault: an explicit test/operator override always wins.
+os.environ.setdefault("BUGHUNT_PROCESS", "staff")
 
 from fastapi import Depends, FastAPI
 
-from .config import settings, validate_gt_dsn_for_production, validate_production_config
-from .config_staff import StaffSettings, get_staff_settings
+from .config import (
+    is_production,
+    settings,
+    validate_gt_dsn_for_production,
+    validate_production_config,
+)
+from .config_staff import (
+    StaffSettings,
+    get_staff_settings,
+    validate_staff_production_settings,
+)
 from .db_gt import init_gt_engine
 from .deps import validate_uuid_path_params
 from .http_stack import (
@@ -125,6 +154,32 @@ def init_staff_gt_engine(
     return True
 
 
+def staff_gt_readiness_probe() -> bool:
+    """SELECT 1 on this process's GT engine, for the staff /readyz (PR #71 review).
+
+    The staff process is the GT-authoring surface, so its readiness includes
+    the GT engine: a GT outage must turn the staff /readyz 503 with a
+    ``database_gt: "down"`` check instead of surfacing as 500s on the
+    GT-authoring routes while the probe reports ready. Catches EVERYTHING —
+    an unreachable engine, a dropped pooled connection, or a never-initialized
+    engine (dev boot without GT) is a "down" check, never an exception out
+    of /readyz; readiness reports the failure, not the reason. Lazy imports
+    keep the GT-capable modules out of the import graph until the first probe
+    (the import allowlist in test_process_isolation.py keeps db_gt imports
+    inside this module).
+    """
+    from sqlalchemy import text as _text
+
+    from .db_gt import get_gt_engine
+
+    try:
+        with get_gt_engine().connect() as conn:
+            conn.execute(_text("SELECT 1"))
+    except Exception:  # noqa: BLE001 - readiness reports the failure, not the reason
+        return False
+    return True
+
+
 def create_staff_app(staff_settings: StaffSettings | None = None) -> FastAPI:
     """Build the staff app. ``staff_settings`` (constructor-injected GT URL)
     wins over the module default; tests use it to pass an explicit DSN
@@ -137,6 +192,31 @@ def create_staff_app(staff_settings: StaffSettings | None = None) -> FastAPI:
             for v in violations:
                 log.critical("startup config violation: %s", v)
             raise RuntimeError("Refusing to start in production with insecure configuration: " + "; ".join(violations))
+        # PR #71 review (staff GT readiness): fail-closed brace — the staff
+        # process is the GT-authoring surface, so a production boot without a
+        # GT DSN is a misconfiguration to refuse at deploy time, not a
+        # degraded mode to serve (previously the app booted, warned once and
+        # answered /readyz ready while every GT-authoring route failed
+        # mid-event). Names only, never values, in the error. Development
+        # keeps the documented no-GT boot (warning + call-time guard).
+        effective_staff_settings = staff_settings if staff_settings is not None else get_staff_settings()
+        staff_violations = validate_staff_production_settings(effective_staff_settings)
+        if staff_violations:
+            # Static log line only (PR #71 review): the violation strings
+            # themselves ride the raised RuntimeError below — uvicorn/systemd
+            # surface the full boot error — because CodeQL's taint analysis
+            # cannot prove that validator messages carry variable NAMES only
+            # (they never embed values, by the validator's documented
+            # contract) and flags any settings-derived argument at a logging
+            # sink. Names-only detail is preserved in the exception.
+            log.critical(
+                "refusing to start the staff API in production: staff configuration violations "
+                "present; see the boot error for the named variables"
+            )
+            raise RuntimeError(
+                "Refusing to start the staff API in production with an incomplete configuration: "
+                + "; ".join(staff_violations)
+            )
         # PR final R3 (reviewer 1 F-3): identity PINNING for the staff app's
         # app-schema DSN, mirroring the GT-side pin below and the evaluator's
         # dual pinning. The staff process must use the bounded admin_api role
@@ -165,7 +245,7 @@ def create_staff_app(staff_settings: StaffSettings | None = None) -> FastAPI:
         from . import db
 
         db.init_app_engine(settings.database_url_app, "bughunt-staff-api")
-        effective_gt_url = staff_settings.database_url_gt if staff_settings is not None else None
+        effective_gt_url = effective_staff_settings.database_url_gt
         if init_staff_gt_engine(
             effective_gt_url,
             application_name="bughunt-staff-api",
@@ -173,18 +253,20 @@ def create_staff_app(staff_settings: StaffSettings | None = None) -> FastAPI:
             # REM-002 review M-1: prove the GT engine can actually CONNECT
             # before declaring the app up. create_engine is lazy, so a wrong
             # gt_author password (e.g. a rotation typo in the staff env file)
-            # otherwise passes sentinel validation, passes /readyz (GT is
-            # deliberately excluded there) and surfaces as 500s on the
-            # GT-authoring routes at first organizer use — mid-event.
-            # Production REFUSES to boot (a deployment-time failure that
-            # names the variable, never the value); development logs CRITICAL
-            # and continues, because dev/test boots legitimately happen
-            # without a reachable database (the no-DB test battery boots this
-            # app with unreachable DSNs by design).
+            # otherwise passes sentinel validation and would surface as 500s
+            # on the GT-authoring routes at first organizer use — mid-event.
+            # (The GT boot probe stays the boot-time gate even though the
+            # staff /readyz now also carries a database_gt check (PR #71
+            # review): readiness FLAPS on an ongoing outage, but a wrong
+            # credential is a deployment-time failure that must fail the
+            # boot, naming the variable, never the value.) Production REFUSES
+            # to boot; development logs CRITICAL and continues, because
+            # dev/test boots legitimately happen without a reachable database
+            # (the no-DB test battery boots this app with unreachable DSNs by
+            # design).
             from sqlalchemy import text as _text
             from sqlalchemy.exc import SQLAlchemyError
 
-            from .config import is_production
             from .db_gt import get_gt_engine
 
             try:
@@ -206,6 +288,20 @@ def create_staff_app(staff_settings: StaffSettings | None = None) -> FastAPI:
             else:
                 log.info("gt engine initialized and probed for the staff API (application_name=bughunt-staff-api)")
         else:
+            # PR #71 review: the belt to the config-level brace above. The
+            # brace already refuses a production boot on an empty GT URL, but
+            # the boot path stays fail-closed on its own — if the engine
+            # wiring ever reports no GT engine in production (a future
+            # refactor bypassing the settings validation), the process must
+            # refuse to serve rather than answer /readyz ready while every
+            # GT-authoring route fails at call time. Development keeps the
+            # existing warning-only boot.
+            if is_production():
+                raise RuntimeError(
+                    "Refusing to start the staff API in production without a GT engine: "
+                    "DATABASE_URL_GT is not wired for this process (GT-authoring routes would "
+                    "fail at call time while /readyz reports ready)"
+                )
             log.warning(
                 "no GT URL configured for the staff API; GT-authoring routes will fail at call time until one is"
             )
@@ -226,6 +322,11 @@ def create_staff_app(staff_settings: StaffSettings | None = None) -> FastAPI:
         openapi_url="/v1/openapi.json" if settings.environment == "development" else None,
     )
     configure_http_stack(app)
+    # PR-71 review F2/F4: this app declares which portal it serves so the
+    # shared auth stack (deps.get_principal, routers/auth.py) can enforce
+    # per-portal JWT audiences, cookie names and login role gates. Set before
+    # any router is mounted; get_principal fails closed when it is missing.
+    app.state.portal = "staff"
     for router in STAFF_ROUTERS:
         app.include_router(router.router, prefix="/v1")
     # PR final R3 (reviewer 2 F-2): the admin-only registration route rides a
@@ -234,7 +335,11 @@ def create_staff_app(staff_settings: StaffSettings | None = None) -> FastAPI:
     app.include_router(auth.staff_router, prefix="/v1")
     add_health_endpoint(app, staff_detail=True)
     add_ops_flags_endpoint(app)
-    add_readyz_endpoint(app)
+    # PR #71 review (staff GT readiness): the staff /readyz carries the GT
+    # engine check the participant /readyz must never gain — a GT outage
+    # fails the STAFF probe only and must not pull the participant API out
+    # of load balancing (see the invariant comment in add_readyz_endpoint).
+    add_readyz_endpoint(app, extra_checks={"database_gt": staff_gt_readiness_probe})
     add_root_endpoint(app)
     return app
 

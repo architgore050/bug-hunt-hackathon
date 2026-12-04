@@ -21,7 +21,13 @@ process, separate credential). The former transitional combined entrypoint
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import asynccontextmanager
+
+# PR-71 review F2: declare the process identity for the shared config gates
+# (documentation symmetry with staff/evaluator; the participant plane keeps
+# the FULL rule — it signs with JWT_SECRET and requires it in production).
+os.environ.setdefault("BUGHUNT_PROCESS", "participant")
 
 from fastapi import Depends, FastAPI
 
@@ -130,6 +136,11 @@ def create_participant_app() -> FastAPI:
         openapi_url="/v1/openapi.json" if settings.environment == "development" else None,
     )
     configure_http_stack(app)
+    # PR-71 review F2/F4: this app declares which portal it serves so the
+    # shared auth stack (deps.get_principal, routers/auth.py) can enforce
+    # per-portal JWT audiences, cookie names and login role gates. Set before
+    # any router is mounted; get_principal fails closed when it is missing.
+    app.state.portal = "participant"
     for router in PARTICIPANT_ROUTERS:
         app.include_router(router.router, prefix="/v1")
     # Public liveness probe only — the staff ?detail=full branch is NOT

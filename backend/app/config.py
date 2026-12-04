@@ -14,10 +14,32 @@ import sys
 from functools import lru_cache
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 JWT_SECRET_MIN_BYTES = 32
+
+# Process-identity marker (PR-71 review F2 / D-005): entrypoints that need a
+# DIFFERENT production secret contract than the participant API plane set
+# this BEFORE importing this module, so the shared gates below can scope
+# their requirements per process instead of forcing every process to hold
+# every secret. Set by the module bodies themselves (never operator input):
+#   - backend/evaluator_worker.py marks "evaluator": its keyed outputs derive
+#     from VERIFICATION_SECRET, so it is exempt from the JWT_SECRET floor —
+#     demanding the JWT root in the worker env file would preserve the exact
+#     cross-plane secret exposure the D-005 split removes.
+#   - backend/app/staff_app.py marks "staff": the staff portal signs with
+#     JWT_SECRET_STAFF and encrypts its refresh successors on the staff chain
+#     (security.encrypt_successor(portal=...)), so the staff env file carries
+#     NO participant JWT_SECRET at all (compose and the systemd unit assert
+#     its absence).
+# The participant app sets "participant" for documentation symmetry; it keeps
+# the full rule. The marker only widens/narrows CONFIG requirements; the
+# crypto boundary itself is the per-portal key chains in app/security.py.
+PROCESS_MARKER_ENV = "BUGHUNT_PROCESS"
+PARTICIPANT_PROCESS = "participant"
+STAFF_PROCESS = "staff"
+EVALUATOR_PROCESS = "evaluator"
 _PLACEHOLDER_JWT_SECRETS = {
     "changeme",
     "change-me",
@@ -70,6 +92,25 @@ class Settings(BaseSettings):
     # docs/SECURITY_ARCHITECTURE.md section 1.
     security_key_version: int = 0
     jwt_secret_rotated: str = ""
+    # PR-71 review F2: per-portal JWT signing roots. The participant portal
+    # signs with the jwt_secret chain above; the STAFF portal (reviewer/
+    # organizer/admin tokens, audience "bughunt-admin") signs with its own
+    # jwt_secret_staff chain, so material from one portal can never verify a
+    # token of the other (see app/security.py key_material(portal=...)).
+    # Rotation semantics mirror the participant chain: jwt_secret_staff is the
+    # current secret, jwt_secret_staff_rotated the retired ones (oldest first).
+    jwt_secret_staff: str = "dev-only-insecure-staff-secret-replace-me"  # MUST be overridden in any real deployment
+    jwt_secret_staff_rotated: str = ""
+    # PR-71 review / owner decision D-005 (resolved): the verification-plane
+    # key families (receipt, flag, ip, audit_chain, execution_receipt) derive
+    # from their OWN root instead of the JWT root, so the evaluator worker no
+    # longer needs JWT_SECRET to mint verifiable receipts. Empty keeps the
+    # legacy jwt-root derivation (dev/test compatibility); a non-empty value
+    # switches every verification family to this chain, and verification paths
+    # keep accepting jwt-root digests written before the switch. Rotated
+    # entries are retired secrets, oldest first.
+    verification_secret: str = ""
+    verification_secret_rotated: str = ""
     security_jwt_key_version: int | None = None
     security_session_lease_key_version: int | None = None
     security_successor_key_version: int | None = None
@@ -96,6 +137,55 @@ class Settings(BaseSettings):
     cookie_domain: str = ""  # empty = host-only (spec 4.1)
     max_sessions_per_user: int = 2  # AUTH-10
     password_min_length: int = 12
+    # PR-71 review F4: per-portal refresh-cookie names. Participant and staff
+    # refresh families live in DIFFERENTLY NAMED cookies so the two portals
+    # never overwrite each other's cookie when they share a parent domain
+    # (cookie_domain=".example.com"). The two names must differ in EVERY
+    # environment (validator below); a dot-prefixed cookie_domain makes the
+    # separation load-bearing instead of cosmetic.
+    refresh_cookie_name: str = "bhctf_refresh"
+    staff_refresh_cookie_name: str = "bhctf_admin_refresh"
+    # PR-71 review F3: canonical portal origins, used by the auth surface for
+    # cross-portal redirects (e.g. a staff account landing on the participant
+    # origin is pointed at the staff portal). Empty = unset (dev: each app
+    # serves its own origin; no redirect is synthesized).
+    staff_portal_url: str = ""
+    participant_portal_url: str = ""
+
+    @field_validator("refresh_cookie_name", "staff_refresh_cookie_name")
+    @classmethod
+    def _cookie_name_is_a_safe_cookie_token(cls, v: str, info) -> str:
+        # Cookie names are token-valued (RFC 6265 token grammar): separators
+        # and whitespace would silently truncate the name at the first
+        # illegal byte and both portals would start reading a DIFFERENT
+        # cookie than the one they set. Checked per field in EVERY
+        # environment; the cross-portal inequality lives in the model
+        # validator below, which is the first point both names exist.
+        if not v or not re.fullmatch(r"[A-Za-z0-9_!#$%&'*+.^`|~-]+", v):
+            raise ValueError(f"{info.field_name} must be a non-empty RFC 6265 cookie token")
+        return v
+
+    @model_validator(mode="after")
+    def _cookie_names_and_domain_are_portal_safe(self) -> Settings:
+        # PR-71 review F4, enforced in EVERY environment (not only
+        # production): two portals sharing one cookie name means whichever
+        # portal sets the cookie last silently kills the other portal's
+        # refresh family. A dot-prefixed cookie_domain makes both cookies
+        # visible on every subdomain, so there the inequality is the only
+        # thing keeping the two refresh families apart; the error names that
+        # deployment hazard explicitly.
+        if self.refresh_cookie_name == self.staff_refresh_cookie_name:
+            if self.cookie_domain.startswith("."):
+                raise ValueError(
+                    "cookie_domain is dot-prefixed, so the participant and staff refresh cookies "
+                    "are visible platform-wide; refresh_cookie_name and staff_refresh_cookie_name "
+                    "must differ or the two portals overwrite each other's refresh family"
+                )
+            raise ValueError(
+                "refresh_cookie_name and staff_refresh_cookie_name must differ: the participant "
+                "and staff refresh families must never share one cookie"
+            )
+        return self
 
     # --- Argon2 resource bounds (REM-072) ------------------------------------
     # Login/step-up are CPU-bound (Argon2id).  Under a burst an attacker can
@@ -286,35 +376,72 @@ class Settings(BaseSettings):
     advisory_backoff_base_s: int = 10
 
 
-def _validate_production_jwt_secret(config: Settings) -> None:
-    if (
-        config.environment.strip().lower() != "production"
-    ):  # inlined twin of is_production() (settings may be unpickled per call)
-        return
-    secret = config.jwt_secret
+def _secret_is_placeholder(secret: str) -> bool:
+    """True when ``secret`` matches a known insecure default spelling (REM-025).
+
+    Shared by every production secret gate below so the participant root, the
+    staff root and the verification root are all held to one rule set; the
+    caller names the failed rule without ever embedding the configured value
+    (a secret must not be echoed back, even in a startup error).
+    """
     normalized = secret.strip().lower()
-    placeholder = (
+    return (
         not normalized
         or normalized in _PLACEHOLDER_JWT_SECRETS
         or "change_me" in normalized
         or "changeme" in normalized
         or "replace_me" in normalized
         or "replace-me" in normalized
+        # "not-for-production" is the marker every dev/test secret in this
+        # repo carries (conftest.py, scripts/run_dev.sh): it lets the gate
+        # refuse those spellings in production by RULE instead of by
+        # documentation, so a dev default copied into an env file fails the
+        # boot instead of silently signing production material (deploy
+        # hardening follow-up to PR-71 review F2/D-005 wiring).
+        or "not-for-production" in normalized
         or normalized.startswith(("dev-only", "example-", "example_", "placeholder", "your-", "your_"))
     )
-    if placeholder or len(secret.encode("utf-8")) < JWT_SECRET_MIN_BYTES:
-        # Name the failed rule without ever embedding the configured value
-        # (a secret must not be echoed back, even in a startup error): a
-        # bare "invalid" forces an operator to guess between the blocklist
-        # and the byte floor during an outage-window deployment.
-        reason = (
-            "it matches a known insecure default" if placeholder else f"it is shorter than {JWT_SECRET_MIN_BYTES} bytes"
-        )
-        raise ValueError(
-            f"JWT_SECRET configuration is invalid for production: {reason}. "
-            "Set a unique random secret of at least "
-            f"{JWT_SECRET_MIN_BYTES} bytes (e.g. `openssl rand -base64 48`)."
-        )
+
+
+def _validate_production_jwt_secret(config: Settings) -> None:
+    if (
+        config.environment.strip().lower() != "production"
+    ):  # inlined twin of is_production() (settings may be unpickled per call)
+        return
+    # PR-71 review F2/D-005: the SECRETS each process legitimately consumes
+    # are held to the placeholder/min-length rule. VERIFICATION_SECRET is
+    # required everywhere (every process writes or verifies receipt/flag/
+    # audit-chain material). JWT_SECRET is the PARTICIPANT plane's root: the
+    # evaluator (keyed outputs on the VERIFICATION chain) and the staff
+    # process (signs with JWT_SECRET_STAFF, refresh successors on the staff
+    # chain) are exempt via the process marker — demanding the participant
+    # root in their env files would preserve the exact cross-plane secret
+    # exposure the split removes. An unmarked process keeps the full rule.
+    # JWT_SECRET_STAFF is deliberately NOT checked here either: it is the
+    # STAFF process's signing root, validated staff-side only
+    # (config_staff.validate_staff_production_settings), so the PUBLIC
+    # participant process never has to hold it.
+    process = os.environ.get(PROCESS_MARKER_ENV, "")
+    jwt_required = process not in (EVALUATOR_PROCESS, STAFF_PROCESS)
+    checks = [("JWT_SECRET", config.jwt_secret)] if jwt_required else []
+    checks.append(("VERIFICATION_SECRET", config.verification_secret))
+    for env_name, secret in checks:
+        placeholder = _secret_is_placeholder(secret)
+        if placeholder or len(secret.encode("utf-8")) < JWT_SECRET_MIN_BYTES:
+            # Name the failed rule without ever embedding the configured value
+            # (a secret must not be echoed back, even in a startup error): a
+            # bare "invalid" forces an operator to guess between the blocklist
+            # and the byte floor during an outage-window deployment.
+            reason = (
+                "it matches a known insecure default"
+                if placeholder
+                else f"it is shorter than {JWT_SECRET_MIN_BYTES} bytes"
+            )
+            raise ValueError(
+                f"{env_name} configuration is invalid for production: {reason}. "
+                "Set a unique random secret of at least "
+                f"{JWT_SECRET_MIN_BYTES} bytes (e.g. `openssl rand -base64 48`)."
+            )
 
 
 @lru_cache
