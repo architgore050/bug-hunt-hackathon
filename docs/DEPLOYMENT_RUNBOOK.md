@@ -1,4 +1,4 @@
-Status: describes the implementation as of 2026-12-05 (REM-002 Wave 4: three-service process/credential model — section 6)
+Status: describes the implementation as of 2026-12-05 (REM-002 Wave 4: three-service process/credential model — section 6; live-event seeding points at the generated injected challenge trees — §1 step 3 and §3 T-30)
 
 # Deployment Runbook
 
@@ -28,6 +28,7 @@ Steps:
 3. Seed (dev only, known credentials): `cd backend && python seed.py` (add `--reset` to clear first).
    - Prints seeded staff/participant credentials (`Dev-only!Passw0rd!`). No invitation tokens are generated.
    - Never run against a live deployment.
+   - By default the seed ingests the clean challenge sources (`challenge-app/` and `challenge-app-option-b/`), which carry no planted defects, while the seeded ground truth (anchor hashes and line ranges) was resolved against the generated injected trees. For a dev-profile event that participants will actually play, set `MARINA_CHALLENGE_DIR` and `MARINA_CHALLENGE_DIR_B` to the generated injected trees (e.g. `../challenge-app-injected` and `../challenge-app-option-b-injected`) before seeding; seed.py warns when the served tree does not resolve the ground-truth anchors. Seeding the clean sources is expected for local development and automated tests.
    - Shortcut: `bash scripts/run_dev.sh` performs steps 1-4 (add `--no-seed` / `--reset-seed`).
 4. APIs + evaluator (REM-002 Wave 4 process split — same three processes in dev and production):
    - `scripts/run_dev.sh --no-seed` starts all three after steps 1-2: participant API `uvicorn app.participant_app:app` on 127.0.0.1:8100 (launched with GT/admin env vars stripped — it fails closed if any reaches it), staff/admin API `uvicorn app.staff_app:app` on 127.0.0.1:8101 (admin_api + gt_author), and the evaluator `python evaluator_worker.py` (evaluator_app + gt_reader, identity-pinned). Logs: `logs/api.log`, `logs/staff-api.log`, `logs/worker.log`.
@@ -138,6 +139,7 @@ For releases that apply migrations `0006_remove_legacy_account_tokens.sql`, `000
    - Stage config and rule_set_hash were fixed at stage creation.
    - After this, changes require a reason and a new revision (DAT-04).
 3. T-30: verify the challenge is sealed and published, ground truth entered, assignment row exists (check `GET /v1/assignments` as a test participant).
+   - The ingested participant files must come from the generated injected trees, not the clean sources, for both options: a challenge built from the clean trees gives participants nothing to find, and the ground-truth coordinates would reference files participants never see. The seed-time anchor warning covers the seed path; challenge uploads via the admin API must likewise use the injected trees.
 4. T-15: check all readiness items (`GET .../readiness`).
    - Any `unchecked` item blocks going live.
    - Confirm the 50-user load test gate (readiness item `load_test_50`) is checked.
@@ -343,7 +345,7 @@ Intended request routing (the ONLY components that may route to the staff API):
 | Origin | Artifact | Routes to | Notes |
 | --- | --- | --- | --- |
 | Public origin (Cloudflare Pages + Tunnel) | participant SPA | participant API (`:8100`) for participant `/v1` families | Staff families are REJECTED at this origin from cutover step 4 — never routed, never proxied. The participant app 404s them by construction. |
-| Admin origin (Cloudflare Access; owner decision D-001) | staff SPA | staff API (`:8101`) | `/v1/admin*`, `/v1/review*`, `/v1/ops*`, `/v1/testing*`, `POST /v1/execution/jobs/{id}/cancel`, `POST /v1/execution/submissions/{id}/official-run-signature` (PR final R3: the §13.3 organizer step-up signature moved to the staff app), `POST /v1/auth/register` (PR final R3: admin-only registration), `/health?detail=full` (plus the dual-mounted `auth` login/logout/refresh/step-up, `me`, `leaderboard`, `results` families so staff log in on their own origin). |
+| Admin origin (Cloudflare Access; owner decision D-001) | staff SPA | staff API (`:8101`) | `/v1/admin*`, `/v1/review*`, `/v1/ops*`, `/v1/testing*`, `POST /v1/execution/jobs/{id}/cancel`, `POST /v1/execution/submissions/{id}/official-run-signature` (PR final R3: the §13.3 organizer step-up signature moved to the staff app), `POST /v1/auth/register` (PR final R3: admin-only registration), `/health?detail=full` (plus the dual-mounted `auth` login/logout/refresh/step-up, `me`, `leaderboard`, `results` and `announcements` families so staff log in and read the notification feed on their own origin — the 2026-12-05 main merge added the GT-free announcements read for the staff bell/Notification Centre). |
 
 - The participant API has NO address, route, service credential or configured upstream to reach the staff API: nothing in its environment names the staff service, and it contains no code path that calls it. Never trust caller-supplied forwarded identity headers without a trusted-proxy contract (spec section 6).
 - Residual risk, compose: all services share the default compose network, so `staff-api` is network-reachable from the `api` container by IP/DNS even though the participant app has no configured path to call it. Full network segmentation (separate compose networks + explicit gateway links) is an owner decision (DECISIONS D-003).

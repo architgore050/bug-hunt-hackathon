@@ -16,9 +16,13 @@ gt-dependent routes raise ``RuntimeError("gt engine not initialized for
 this process")`` at call time. That is the documented guard; it fails
 closed, never silently degrades.
 
-``auth`` and ``leaderboard`` are mounted here as well as on the participant
-app (same handlers, same server-side auth) so staff log in and refresh on
-their own origin with no cross-origin cookies (WAVE_PLAN §4.2).
+``auth``, ``leaderboard`` and ``announcements`` are mounted here as well as
+on the participant app (same handlers, same server-side auth) so staff log
+in and refresh on their own origin with no cross-origin cookies, and the
+staff notification surfaces (AdminShell bell, Notification Centre) read
+the same announcements feed without a cross-origin call (WAVE_PLAN §4.2;
+the announcements read side is role-branched at the SQL audience predicate
+and GT-free).
 """
 
 from __future__ import annotations
@@ -44,6 +48,7 @@ from .routers import (
     admin_gt,
     admin_levels,
     admin_malpractice,
+    announcements,
     auth,
     execution_admin,
     leaderboard,
@@ -58,6 +63,7 @@ log = logging.getLogger("bughunt")
 STAFF_ROUTERS = (
     auth,
     leaderboard,
+    announcements,
     review,
     admin,
     admin_gt,

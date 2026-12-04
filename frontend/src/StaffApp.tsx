@@ -6,7 +6,7 @@ import NotFound from './pages/NotFound'
 import ReviewQueue from './pages/review/Queue'
 import ReviewItem from './pages/review/ItemDetail'
 import AdminDashboard from './pages/admin/Dashboard'
-import AdminChallenges from './pages/admin/Challenges'
+import AdminChallengeTools from './pages/admin/ChallengesTabs'
 import { AdminShell } from './admin/AdminShell'
 import AdminOverview from './pages/admin/Overview'
 import AdminParticipants from './pages/admin/Participants'
@@ -14,7 +14,7 @@ import AdminEvaluations from './pages/admin/Evaluations'
 import AdminScoreboard from './pages/admin/Scoreboard'
 import AdminMalpractice from './pages/admin/Malpractice'
 import AdminInfrastructure from './pages/admin/Infrastructure'
-import AdminEventConfig from './pages/admin/EventConfig'
+import AdminSetup from './pages/admin/Setup'
 import AdminAccounts from './pages/admin/AdminAccounts'
 import AdminNotificationCentre from './pages/admin/NotificationCentre'
 import AdminGroundTruthBugs from './pages/admin/GroundTruthBugs'
@@ -71,11 +71,11 @@ export default function StaffApp() {
         <Route path="scoreboard" element={<AdminScoreboard />} />
         <Route path="malpractice" element={<AdminMalpractice />} />
         <Route path="infrastructure" element={<AdminInfrastructure />} />
-        <Route path="event-config" element={<AdminEventConfig />} />
+        <Route path="event-config" element={<AdminSetup />} />
         <Route path="admins" element={<AdminAccounts />} />
         <Route path="notifications" element={<AdminNotificationCentre />} />
         <Route path="operations" element={<AdminDashboard />} />
-        <Route path="challenges" element={<AdminChallenges />} />
+        <Route path="challenges" element={<AdminChallengeTools />} />
         {/* Ground-truth authoring (REM-002): staff-only surfaces; challenge
             answer-key bugs/flags behind step-up + sealed-version rules. They
             live ONLY in this artifact; the participant build cannot reach

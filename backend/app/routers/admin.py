@@ -39,7 +39,7 @@ from ..audit import audit_verify, audit_write
 from ..config import settings
 from ..db import app_session, db_now, health_probe, uuid7
 from ..deps import Principal, require_organizer, step_up_verified
-from ..errors import ApiError
+from ..errors import ApiError, require_reason
 from ..jobs import enqueue, stage_release_blockers
 from ..paths import normalize_virtual_path
 from ..scoring import DEFAULT_COMPONENT_WEIGHTS, add_ledger_entry
@@ -67,15 +67,11 @@ router = APIRouter(tags=["admin"])
 def _require_reason(reason: str | None) -> str:
     """Non-empty reason helper for lifecycle mutations (REM-005).
 
-    A blank reason is rejected with ``REASON_REQUIRED``. Length is bounded so a
-    reason is meaningful but not a free-form essay.
+    Thin wrapper over the single shared guard in app.errors.require_reason
+    (PDF-NIT-7): a blank reason is rejected with ``REASON_REQUIRED``; length
+    is bounded so a reason is meaningful but not a free-form essay.
     """
-    if reason is None or not reason.strip():
-        raise ApiError("REASON_REQUIRED")
-    reason = reason.strip()
-    if len(reason) < 3 or len(reason) > 500:
-        raise ApiError("REASON_REQUIRED", details={"reason": "Reason must be 3..500 characters."})
-    return reason
+    return require_reason(reason)
 
 
 def _finalize_preflight(session, event_id: str) -> tuple[bool, list[str]]:
@@ -164,7 +160,15 @@ def _level_content_readiness_blockers(session, event_id: str) -> list[str]:
             blockers.append(f"{label}: missing the frozen repair-ticket mapping (repair_tickets)")
     if rows:
         ev_cfg = rows[0]["event_config"] or {}
-        sidequest = ev_cfg.get("sidequest") or {}
+        sidequest = ev_cfg.get("sidequest")
+        # R4-M1: a present-but-non-object sidequest config previously fell
+        # through `or {}`-style truthiness and AttributeError'd below; fail
+        # with a named blocker instead of a 500 (mirrors the repair_tickets
+        # isinstance guard).
+        if sidequest is not None and not isinstance(sidequest, dict):
+            blockers.append("event config: sidequest config must be an object")
+        if not isinstance(sidequest, dict):
+            sidequest = {}
         if not (isinstance(sidequest.get("award_units"), dict) and sidequest["award_units"]):
             blockers.append("event config: missing the side-quest award mapping (sidequest.award_units)")
         if not sidequest.get("cap_points_per_team_per_stage"):
@@ -792,7 +796,7 @@ def control_stage(
                 )
             s.execute(
                 text(
-                    "UPDATE app.stages SET status='active', started_at=:now, "
+                    "UPDATE app.stages SET status='active', starts_at=:now, started_at=:now, "
                     "ends_at=:now + make_interval(mins => COALESCE(app.stages.duration_minutes, e.duration_minutes)) "
                     "FROM app.events e WHERE app.stages.id = CAST(:s AS uuid) AND e.id = app.stages.event_id"
                 ),
@@ -1544,7 +1548,10 @@ def list_participants(
         ).scalar_one()
     items = [dict(r) for r in rows]
     next_cursor = None
-    if use_cursor and len(items) >= limit:
+    # Emitted whenever the page is full, page 1 included: page 1 arrives without
+    # a cursor, so gating on use_cursor here would never surface "Load more"
+    # and silently truncate rosters larger than one page.
+    if len(items) >= limit:
         last = items[-1]
         next_cursor = f"{last['email']}\t{last['id']}"
     return {
@@ -2215,15 +2222,23 @@ def _record_level_ticket_results(s, sub, ticket_payload: list[dict], request: Re
             },
         )
 
+    # Belt and braces (MAJ-2 audit): the pre-check above already 422s on
+    # existing rows AFTER the stage row is locked FOR UPDATE, so concurrent
+    # duplicate requests serialize and the ON CONFLICT branch is unreachable
+    # in practice (pinned by the barrier test in test_admin_event_operations).
+    # Compare the RETURNING ids to the payload anyway: if a row ever fails to
+    # insert (out-of-band writer, legacy queue delivery), fail with the SAME
+    # already_recorded 422 instead of a success response that wrote zero rows.
+    inserted_ids: set[str] = set()
     for t in ticket_payload:
-        s.execute(
+        inserted = s.execute(
             text(
                 "INSERT INTO app.level_ticket_results "
                 "(id, tenant_id, event_id, stage_id, team_id, submission_id, level_no, ticket_id, "
                 "tests_passed, tests_total, recorded_by) "
                 "VALUES (CAST(:id AS uuid), CAST(:tenant AS uuid), CAST(:event AS uuid), CAST(:stage AS uuid), "
                 "CAST(:team AS uuid), CAST(:sub AS uuid), :lvl, :ticket, :passed, :total, CAST(:actor AS uuid)) "
-                "ON CONFLICT (stage_id, team_id, ticket_id, level_no) DO NOTHING"
+                "ON CONFLICT (stage_id, team_id, ticket_id, level_no) DO NOTHING RETURNING ticket_id"
             ),
             {
                 "id": str(uuid7()),
@@ -2237,6 +2252,23 @@ def _record_level_ticket_results(s, sub, ticket_payload: list[dict], request: Re
                 "passed": t["tests_passed"],
                 "total": t["tests_total"],
                 "actor": p.id,
+            },
+        ).first()
+        if inserted is not None:
+            inserted_ids.add(str(inserted[0]))
+    not_inserted = sorted({t["ticket_id"] for t in ticket_payload} - inserted_ids)
+    if not_inserted:
+        # The transaction rolls back with this raise, so no partial row set.
+        raise ApiError(
+            "VALIDATION_ERROR",
+            details={
+                "tickets": {
+                    "already_recorded": not_inserted,
+                    "message": (
+                        "Per-ticket outcomes are first-record-final. Use the manual ledger "
+                        "adjustment path (POST /v1/admin/adjustments) for corrections."
+                    ),
+                }
             },
         )
     enqueue(
@@ -2622,6 +2654,7 @@ def audit_log(
     limit: int = Query(default=100, ge=1, le=MAX_AUDIT_PAGE_SIZE),
     cursor: str | None = None,
     action: str | None = None,
+    action_prefix: str | None = Query(default=None, max_length=60),
     actor_id: str | None = None,
     entity_type: str | None = None,
     entity_id: str | None = None,
@@ -2632,6 +2665,17 @@ def audit_log(
     admin read (REM-001 residual fix from the merge review): an entry is
     visible when its actor belongs to the caller's tenant or it was written
     for one of the caller's tenant's event scopes.
+
+    ``action`` matches exactly; ``action_prefix`` matches the leading segment
+    ("incident." picks up every incident admin action). The compare is an
+    escaped ``LIKE :ap ESCAPE '\'`` on a bound parameter: the prefix's LIKE
+    metacharacters ("%", "_", backslash) are escaped in Python, so a prefix
+    still matches literally, and the pattern can use the text_pattern_ops
+    index on audit.entries.action (migration 0028) -- the earlier
+    ``left(action, char_length(:ap)) = :ap`` form could not use any index on a
+    table that grows by one telemetry receipt per accepted POST. This keeps
+    high-frequency receipts ("malpractice.event_received") out of a console
+    feed that asks for "incident." without the client downloading them.
     """
     clauses: list[str] = []
     binds: dict = {"n": limit}
@@ -2650,6 +2694,15 @@ def audit_log(
         binds["action"] = action
         total_clauses.append("action = :action")
         total_binds["action"] = action
+    if action_prefix is not None and not action_prefix.strip():
+        raise ApiError("VALIDATION_ERROR", details={"action_prefix": "Must not be blank."})
+    if action_prefix:
+        escaped_prefix = action_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        prefix_clause = "action LIKE :ap ESCAPE '\\'"
+        clauses.append(prefix_clause)
+        binds["ap"] = escaped_prefix + "%"
+        total_clauses.append(prefix_clause)
+        total_binds["ap"] = escaped_prefix + "%"
     if actor_id:
         # a tampered non-UUID filter must fail as 422, not a 500 from the DB cast
         if not _is_uuid(actor_id):
@@ -2889,7 +2942,9 @@ def list_disputes(
         ).scalar_one()
     items = [dict(r) for r in rows]
     next_cursor = None
-    if use_cursor and len(items) >= limit:
+    # Same page-1 rule as the roster: a full page must always advertise its
+    # next cursor, including the first (cursor-less) page.
+    if len(items) >= limit:
         last = items[-1]
         next_cursor = f"{last['created_at'].isoformat()} {last['id']}"
     return {
@@ -3327,3 +3382,257 @@ def integrity_scan(request: Request, p: Principal = Depends(admin_step_up_verifi
         },
         "note": "Same-IP check relies on app.sessions.ip_hash where recorded; see docs/PRIVACY_NOTICE.md.",
     }
+
+
+# --- staff directory, score-ledger read and staff session revocation -----------
+
+
+@router.get("/admin/users")
+def list_admin_users(
+    role: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    p: Principal = Depends(require_organizer),
+):
+    """Staff directory read for the admin console (organizer + admin).
+
+    Readable by organizers and admins; read-only for organizers, matching the
+    admin-console page copy that promises them a read-only directory.
+    Mutations against these accounts (staff registration, password reset,
+    session revocation) remain admin-only and step-up gated.
+
+    Returns tenant-scoped accounts with role, creation time, the newest session
+    creation time as the last-login proxy (``app.users`` records no login
+    timestamp) and the currently active sessions per account (the 10 newest,
+    with ``active_sessions`` carrying the true total), so an admin can revoke a
+    lost or compromised staff session. ``role=staff`` is the shorthand
+    for reviewer+organizer+admin; any exact role value is also accepted. A read
+    endpoint: it writes no audit entry, matching every other admin list read.
+    """
+    allowed = ("participant", "reviewer", "organizer", "admin", "staff")
+    if role is not None and role not in allowed:
+        raise ApiError("VALIDATION_ERROR", details={"role": "Must be one of: " + ", ".join(allowed) + "."})
+    with app_session() as s:
+        tid = require_tenant(s, p.tenant_id)
+        if role == "staff":
+            role_clause = "AND u.role IN ('reviewer', 'organizer', 'admin')"
+            role_binds: dict = {}
+        elif role:
+            role_clause = "AND u.role = :role"
+            role_binds = {"role": role}
+        else:
+            role_clause = ""
+            role_binds = {}
+        where_sql = f"u.tenant_id = CAST(:t AS uuid) {role_clause}"  # nosec B608  # static column predicates; values bound below
+        total = s.execute(
+            text(f"SELECT count(*) FROM app.users u WHERE {where_sql}"),  # nosec B608  # where_sql is a static predicate join; values bound via role_binds
+            {"t": tid, **role_binds},
+        ).scalar_one()
+        rows = (
+            s.execute(
+                text(
+                    # B608 is flagged on this statement: the interpolated
+                    # where_sql is a fixed role filter and every value is a
+                    # bound parameter (:t/:n/:o + role binds below).
+                    "SELECT u.id, u.email, u.name, u.role, u.created_at, "  # nosec B608
+                    "(SELECT max(se.created_at) FROM app.sessions se WHERE se.user_id = u.id) AS last_login_at, "
+                    "(SELECT count(*) FROM app.sessions se WHERE se.user_id = u.id AND se.revoked_at IS NULL) AS active_sessions "
+                    f"FROM app.users u WHERE {where_sql} ORDER BY u.created_at, u.email LIMIT :n OFFSET :o"
+                ),
+                {"t": tid, "n": limit, "o": offset, **role_binds},
+            )
+            .mappings()
+            .all()
+        )
+        sessions_by_user: dict[str, list[dict]] = {}
+        if rows:
+            ids = [str(r["id"]) for r in rows]
+            sess_binds = {f"u{i}": uid for i, uid in enumerate(ids)}
+            placeholders = ", ".join(f"CAST(:u{i} AS uuid)" for i in range(len(ids)))
+            # One LATERAL per user instead of a shared LIMIT 500 across the
+            # whole page (merge review F6): a shared cap truncated the newest
+            # rows for accounts later in the list, so their active_sessions
+            # count could exceed the sessions actually returned. Each account
+            # now always gets its own 10 newest sessions, matching the [:10]
+            # slice below.
+            sess_rows = (
+                s.execute(
+                    text(
+                        # B608 is flagged on this statement: the IN-list
+                        # placeholders are built from enumerate() and every
+                        # value is bound in sess_binds below.
+                        "SELECT se.id, se.user_id, se.created_at, se.last_seen_at, se.user_agent "  # nosec B608
+                        f"FROM app.users u2 JOIN LATERAL ( "
+                        "SELECT s.id, s.user_id, s.created_at, s.last_seen_at, s.user_agent FROM app.sessions s "
+                        "WHERE s.revoked_at IS NULL AND s.user_id = u2.id "
+                        "ORDER BY s.last_seen_at DESC LIMIT 10 "
+                        f") se ON true WHERE u2.id IN ({placeholders})"
+                    ),
+                    sess_binds,
+                )
+                .mappings()
+                .all()
+            )
+            for r in sess_rows:
+                sessions_by_user.setdefault(str(r["user_id"]), []).append(
+                    {
+                        "id": str(r["id"]),
+                        "created_at": r["created_at"],
+                        "last_seen_at": r["last_seen_at"],
+                        "device": (r["user_agent"] or "")[:80],
+                    }
+                )
+        users = [
+            {
+                "id": str(r["id"]),
+                "email": r["email"],
+                "name": r["name"],
+                "role": r["role"],
+                "created_at": r["created_at"],
+                "last_login_at": r["last_login_at"],
+                "active_sessions": int(r["active_sessions"]),
+                "sessions": sessions_by_user.get(str(r["id"]), [])[:10],
+            }
+            for r in rows
+        ]
+    return {"users": users, "total": int(total), "limit": limit, "offset": offset}
+
+
+@router.get("/admin/events/{event_id}/ledger")
+def event_score_ledger(
+    event_id: str,
+    team_id: str | None = Query(default=None),
+    kind: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    p: Principal = Depends(require_organizer),
+):
+    """Append-only score-ledger read for one event (admin Scoreboard history).
+
+    A read-only view over ``app.score_ledger_entries`` joined to team names so
+    the console can show the adjustment and penalty history without client-side
+    score math. Corrections travel as their own reversal/adjustment rows
+    (REM-051); this endpoint never aggregates them away.
+    """
+    if not _is_uuid(event_id):
+        raise ApiError("VALIDATION_ERROR", details={"event_id": "Must be a valid UUID."})
+    if team_id is not None and not _is_uuid(team_id):
+        raise ApiError("VALIDATION_ERROR", details={"team_id": "Must be a valid UUID."})
+    if kind is not None and kind not in ("award", "bonus", "penalty", "adjustment", "reversal"):
+        raise ApiError("VALIDATION_ERROR", details={"kind": "Must be award|bonus|penalty|adjustment|reversal."})
+    with app_session() as s:
+        tid = require_tenant(s, p.tenant_id)
+        event = require_event_in_tenant(s, event_id, tid)
+        clauses = ["l.event_id = CAST(:e AS uuid)"]
+        binds: dict = {"e": str(event["id"]), "n": limit, "o": offset}
+        if team_id is not None:
+            clauses.append("l.team_id = CAST(:team AS uuid)")
+            binds["team"] = team_id
+        if kind is not None:
+            clauses.append("l.kind = :kind")
+            binds["kind"] = kind
+        where_sql = " AND ".join(clauses)
+        total = s.execute(
+            text(f"SELECT count(*) FROM app.score_ledger_entries l WHERE {where_sql}"),  # nosec B608  # static column predicates; values bound below
+            binds,
+        ).scalar_one()
+        rows = (
+            s.execute(
+                text(
+                    # B608 is flagged on this statement: the interpolated
+                    # where_sql is a fixed filter set and every value is a
+                    # bound parameter (binds below).
+                    "SELECT l.id, l.stage_id, l.team_id, t.name AS team_name, l.submission_id, "  # nosec B608
+                    "l.component, l.kind, l.points, l.reason_code, l.category, l.note, "
+                    "l.incident_id, l.actor_id, l.created_at "
+                    f"FROM app.score_ledger_entries l JOIN app.teams t ON t.id = l.team_id WHERE {where_sql} "
+                    "ORDER BY l.created_at DESC, l.id DESC LIMIT :n OFFSET :o"
+                ),
+                binds,
+            )
+            .mappings()
+            .all()
+        )
+        entries = [
+            {
+                "id": str(r["id"]),
+                "stage_id": str(r["stage_id"]),
+                "team_id": str(r["team_id"]),
+                "team_name": r["team_name"],
+                "submission_id": str(r["submission_id"]) if r["submission_id"] else None,
+                "component": r["component"],
+                "kind": r["kind"],
+                # NUMERIC(10,2) reaches Python as an exact 2dp Decimal, so this
+                # float() is the nearest double to that exact value -- no
+                # accumulation noise is introduced at serialization (merge
+                # review F8). The wire type stays a number; the console renders
+                # it through toFixed(2) and never sums raw floats.
+                "points": float(r["points"]),
+                "reason_code": r["reason_code"],
+                "category": r["category"],
+                "note": r["note"],
+                "incident_id": str(r["incident_id"]) if r["incident_id"] else None,
+                "actor_id": str(r["actor_id"]) if r["actor_id"] else None,
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+    return {"entries": entries, "total": int(total), "limit": limit, "offset": offset}
+
+
+@router.post("/admin/sessions/{session_id}/revoke")
+def revoke_staff_session(
+    session_id: str,
+    request: Request,
+    p: Principal = Depends(admin_step_up_verified),
+):
+    """Admin-initiated session revocation for any tenant user.
+
+    Until now a session could only be revoked by its owner
+    (``DELETE /v1/me/sessions/{id}``); this endpoint lets an admin with a fresh
+    password confirmation kill a lost or compromised session, revoking
+    the session row and its refresh-token family. The target can be any user
+    of the tenant: staff (the Admin console only surfaces staff sessions) and,
+    deliberately, participants -- revoking a participant's session is part of
+    the live malpractice response playbook, which the console does not expose.
+    Foreign, missing and already-revoked ids all return the same
+    non-enumerating NOT_FOUND (the ownership-verification behavior of
+    REM-078, generalized to admins).
+    """
+    if not _is_uuid(session_id):
+        raise ApiError("VALIDATION_ERROR", details={"session_id": "Must be a valid UUID."})
+    with app_session() as s:
+        tid = require_tenant(s, p.tenant_id)
+        row = (
+            s.execute(
+                text(
+                    "SELECT se.id, u.email FROM app.sessions se JOIN app.users u ON u.id = se.user_id "
+                    "WHERE se.id = CAST(:sid AS uuid) AND se.revoked_at IS NULL "
+                    "AND u.tenant_id = CAST(:t AS uuid)"
+                ),
+                {"sid": session_id, "t": tid},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            raise ApiError("NOT_FOUND")
+        s.execute(
+            text("UPDATE app.sessions SET revoked_at = now() WHERE id = CAST(:sid AS uuid) AND revoked_at IS NULL"),
+            {"sid": session_id},
+        )
+        s.execute(
+            text("UPDATE app.refresh_tokens SET status = 'revoked' WHERE session_id = CAST(:sid AS uuid)"),
+            {"sid": session_id},
+        )
+        audit_write(
+            s,
+            actor_id=p.id,
+            actor_role=p.role,
+            action="admin.session_revoked",
+            entity_type="session",
+            entity_id=session_id,
+            request_id=request.state.request_id,
+            details={"target_email": row["email"]},
+        )
+    return {"ok": True}

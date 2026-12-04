@@ -586,13 +586,19 @@ _PARTICIPANT_ROUTE_INVENTORY = frozenset(
     }
 )
 
-# Committed STAFF route inventory (REM-002 Wave 4; 105 signatures in
+# Committed STAFF route inventory (REM-002 Wave 4; 109 signatures in
 # development mode — PR #67's reviewer claim-release flow added
 # POST /v1/review/items/{item_id}/release at the #71/#67 merge; PR final R3
 # added the §13.3 official-run-signature moved from the participant
 # surface; the REM-002 comprehensive review H-3 added the staff-side
 # GET /v1/admin/events/{event_id}/assignment for the Challenge Tools
-# panel). Same contract on the staff side: any change to the staff
+# panel; the main-merge of the admin console (PR #104, 2026-12-05) added
+# GET /v1/admin/users (staff directory), POST /v1/admin/sessions/{session_id}/revoke
+# (session revocation) and GET /v1/admin/events/{event_id}/ledger (score
+# ledger export) — all under the /v1/admin forbidden prefix on the
+# participant surface — and dual-mounted the GT-free announcements read
+# (GET /v1/announcements) for the staff notification bell/centre).
+# Same contract on the staff side: any change to the staff
 # surface (a new admin/review/GT-authoring route, a moved testing route)
 # must consciously update this set in the same PR.
 _STAFF_ROUTE_INVENTORY = frozenset(
@@ -614,6 +620,7 @@ _STAFF_ROUTE_INVENTORY = frozenset(
         ("GET", "/v1/admin/events/{event_id}/config/revisions"),
         ("GET", "/v1/admin/events/{event_id}/export/{kind}"),
         ("GET", "/v1/admin/events/{event_id}/incidents"),
+        ("GET", "/v1/admin/events/{event_id}/ledger"),
         ("GET", "/v1/admin/events/{event_id}/live"),
         ("GET", "/v1/admin/events/{event_id}/participants"),
         ("GET", "/v1/admin/events/{event_id}/progress"),
@@ -626,7 +633,9 @@ _STAFF_ROUTE_INVENTORY = frozenset(
         ("GET", "/v1/admin/incidents/{incident_id}"),
         ("GET", "/v1/admin/malpractice/event-types"),
         ("GET", "/v1/admin/system/health"),
+        ("GET", "/v1/admin/users"),
         ("GET", "/v1/admin/workspaces"),
+        ("GET", "/v1/announcements"),
         ("GET", "/v1/docs"),
         ("GET", "/v1/leaderboard/{stage_id}"),
         ("GET", "/v1/me"),
@@ -680,6 +689,7 @@ _STAFF_ROUTE_INVENTORY = frozenset(
         ("POST", "/v1/admin/jobs/auto-submit"),
         ("POST", "/v1/admin/jobs/{job_id}/requeue"),
         ("POST", "/v1/admin/ops/flags/{name}"),
+        ("POST", "/v1/admin/sessions/{session_id}/revoke"),
         ("POST", "/v1/admin/stages/{stage_id}/control"),
         ("POST", "/v1/admin/stages/{stage_id}/release"),
         ("POST", "/v1/admin/submissions/{submission_id}/rescore"),
@@ -710,14 +720,18 @@ _STAFF_ROUTE_INVENTORY = frozenset(
 
 # Routes intentionally mounted on BOTH apps (WAVE_PLAN §4.2 decision 8: staff
 # log in and refresh on their own origin — no cross-origin cookies; the
-# leaderboard staff branch is server-side JWT role, no GT). Anything else
-# appearing on both surfaces is drift and fails the test.
+# leaderboard staff branch is server-side JWT role, no GT. The 2026-12-05
+# main merge added the announcements read family: the staff notification
+# bell/centre reads the same role-branched, GT-free feed on its own origin).
+# Anything else appearing on both surfaces is drift and fails the test.
 _DUAL_MOUNT_ALLOWED_PREFIXES = (
     "/v1/auth/",  # login/logout/refresh/step-up on both origins (PR final
     # R3: admin-only register moved to the staff-only auth.staff_router)
     "/v1/me",  # shared account surface (profile, sessions, acceptances)
     "/v1/leaderboard/",  # role-branched server-side, no GT access
     "/v1/results/",
+    "/v1/announcements",  # GT-free public read feed; staff bell/centre reads
+    # it on the staff origin (2026-12-05 main merge, main's NotificationCentre)
     "/health",
     "/readyz",
     "/",

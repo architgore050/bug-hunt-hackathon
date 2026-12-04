@@ -1,13 +1,16 @@
--- 0026_level_ticket_results.sql: per-ticket functional test outcomes for
+-- 0029_level_ticket_results.sql: per-ticket functional test outcomes for
 -- Level 3/4 artifact submissions (AUD-002, decision packet Q1/Q4).
 --
 -- Numbering note: this file was 0023 on the feature branch, renumbered to
 -- 0025 when upstream main landed 0023_ledger_truncate_guard and
--- 0024_app_api_grant_normalize, and now moves to 0026 because upstream's
--- 0025_event_scoped_flow_uniqueness took the 0025 slot. The migration is
--- idempotent (CREATE TABLE IF NOT EXISTS, CREATE INDEX IF NOT EXISTS,
--- plain GRANTs), so a dev database that already recorded the 0025-named
--- file re-applies this one as a no-op.
+-- 0024_app_api_grant_normalize, to 0026 when upstream's
+-- 0025_event_scoped_flow_uniqueness took the 0025 slot, and now to 0029
+-- because upstream main took 0026 (level_artifact_scoring), 0027
+-- (submission_ticket_result_bounds) and 0028 (audit_action_prefix_index)
+-- from separately merged PRs. The migration is idempotent (CREATE TABLE IF
+-- NOT EXISTS, CREATE INDEX IF NOT EXISTS, plain GRANTs), so a dev database
+-- that already recorded an earlier-named file re-applies this one as a
+-- no-op.
 --
 -- L3/L4 scoring needs ticket-scoped test outcomes: an aggregate fraction
 -- cannot tell whether the right repair ticket passed its discriminating
@@ -45,7 +48,11 @@ CREATE TABLE IF NOT EXISTS app.level_ticket_results (
 );
 
 CREATE INDEX IF NOT EXISTS ix_app_level_ticket_results_submission_id ON app.level_ticket_results (submission_id);
-CREATE INDEX IF NOT EXISTS ix_app_level_ticket_results_stage_team ON app.level_ticket_results (stage_id, team_id);
+-- No separate (stage_id, team_id) index: the UNIQUE constraint index
+-- level_ticket_results_stage_id_team_id_ticket_id_level_no_key covers
+-- (stage_id, team_id, ticket_id, level_no), so its leftmost prefix already
+-- serves every stage+team lookup (PDF-NIT-2; the standalone ix_..._stage_team
+-- was redundant and was dropped from this file before the event).
 
 -- app_api holds DML only (F-D-06/07); 0024's schema-wide normalize predates this
 -- table, so this explicit quartet (with the bootstrap default privileges) is the

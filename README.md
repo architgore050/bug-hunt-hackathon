@@ -66,15 +66,15 @@ cd frontend && npm install && npm run dev   # proxies /v1 to :8100
 ```
 
 Verification: `scripts/e2e_journey.py --base http://127.0.0.1:8100 --staff-base http://127.0.0.1:8101`
-runs the split-stack checks (participant journey on the public base, staff
-journey on the staff base, staff routes proven absent from the participant
-surface). `scripts/four_level_journey.py` walks the four-level flow standalone
-with per-ticket L3/L4 scoring assertions (`--staff-base` selects the staff
-origin there too). Each script prints its own checks-passed summary (the check
-count grows with the seeded roster and each wave's coverage — trust the script
-summary, not a fixed number here). Use the CI run for the exact candidate
-commit as the source of truth for both E2E and PostgreSQL-backed pytest
-pass/fail results. Collection is not execution.
+runs the legacy v1 journey as split-stack checks (participant journey on the
+public base, staff journey on the staff base, staff routes proven absent from
+the participant surface). `scripts/four_level_journey.py` walks the four-level
+flow standalone with per-ticket L3/L4 scoring assertions (`--staff-base`
+selects the staff origin there too). Each script prints its own checks-passed
+summary (the check count grows with the seeded roster and each wave's
+coverage — trust the script summary, not a fixed number here). Use the CI run
+for the exact candidate commit as the source of truth for both E2E and
+PostgreSQL-backed pytest pass/fail results. Collection is not execution.
 
 Demo accounts (dev only, password `Dev-only!Passw0rd!`): `organizer@`,
 `reviewer1@`, `p1.team1@` ... `example.com`. The Marina challenge app runs
@@ -130,8 +130,10 @@ Traceability:
 `docs/AUTONOMOUS_DECISION_LOG.md`, `docs/ONE_SHOT_ACCEPTANCE_CRITERIA.md`,
 `docs/KNOWNS_LIMITATIONS_AND_FOLLOWUPS.md`. Design:
 `docs/FRONTEND_DESIGN_DIRECTION.md`. AI tooling:
-`docs/AI_TOOLING_RESEARCH_AND_DECISION.md`. Proposed admin-console
-capability gaps: `docs/ADMIN_CONSOLE_GAPS_SPEC.md`.
+`docs/AI_TOOLING_RESEARCH_AND_DECISION.md`. Admin-console capability gaps
+(the console now wires every operator action to the real API; the remaining
+rows are requirements, not implemented features):
+`docs/ADMIN_CONSOLE_GAPS_SPEC.md`.
 
 ## Status and limits (honest)
 

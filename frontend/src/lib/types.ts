@@ -262,8 +262,6 @@ export interface ReviewDetail {
    * decides claim ownership on its own.
    */
   claimed_by_me?: boolean
-  /** User id of the reviewer holding the live claim, or null when unclaimed. */
-  claimed_by?: string | null
   submission: {
     id: string
     kind: SubmissionKind
@@ -310,7 +308,12 @@ export interface LiveOps {
   teams: number
   participants_online_estimate: number
   submission_counts: Record<string, number>
-  job_queue: { oldest_queued_age_s: number; dead_letters: number }
+  job_queue: {
+    oldest_queued_age_s: number
+    dead_letters: number
+    /** Latest dead-lettered jobs (verified in admin.py live ops); read-only surface. */
+    dead_letter_jobs?: { id: string; kind: string; last_error: string; updated_at: string | null }[]
+  }
   review_backlog: number
   // The /live stage rows carry kind and ordinal (see the admin query), so
   // the four-level operations section reads them from the same payload.
@@ -333,7 +336,7 @@ export interface AuditEntry {
   actor_role: string
   action: string
   entity_type: string
-  entity_id: string
+  entity_id: string | null
   request_id: string
   details: Record<string, unknown> | string | null
 }
@@ -367,6 +370,10 @@ export interface SystemHealth {
   runner_enabled: boolean
   ai_assessment_enabled: boolean
   feature_flags?: Record<string, boolean>
+  /** Verified extras of GET /v1/admin/system/health (admin.py). */
+  outbox?: { depth: number; oldest_undelivered_age_s: number }
+  review_backlog?: number
+  open_disputes?: number
 }
 
 /** REM-036: one row of GET /v1/ops/flags. */
