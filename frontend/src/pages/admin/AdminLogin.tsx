@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Wordmark } from '../../components/chrome'
-import { Panel, Button, Field, ErrorBanner } from '../../ui/components'
+import { Panel, Button, Field, ErrorBanner, PortalHandoffNotice } from '../../ui/components'
 import { useAuth } from '../../lib/auth'
 import { staffHomePathFor } from '../../staff/paths'
 import { ApiRequestError } from '../../lib/api'
@@ -25,7 +25,10 @@ export default function AdminLogin() {
       // admits every staff role: reviewers land on /review, organizers and
       // admins on /admin (staffHomePathFor - staff-only import graph, PR
       // final R3). Participants sign in on the public participant artifact
-      // instead.
+      // instead; since PR #71 review finding 4 the SERVER refuses a
+      // participant credential here with 403 AUTH_WRONG_PORTAL (rendered as
+      // the handoff notice above), so this client-side role check is a
+      // belt-only fallback.
       if (res.user.role !== 'admin' && res.user.role !== 'organizer' && res.user.role !== 'reviewer') {
         setError(new ApiRequestError({ code: 'AUTH_FORBIDDEN', serverMessage: 'This account does not have staff access.' }))
         return
@@ -48,7 +51,14 @@ export default function AdminLogin() {
           <p className="muted small">Shared staff login for organizers, administrators and reviewers; individual credentials. Staff routes are protected server-side. Wrong credentials return one generic message; account existence is never revealed.</p>
         </header>
 
-        {error && <ErrorBanner error={error} title="Sign in failed" />}
+        {/* PR #71 review finding 4 (mirror case): a valid PARTICIPANT
+            credential at the staff console is a handoff: the server answers
+            AUTH_WRONG_PORTAL with the participant portal URL and this notice
+            points the user there. */}
+        {error?.code === 'AUTH_WRONG_PORTAL' && error instanceof ApiRequestError && (
+          <PortalHandoffNotice error={error} />
+        )}
+        {error && error.code !== 'AUTH_WRONG_PORTAL' && <ErrorBanner error={error} title="Sign in failed" />}
 
         <Panel as="section" ariaLabel="Admin sign in form">
           <form onSubmit={onSubmit} className="stack" style={{ gap: 14 }}>

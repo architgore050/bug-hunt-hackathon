@@ -1,4 +1,4 @@
-Status: describes the implementation as of 2026-12-05 (REM-002 Wave 4: three-service process/credential model — section 6; live-event seeding points at the generated injected challenge trees — §1 step 3 and §3 T-30)
+Status: describes the implementation as of 2026-12-05 (REM-002 Wave 4: three-service process/credential model, section 6; live-event seeding points at the generated injected challenge trees, §1 step 3 and §3 T-30; PR #71 review follow-ups: per-service OS identities, hardened units and nftables staff-API isolation in §6.2, and the secrets split JWT_SECRET / JWT_SECRET_STAFF / VERIFICATION_SECRET in §6.0)
 
 # Deployment Runbook
 
@@ -32,6 +32,7 @@ Steps:
    - Shortcut: `bash scripts/run_dev.sh` performs steps 1-4 (add `--no-seed` / `--reset-seed`).
 4. APIs + evaluator (REM-002 Wave 4 process split — same three processes in dev and production):
    - `scripts/run_dev.sh --no-seed` starts all three after steps 1-2: participant API `uvicorn app.participant_app:app` on 127.0.0.1:8100 (launched with GT/admin env vars stripped — it fails closed if any reaches it), staff/admin API `uvicorn app.staff_app:app` on 127.0.0.1:8101 (admin_api + gt_author), and the evaluator `python evaluator_worker.py` (evaluator_app + gt_reader, identity-pinned). Logs: `logs/api.log`, `logs/staff-api.log`, `logs/worker.log`.
+   - PR #71 review finding 6: the launcher VERIFIES the startup instead of assuming it. It polls `/readyz` (readiness, not liveness) on both APIs with `curl --fail`, waits for the evaluator's startup marker (`worker starting (handlers: ...)`, printed only after both engine boot probes pass) in `logs/worker.log`, and on failure or interruption stops the three processes it started; on a verified start it prints their PIDs and leaves them running. The worker process is launched with `VERIFICATION_SECRET` set to a dev-only default (D-005: the worker no longer carries the participant token root); that default must never appear in a production manifest.
    - The combined single-process entrypoint (`app.main:app`) was REMOVED in REM-002 Wave 4; `python worker.py` remains only as the legacy library entrypoint for rollback and is wired into no deployment manifest.
 5. Frontend: `cd frontend && npm install && npm run dev`.
    - Vite on 5173 (strictPort), proxying `/v1` and `/health` to 8100 so the refresh cookie is first-party; the staff route families (`/v1/admin`, `/v1/review`, `/v1/ops`, `/v1/testing`, `POST /v1/execution/jobs/{id}/cancel`, `POST /v1/execution/submissions/{id}/official-run-signature` and `POST /v1/auth/register` — PR final R3 relocations) are proxied to the staff API on 8101 — the intentional single-origin REHEARSAL shape (both families reachable through one dev origin so the refresh cookie stays first-party); production is stricter and REJECTS the staff families on the public gateway (§6.6) (`npm run dev:staff` serves the staff SPA on 5174).
@@ -60,7 +61,7 @@ Steps:
 
 Environment variables (all optional in dev, see `backend/app/config.py`):
 
-- `DATABASE_URL_APP`, `JWT_SECRET`, `ENVIRONMENT`, `FRONTEND_ORIGIN`, `PROFILE`. Per-process: the participant API reads only these; the staff API additionally reads `DATABASE_URL_GT` (the gt_author DSN); the evaluator reads `DATABASE_URL_APP` (evaluator_app) + `DATABASE_URL_GT` (gt_reader) + `JWT_SECRET` (receipt-code key material — see §6.0). `DATABASE_URL_ADMIN` (F-D-06/07) is the database-owner connection used only by `backend/seed.py --reset`; no runtime process builds an engine from it, and a production boot refuses the dev default.
+- `DATABASE_URL_APP`, `JWT_SECRET`, `JWT_SECRET_STAFF`, `VERIFICATION_SECRET`, `ENVIRONMENT`, `FRONTEND_ORIGIN`, `PROFILE`, `STAFF_PORTAL_URL`, `PARTICIPANT_PORTAL_URL`. Per-process (PR #71 review F2 + D-005): the participant API reads `DATABASE_URL_APP` (app_api), `JWT_SECRET` (participant-portal token root), `VERIFICATION_SECRET` (receipt/flag/audit-chain key root), `ENVIRONMENT`, `FRONTEND_ORIGIN`, `PROFILE` and `STAFF_PORTAL_URL` (cross-portal link target); the staff API additionally reads `DATABASE_URL_GT` (the gt_author DSN), `JWT_SECRET_STAFF` (its OWN token-signing root; staff never signs with the participant root) and `PARTICIPANT_PORTAL_URL`, and it never receives plain `JWT_SECRET`; the evaluator reads `DATABASE_URL_APP` (evaluator_app) + `DATABASE_URL_GT` (gt_reader) + `VERIFICATION_SECRET` (receipt-code key material; see §6.0) and carries no token-signing root at all. `JWT_SECRET_STAFF` and `VERIFICATION_SECRET` are REQUIRED in production (the config gate fails closed; development falls back to Settings dev defaults). `DATABASE_URL_ADMIN` (F-D-06/07) is the database-owner connection used only by `backend/seed.py --reset`; no runtime process builds an engine from it, and a production boot refuses the dev default.
 - REM-002 Wave 4: the pre-split `EVALUATOR_SPLIT` acknowledgment is RETIRED. The combined app that read it (`app.main`) was deleted; the participant app now fails closed if the variable is present in ANY environment, and `scripts/check_no_evaluator_split.sh` fails the build if the string reappears in any runtime manifest. Production readiness is proven by the split deployment itself (see section 6), not by an acknowledgment.
 - Kill-switch ceilings: `RUNNER_ENABLED` / `AI_ASSESSMENT_ENABLED` / `TELEMETRY_ENABLED` (all default false).
 - `MINIMUM_CLIENT_VERSION`: when set, `/v1` requests from clients older than this version (or sending no `X-Client-Version` header) are rejected with 426 `CLIENT_VERSION_UNSUPPORTED`; empty means the gate is off.
@@ -84,7 +85,7 @@ Procedure:
    - Committed: `postgres:17` (pinned digest), a one-shot `db-init` service (role/grant bootstrap + migrations), `api` (participant app, role `app_api`, NO GT credential in its environment — the participant app fails closed if one is added), `staff-api` (staff app, roles `admin_api` + `gt_author`, internal compose network only, NO published port), and `worker` (`evaluator_worker.py`, roles `evaluator_app` + `gt_reader`, identity-pinned). All three runtime services restart on failure.
    - Still to be authored at rehearsal time: `caddy`/gateway (TLS termination, body-size limits, security headers, route map per section 6.6) and `cloudflared` (Tunnel connector, token via env file; a second tunnel route with Cloudflare Access for the admin origin).
 4. Secrets:
-   - Generate `JWT_SECRET` (32+ random bytes), DB passwords for every runtime role — `app_api` (participant API), `admin_api` + `gt_author` (staff API), `evaluator_app` + `gt_reader` (evaluator) — plus `POSTGRES_PASSWORD`; the frozen legacy roles (`gt_admin`, `scheduler`) keep passwords only until Wave 5 revokes them.
+   - Generate `JWT_SECRET` (participant-portal token root), `JWT_SECRET_STAFF` (staff-portal token root) and `VERIFICATION_SECRET` (receipt/flag/audit-chain key root), each 32+ random bytes and three INDEPENDENT secrets (PR #71 review F2 + D-005; production boots fail closed without the latter two). Add DB passwords for every runtime role: `app_api` (participant API), `admin_api` + `gt_author` (staff API), `evaluator_app` + `gt_reader` (evaluator), plus `POSTGRES_PASSWORD`; the frozen legacy roles (`gt_admin`, `scheduler`) keep passwords only until Wave 5 revokes them.
    - Keep them in the VM's env file (root-readable only) or a secrets manager; never commit them; never print them.
 5. Database init on first boot:
    - Run the role/grant SQL (the `dev_db.sh` grant block, production passwords).
@@ -100,6 +101,7 @@ Procedure:
    - Each SPA assumes same-origin `/v1`; the gateway route map is section 6.6.
 8. First-boot checks (before any users):
    - Participant `/health` (public origin) shows `database_app: up` and `database_gt: "owned-by-evaluator"` (marker); staff `/readyz` (admin origin) returns 200; `docker compose logs worker` / `journalctl -u bughunt-worker` shows the evaluator booted on `evaluator_app` + `gt_reader`.
+   - systemd hosts: verify the staff-API loopback isolation ruleset is loaded and effective (`deploy/firewall/README.md`, decision D-003): a curl from the `bughunt-api` user to 127.0.0.1:8101 must time out, a curl from root must connect. Record the result in the deployment checklist.
    - Re-run the pytest role tests against the production database to prove the grant boundary.
    - Run the split-stack e2e journey (`scripts/e2e_journey.py --base <public origin> --staff-base <admin origin>`).
    - Admin pass-through: create event and teams -> register a participant in Admin > Participants (email, name and team) -> verify the new account has no password -> first sign-in with that registered email sets the initial password -> subsequent sign-in checks that password -> create challenge, upload the participant files, freeze, publish, enter ground truth via the GT endpoints on the ADMIN origin (step-up required) -> submit one report and one flag end to end.
@@ -248,7 +250,7 @@ Monitoring and recovery:
 
 ## 6. Container and systemd deployment (REM-002 Wave 4: three-service process/credential model)
 
-Runtime status: **unverified**. The image has not been built and the stack has not been started in this environment. Validation performed: `docker compose config` (with `JWT_SECRET` set), `scripts/check_no_evaluator_split.sh --compose-check` (YAML structural assertions: api env carries no GT variable, staff-api has no published port, worker runs `evaluator_worker.py`) and unit parsing only.
+Runtime status: **unverified**. The image has not been built and the stack has not been started in this environment. Validation performed: `docker compose config` (with `JWT_SECRET` set), `scripts/check_no_evaluator_split.sh --compose-check` (YAML structural assertions: api env carries no GT variable, staff-api has no published port, worker runs `evaluator_worker.py`), unit parsing, and the static deploy-hardening test (`backend/tests/test_deploy_hardening.py`: pins the per-service unit identities, the hardening directive baseline and the run_dev.sh readiness contract).
 
 ### 6.0 Process/credential model and environment files
 
@@ -261,11 +263,11 @@ One image, THREE runtime services, each with its own DB identity pair (`docs/imp
 | `worker` | `bughunt-worker.service` | `python evaluator_worker.py` (identity-pinned; no HTTP) | `evaluator_app` | `gt_reader` (SELECT-only) | `/etc/bughunt/bughunt-worker.env` |
 | `db-init` (one-shot) | — (bootstrap step) | `scripts/ci_bootstrap_db.sh` + `scripts/migrate.sh` as `pgadmin` | creates/syncs all roles | — | compose env block only |
 
-Environment files (names of variables only — never values; all three files root-readable, mode 0600):
+Environment files (names of variables only, never values; all three files are root:root mode 0600: systemd reads them as the manager before dropping to the service user, so the service identities never need read access to them; `deploy/systemd/setup-service-users.sh` creates them as commented templates):
 
-- `/etc/bughunt/bughunt.env` (participant, REDUCED): `DATABASE_URL_APP` (app_api DSN), `JWT_SECRET`, `ENVIRONMENT`, `PROFILE`, `FRONTEND_ORIGIN` (public origin). Nothing else — the participant app fails closed at startup on any GT-flavored variable (a GT DSN, an admin DSN, the retired pre-split acknowledgment, any `*_GT_*` name), so a stale pre-split env file breaks the unit loudly instead of booting a combined process.
-- `/etc/bughunt/bughunt-staff.env` (staff API): `DATABASE_URL_APP` (admin_api DSN), `DATABASE_URL_GT` (gt_author DSN), `JWT_SECRET`, `ENVIRONMENT`, `PROFILE`, `FRONTEND_ORIGIN` (the ADMIN origin).
-- `/etc/bughunt/bughunt-worker.env` (evaluator): `DATABASE_URL_APP` (evaluator_app DSN), `DATABASE_URL_GT` (gt_reader DSN), `ENVIRONMENT`, `JWT_SECRET`. No frontend variable — the evaluator has no HTTP surface, but it MINTS verifiable receipt codes (deadline auto-submit, fenced workspace submits) whose key family derives from the shared root secret, so it must carry `JWT_SECRET` (REM-002 review H-1): a production worker boot without it dies at the import-time config gate. Rotating `JWT_SECRET` means rotating it in ALL THREE env files.
+- `/etc/bughunt/bughunt.env` (participant, REDUCED): `DATABASE_URL_APP` (app_api DSN), `JWT_SECRET` (the participant-portal token root), `VERIFICATION_SECRET` (the receipt/flag/audit-chain key root; PR #71 review D-005), `ENVIRONMENT`, `PROFILE`, `FRONTEND_ORIGIN` (public origin), `STAFF_PORTAL_URL` (cross-portal link target). Nothing else: the participant app fails closed at startup on any GT-flavored variable (a GT DSN, an admin DSN, the retired pre-split acknowledgment, any `*_GT_*` name), so a stale pre-split env file breaks the unit loudly instead of booting a combined process.
+- `/etc/bughunt/bughunt-staff.env` (staff API): `DATABASE_URL_APP` (admin_api DSN), `DATABASE_URL_GT` (gt_author DSN), `JWT_SECRET_STAFF` (the STAFF-portal token root: staff signs with this root ONLY, and plain `JWT_SECRET` is deliberately absent from this file; PR #71 review F2), `VERIFICATION_SECRET`, `ENVIRONMENT`, `PROFILE`, `FRONTEND_ORIGIN` (the ADMIN origin), `PARTICIPANT_PORTAL_URL` (cross-portal link target). `JWT_SECRET_STAFF` and `VERIFICATION_SECRET` are REQUIRED in production.
+- `/etc/bughunt/bughunt-worker.env` (evaluator): `DATABASE_URL_APP` (evaluator_app DSN), `DATABASE_URL_GT` (gt_reader DSN), `VERIFICATION_SECRET`, `ENVIRONMENT`. No frontend variable (the evaluator has no HTTP surface) and NO token-signing root of any portal (D-005, resolved by the PR #71 review): the worker MINTS verifiable receipt codes (deadline auto-submit, fenced workspace submits) keyed from the verification root, so it carries `VERIFICATION_SECRET` (required in production; a production worker boot without it dies at the config gate) and never the participant or staff signing roots. Rotating `VERIFICATION_SECRET` means rotating it in ALL THREE env files.
 
 ### 6.1 Docker Compose (recommended for the VM)
 
@@ -284,6 +286,8 @@ export GT_AUTHOR_PASSWORD=...        # staff API GT authoring role; dev default 
 export GT_ADMIN_PASSWORD=...         # frozen legacy role (no runtime consumer; Wave 5 revokes)
 export SCHEDULER_PASSWORD=...        # frozen legacy role (no runtime consumer; Wave 5 revokes)
 export JWT_SECRET=$(openssl rand -hex 32)
+export JWT_SECRET_STAFF=$(openssl rand -hex 32)    # staff-portal token root (PR #71 review F2)
+export VERIFICATION_SECRET=$(openssl rand -hex 32)  # receipt/flag/audit-chain root (D-005)
 docker compose up --build
 ```
 
@@ -291,13 +295,19 @@ docker compose up --build
 
 If `db-init` fails (a bootstrap or migration error), the runtime services never start: they stay in the Created state because their `depends_on: service_completed_successfully` is never satisfied, so their logs are empty. Check `docker compose logs db-init` first; that is where the cause is.
 
-Services: `postgres` (healthcheck), `db-init` (runs `scripts/ci_bootstrap_db.sh` for least-privilege roles then `scripts/migrate.sh`, exactly once per boot), `api` (participant app on 127.0.0.1:8100; environment deliberately carries NO GT variable — the participant app's fail-closed startup is the enforcement, and `scripts/check_no_evaluator_split.sh` guards the manifests), `staff-api` (staff app on the internal compose network ONLY, no published port, `/readyz` healthcheck), and `worker` (`evaluator_worker.py`, identity-pinned to `evaluator_app` + `gt_reader`). All three run as the non-root `appuser` (uid 10001) with `restart: unless-stopped`; the worker gets a 300 s stop window and the APIs 60 s windows so the SIGTERM drain finishes, mirroring the systemd units. Artifact uploads (Levels 3-4) live in the shared `artifacts` volume mounted at `/app/data` in `api` and `worker`: the API writes the bytes and the worker reads and cleans them up (`artifact_lifecycle`), so they survive container recreation. The worker has no HTTP endpoint and therefore no compose healthcheck: judge worker liveness from `GET /v1/admin/system/health` on the staff API (queue age, dead letters) and `docker compose logs worker` (the startup line lists the registered handlers).
+Services: `postgres` (healthcheck), `db-init` (runs `scripts/ci_bootstrap_db.sh` for least-privilege roles then `scripts/migrate.sh`, exactly once per boot), `api` (participant app on 127.0.0.1:8100; environment deliberately carries NO GT variable — the participant app's fail-closed startup is the enforcement, and `scripts/check_no_evaluator_split.sh` guards the manifests; `/readyz` healthcheck: PR #71 review finding 6 moved the probe from `/health` to readiness, which is GT-independent on the participant app by construction, so a GT outage no longer flaps the public container), `staff-api` (staff app on the internal compose network ONLY, no published port, `/readyz` healthcheck), and `worker` (`evaluator_worker.py`, identity-pinned to `evaluator_app` + `gt_reader`; carries `VERIFICATION_SECRET` and no token-signing root, D-005). All three run as the non-root `appuser` (uid 10001) with `restart: unless-stopped`; the worker gets a 300 s stop window and the APIs 60 s windows so the SIGTERM drain finishes, mirroring the systemd units. Artifact uploads (Levels 3-4) live in the shared `artifacts` volume mounted at `/app/data` in `api` and `worker`: the API writes the bytes and the worker reads and cleans them up (`artifact_lifecycle`), so they survive container recreation. The worker has no HTTP endpoint and therefore no compose healthcheck: judge worker liveness from `GET /v1/admin/system/health` on the staff API (queue age, dead letters) and `docker compose logs worker` (the startup line lists the registered handlers).
 
 For a production boot, `ENVIRONMENT=production` plus `PROFILE=d1-free-vm` are also required: `validate_production_config` (`backend/app/config.py`) refuses dev-only sentinels and the `d0-local` profile. Set `FRONTEND_ORIGIN` to the deployed public origin (and `STAFF_FRONTEND_ORIGIN` to the admin origin) so the CORS allow-lists match. The gateway (`caddy`/Tunnel route map per section 6.6) is still to be added at rehearsal time. There is no acknowledgment variable and no readiness checkbox that can substitute for the split: the participant env carries no GT credential by construction.
 
 ### 6.2 systemd (alternative to Compose)
 
-Install the repo at `/opt/bughunt`, create the `bughunt` service user, put the three env files from section 6.0 in `/etc/bughunt/` (root-readable only, mode 0600), then:
+Install the repo at `/opt/bughunt`, then bootstrap the per-service OS identities (PR #71 review finding 1; idempotent, safe to re-run):
+
+```bash
+sudo bash deploy/systemd/setup-service-users.sh
+```
+
+This creates the group `bughunt-data` and the three system users `bughunt-api`, `bughunt-staff`, `bughunt-worker` (each with its own primary group, home `/nonexistent`, shell `/usr/sbin/nologin`, and membership in `bughunt-data`), the `/etc/bughunt` directory (root:root 0750) with the three env files from section 6.0 as commented templates (root:root 0600; systemd reads them as the manager before dropping privileges, so the service users never need read access), and the artifact store `/opt/bughunt/data` (root:bughunt-data 2770, setgid, group-writable: the API writes artifacts, the worker reads and cleans them up). Fill in the real DSNs and secrets in the three env files next. Then:
 
 ```bash
 sudo cp deploy/systemd/bughunt-api.service deploy/systemd/bughunt-staff-api.service \
@@ -306,7 +316,15 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now bughunt-api bughunt-staff-api bughunt-worker
 ```
 
-`bughunt-worker.service` uses `KillSignal=SIGTERM` with a 300 s stop timeout so the graceful drain (REM-070) can finish. All three units run with the same hardening (`NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, and a writable `ReadWritePaths=/opt/bughunt/data` for the artifact store). `bughunt-staff-api.service` binds 127.0.0.1:8101: the admin-origin gateway (Cloudflare Access tunnel or reverse proxy) is the only intended route in — see the residual-risk note in section 6.6.
+Each unit runs as its OWN user (`User=bughunt-api` / `bughunt-staff` / `bughunt-worker`, `SupplementaryGroups=bughunt-data`); they never share an OS identity, so one compromised process can neither read a sibling's `/proc/<pid>/environ` (that was the PR #71 review P1 finding) nor reuse its account. `bughunt-worker.service` keeps `KillSignal=SIGTERM` with a 300 s stop timeout so the graceful drain (REM-070) can finish; the APIs keep 60 s. All three units share the hardening baseline: the Wave 4 directives (`NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `ReadWritePaths=/opt/bughunt/data`) plus the review additions: `ProtectProc=invisible` (hides other users' processes and their environments), `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, empty `CapabilityBoundingSet=`/`AmbientCapabilities=`, `LockPersonality`, `MemoryDenyWriteExecute`, `SystemCallFilter=@system-service`, `SystemCallArchitectures=native`, `ProtectKernelTunables`/`ProtectKernelModules`/`ProtectKernelLogs`/`ProtectControlGroups`/`ProtectClock`, `RestrictRealtime`, `RestrictSUIDSGID`, `RemoveIPC`, `UMask=0027` (artifacts stay readable by `bughunt-data` only) and `PrivateDevices`/`DevicePolicy=closed`. The worker unit documents one revisit point: if the (default-off) execution plane is ever enabled on this host, `MemoryDenyWriteExecute` and `PrivateDevices` may conflict with the podman-based runner and must be re-reviewed. `backend/tests/test_deploy_hardening.py` fails the build if any of this regresses (shared user, dropped directive, swapped env files).
+
+`bughunt-staff-api.service` binds 127.0.0.1:8101: the admin-origin gateway (Cloudflare Access tunnel or reverse proxy) is the only intended route in. Close the same-VM loopback path for the other service identities (decision D-003) by loading the nftables owner-matching ruleset:
+
+```bash
+sudo nft -f deploy/firewall/staff-api-isolation.nft
+```
+
+The rule drops connections to 127.0.0.1:8101 from the `bughunt-api` and `bughunt-worker` users; the reverse proxy (root/www-data) is deliberately not matched. Persistence options and the verification probes (a curl from `bughunt-api` must time out; from root must connect) are in `deploy/firewall/README.md`.
 
 ### 6.3 Cutover order (existing deployments; WAVE_PLAN section 5)
 
@@ -335,7 +353,7 @@ Role passwords are rotated per role, independently, because each runtime process
 2. Change it in PostgreSQL as `pgadmin`: `ALTER ROLE <role> WITH PASSWORD '<new>';` (compose deployments may instead re-run `db-init` with the new `<ROLE>_PASSWORD` env — the bootstrap re-syncs role passwords idempotently).
 3. Update the ONE env file that carries that role's DSN (section 6.0 table) and restart only that unit: participant `app_api` -> `bughunt-api`; staff `admin_api`/`gt_author` -> `bughunt-staff-api`; evaluator `evaluator_app`/`gt_reader` -> `bughunt-worker`.
 4. Verify: the unit restarts cleanly, `/readyz` (participant, staff) returns to 200, and `docker compose logs` / `journalctl -u <unit>` shows no auth failures. The evaluator's identity pinning fails fast on a wrong role, so a mispaste is caught at boot.
-- `JWT_SECRET` rotation invalidates all sessions and refresh tokens platform-wide (all three units share it); schedule it in a maintenance window.
+- `JWT_SECRET` (participant-portal token root) and `JWT_SECRET_STAFF` (staff-portal token root) rotate INDEPENDENTLY per portal (PR #71 review F2): rotating one invalidates only that portal's sessions and refresh tokens, never the other's. `VERIFICATION_SECRET` (the receipt/flag/audit-chain/execution-receipt key root, D-005) is the one secret shared by all three services: rotate it in all three env files in one maintenance window, and expect receipts signed under the old root to stop verifying.
 - The frozen legacy roles (`gt_admin`, `scheduler`): rotate their passwords to random unusable values once no rollback path references them, then drop roles and grants in Wave 5 after owner sign-off (DB_ROLE_MATRIX.md "Retirement").
 
 ### 6.6 Gateway route map and residual risks
@@ -349,7 +367,7 @@ Intended request routing (the ONLY components that may route to the staff API):
 
 - The participant API has NO address, route, service credential or configured upstream to reach the staff API: nothing in its environment names the staff service, and it contains no code path that calls it. Never trust caller-supplied forwarded identity headers without a trusted-proxy contract (spec section 6).
 - Residual risk, compose: all services share the default compose network, so `staff-api` is network-reachable from the `api` container by IP/DNS even though the participant app has no configured path to call it. Full network segmentation (separate compose networks + explicit gateway links) is an owner decision (DECISIONS D-003).
-- Residual risk, systemd single-host: `staff-api` binds 127.0.0.1:8101, which is loopback-reachable from the participant process on the same VM. Mitigations (firewall rules / network namespaces) or explicit residual-risk acceptance with Cloudflare Access in front are pending the owner decision (DECISIONS D-003; compose-network reachability test lands in Wave 5).
+- Residual risk, systemd single-host: CLOSED by the PR #71 review follow-ups (DECISIONS D-003, resolved). `staff-api` binds 127.0.0.1:8101, which used to be loopback-reachable from any process on the VM; the per-service OS identities plus `ProtectProc=invisible` (section 6.2) stop the participant process from reading the staff API's environment, and `deploy/firewall/staff-api-isolation.nft` (owner-matching nftables rule) drops its loopback connections to 127.0.0.1:8101. Deployments that cannot load the ruleset use the documented alternative: explicit residual-risk acceptance recorded by the owner in DECISIONS D-003 (`deploy/firewall/README.md`).
 
 - Cookie isolation for the two dev consoles (REM-002 review M-17): cookies
   ignore ports, so run the staff console on a different host

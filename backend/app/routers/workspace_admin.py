@@ -164,6 +164,13 @@ def testing_append_counts(workspace_id: str = Query(min_length=32), p: Principal
 class TestingLeaseIn(BaseModel):
     workspace_id: str = Field(max_length=64)
     ttl_s: float = Field(default=120.0, gt=0, le=3600)
+    # PR #71 review F2 (split-world drill contract): organizer/admin callers
+    # mint the lease ON BEHALF OF the named workspace team member (a user
+    # id) — the harness's autosave legs run as that participant, and a lease
+    # bound to the organizer's own id would be rejected by the change routes'
+    # lease-subject check. Participant callers (in-process harness runs) omit
+    # it and the lease is minted for themselves, exactly as before.
+    principal: str = Field(default="", max_length=64)
 
 
 class TestingRevokeIn(BaseModel):
@@ -223,7 +230,17 @@ def _testing_own_workspace(s, workspace_id: str, p: Principal) -> dict:
 def testing_lease(body: TestingLeaseIn, request: Request, p: Principal = Depends(get_principal)):
     """§20.1/§17.2 drill lease: mints a REAL workspace lease for the caller's
     own team workspace with the drill-controlled TTL (the stale-lease scenario
-    arms ttl_s=0.5 and expects the next change to be rejected)."""
+    arms ttl_s=0.5 and expects the next change to be rejected).
+
+    PR #71 review F2: /v1/testing/* lives on the STAFF app only, and a
+    participant token can no longer authenticate there (per-portal key
+    chains), so the documented ORGANIZER-driven contract (see the module
+    contracts block above) becomes the real one: an organizer/admin caller
+    names the workspace team member (``principal``, a user id) the lease is
+    minted for — the durability harness drives the autosave legs as that
+    participant, and the lease subject must match the change caller. A
+    participant caller (in-process harness/tests) keeps minting for
+    themselves when ``principal`` is empty."""
     _testing_gate()
     from datetime import timedelta
 
@@ -231,10 +248,35 @@ def testing_lease(body: TestingLeaseIn, request: Request, p: Principal = Depends
         ws = _testing_own_workspace(s, body.workspace_id, p)
         if ws["status"] != "open":
             raise ApiError("LEVEL_ALREADY_SUBMITTED", message="This level is closed; the workspace is fenced.")
+        if p.role in ("organizer", "admin"):
+            # On-behalf-of minting: the named principal must be a member of the
+            # workspace's team (a lease for anyone else would be dead weight —
+            # and one for a foreign team would be an escalation).
+            principal_id = _uuid(body.principal, "principal") if body.principal else ""
+            if not principal_id:
+                raise ApiError(
+                    "VALIDATION_ERROR",
+                    details={
+                        "principal": "Required for organizer/admin callers: the workspace team member the lease is minted for."
+                    },
+                )
+            member = s.execute(
+                text(
+                    "SELECT tm.user_id FROM app.team_members tm "
+                    "WHERE tm.team_id = CAST(:t AS uuid) AND tm.user_id = CAST(:u AS uuid) LIMIT 1"
+                ),
+                {"t": str(ws["team_id"]), "u": principal_id},
+            ).first()
+            if member is None:
+                raise ApiError("VALIDATION_ERROR", details={"principal": "Not a member of the workspace's team."})
+            lease_user_id = principal_id
+        else:
+            # Participant caller (in-process harness): mint for the caller.
+            lease_user_id = p.id
         now = s.execute(text("SELECT clock_timestamp()")).scalar_one()
         expires = now + timedelta(seconds=float(body.ttl_s))
         token = workspace.sign_lease(
-            user_id=p.id,
+            user_id=lease_user_id,
             event_id=str(ws["event_id"]),
             team_id=str(ws["team_id"]),
             workspace_id=str(ws["workspace_id"]),
@@ -253,6 +295,7 @@ def testing_lease(body: TestingLeaseIn, request: Request, p: Principal = Depends
         "write_epoch": int(ws["write_epoch"]),
         "auth_version": int(ws["auth_version"]),
         "ttl_s": float(body.ttl_s),
+        "principal": str(lease_user_id),
     }
 
 

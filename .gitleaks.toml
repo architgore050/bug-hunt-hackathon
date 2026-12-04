@@ -58,3 +58,24 @@ condition = "AND"
 regexTarget = "match"
 regexes = ['prod-secret-0123456789abcdef0123456789abcdef']
 paths = ['^backend/tests/']
+
+# Path-scoped (PR #71 review hardening): the synthetic prod-verification test
+# literal is the VERIFICATION_SECRET twin of the prod-secret fixture above
+# (backend/tests/test_process_isolation.py boots the participant app with a
+# realistic production-shaped verification root; there is no real credential).
+# Tolerated ONLY inside backend/tests/ (condition AND, same discipline).
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "match"
+regexes = ['prod-verification-0123456789abcdef0123456789abcdef']
+paths = ['^backend/tests/']
+
+# Path-scoped (PR #71 review hardening): the synthetic verification-plane-root
+# literals are the D-005 test fixtures in backend/tests/test_portal_isolation.py
+# (the verification key chain's root in unit tests; no real credential). Both
+# spellings are tolerated ONLY inside backend/tests/ (condition AND).
+[[rules.allowlists]]
+condition = "AND"
+regexTarget = "match"
+regexes = ['verification-plane-root-0123456789abcdef', 'verification-plane-root-2-0123456789abcdef']
+paths = ['^backend/tests/']

@@ -12,7 +12,7 @@ alone, and the staff families plus the two PR-final-R3 relocated routes
 404-by-construction on the public surface.
 """
 
-from conftest import STAFF_PW
+from conftest import STAFF_PW, login
 
 
 def test_health_is_served_by_the_participant_app(participant_app_client):
@@ -25,14 +25,26 @@ def test_health_is_served_by_the_participant_app(participant_app_client):
 def test_dual_mount_auth_family_works_on_the_participant_app(participant_app_client):
     """login -> me -> refresh run end-to-end on the participant app's OWN
     auth router (decision 8: staff log in on their own origin; participants
-    on theirs — both copies must actually work)."""
-    login = participant_app_client.post("/v1/auth/login", json={"email": "organizer@example.com", "password": STAFF_PW})
-    assert login.status_code == 200, login.text
-    token = login.json()["access_token"]
+    on theirs — both copies must actually work). PR-71 review F4: the
+    participant copy now refuses a VALID staff credential with the
+    AUTH_WRONG_PORTAL handoff instead of authenticating it, so the happy
+    path is driven by a participant account."""
+    staff_login = participant_app_client.post(
+        "/v1/auth/login", json={"email": "organizer@example.com", "password": STAFF_PW}
+    )
+    assert staff_login.status_code == 403, staff_login.text
+    assert staff_login.json()["error"]["code"] == "AUTH_WRONG_PORTAL"
+    assert staff_login.json()["error"]["details"]["portal"] == "staff"
+
+    participant_login = participant_app_client.post(
+        "/v1/auth/login", json={"email": "p1.team1@example.com", "password": STAFF_PW}
+    )
+    assert participant_login.status_code == 200, participant_login.text
+    token = participant_login.json()["access_token"]
 
     me = participant_app_client.get("/v1/me", headers={"Authorization": f"Bearer {token}"})
     assert me.status_code == 200, me.text
-    assert me.json()["email"] == "organizer@example.com"
+    assert me.json()["email"] == "p1.team1@example.com"
 
     sessions = participant_app_client.get("/v1/me/sessions", headers={"Authorization": f"Bearer {token}"})
     assert sessions.status_code == 200, sessions.text
@@ -45,12 +57,15 @@ def test_dual_mount_auth_family_works_on_the_participant_app(participant_app_cli
     assert refresh.status_code in (200, 401, 403), refresh.text
 
 
-def test_staff_families_404_by_construction_on_the_participant_app(participant_app_client):
+def test_staff_families_404_by_construction_on_the_participant_app(participant_app_client, client):
     """Spec §4.3: staff paths 404 (never 401/403) on the public surface —
-    including the two routes PR final R3 relocated to the staff app."""
-    token = participant_app_client.post(
-        "/v1/auth/login", json={"email": "organizer@example.com", "password": STAFF_PW}
-    ).json()["access_token"]
+    including the two routes PR final R3 relocated to the staff app.
+    PR-71 review F4: the participant origin can no longer mint a staff token
+    (its login refuses staff credentials with AUTH_WRONG_PORTAL), so the
+    bearer under test is minted on the STAFF portal via login() and then
+    presented to the participant app: routing still answers 404 for paths
+    that do not exist there, leaking nothing about route existence."""
+    token = login(client, "organizer@example.com")["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
     staff_get_paths = (
         "/v1/admin/events",

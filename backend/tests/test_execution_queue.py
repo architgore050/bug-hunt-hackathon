@@ -15,7 +15,7 @@ from app.config import settings
 from app.db import app_session, db_now
 from app.execution import control, executors
 from app.execution.executors import AttemptRequest, SubprocessSandboxTestDouble
-from conftest import STAFF_PW
+from conftest import login
 from sqlalchemy import text
 
 EVENT_ID_SQL = "SELECT id FROM app.events LIMIT 1"
@@ -694,7 +694,7 @@ def test_subprocess_double_wall_limit(monkeypatch):
 def test_admin_health_view_fields(exec_env, client):
     """§15.5: the organizer dashboard exposes capacity state, queue age, drain
     estimate, fallback slot status and advisory health."""
-    oc = client.post("/v1/auth/login", json={"email": "organizer@example.com", "password": STAFF_PW}).json()
+    oc = login(client, "organizer@example.com")
     organizer = client.app
     from fastapi.testclient import TestClient
 
@@ -947,7 +947,7 @@ def test_cancel_route_refuses_queued_job(exec_env, client, monkeypatch):
     in-process (stale-result rejection enforces cancellation logically)."""
     from fastapi.testclient import TestClient
 
-    oc = client.post("/v1/auth/login", json={"email": "organizer@example.com", "password": STAFF_PW}).json()
+    oc = login(client, "organizer@example.com")
     oclient = TestClient(client.app)
     oclient.headers.update({"Authorization": f"Bearer {oc['access_token']}"})
     # no token -> 401/403

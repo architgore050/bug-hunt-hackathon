@@ -138,8 +138,15 @@ def test_health_detail_full_is_not_publicly_cached(client):
     assert response.headers["Cache-Control"] == "private, no-store"
 
 
-def test_health_detail_full_requires_staff(client):
-    response = client.get("/health?detail=full")
+def test_health_detail_full_requires_staff(staff_client):
+    """Unauthenticated callers cannot read the detailed health.
+
+    PR-71 review F2: the detailed branch is a STAFF-surface feature (the
+    participant app serves only the public probe shape, W1), and the
+    composite gateway routes the shared /health by caller portal — so the
+    401 is asserted on the staff app itself, while the unauthenticated
+    composite client gets the participant app's public probe."""
+    response = staff_client.get("/health?detail=full")
 
     assert response.status_code == 401
     assert response.headers["Cache-Control"] == "private, no-store"

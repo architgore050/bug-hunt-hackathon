@@ -42,13 +42,21 @@ def test_production_rejects_dev_placeholder_or_short_jwt_secret(monkeypatch, sec
 
 
 def test_production_accepts_a_valid_jwt_secret(monkeypatch):
+    """PR-71 review F2/D-005: a production boot now needs THREE valid roots —
+    the participant jwt chain, the staff jwt chain (distinct from the
+    participant one) and the verification chain (see tests/test_portal_isolation.py
+    for the per-secret failure matrix)."""
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("JWT_SECRET", VALID_SECRET)
+    monkeypatch.setenv("JWT_SECRET_STAFF", "prod-random-staff-secret-" + "b" * 40)
+    monkeypatch.setenv("VERIFICATION_SECRET", "prod-random-verification-secret-" + "c" * 40)
 
     settings = get_settings()
 
     assert settings.jwt_secret == VALID_SECRET
     assert settings.environment == "production"
+    assert settings.jwt_secret_staff != settings.jwt_secret
+    assert settings.verification_secret
 
 
 @pytest.mark.parametrize("environment", ["development", "test"])

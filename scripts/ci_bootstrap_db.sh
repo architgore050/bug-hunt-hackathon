@@ -151,11 +151,60 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA audit GRANT USAGE, SELECT ON SEQUENCES TO app
 -- scripts/ci_bootstrap_db.sh
 -- (the two scripts are the single source of truth for grants, never the
 -- migrations). Legacy app_api/gt_admin/scheduler grants above are untouched
--- (frozen until the Wave 5 revocation).
+-- (frozen until the Wave 5 revocation) except the app_api authorization
+-- narrowing added by PR #71 review finding 2 (P1), directly below.
 --
--- admin_api (staff/admin API, app side): DML mirror of app_api (the staff
--- API is a runtime process, not an owner) + audit writer. No gt privileges:
--- the staff API reaches gt only through a separate gt_author session.
+-- app_api authorization-surface narrowing (PR #71 review finding 2, P1): the
+-- PUBLIC participant API process runs as app_api, and the DML quartet granted
+-- above includes app.users, the table backing authorization. SQL execution
+-- through the participant service could flip app.users.role to a staff role
+-- without touching token_version and escalate. The narrowing runs AFTER the
+-- general grant (order matters) and is REVOKE-first so re-running converges
+-- instead of accumulating. The participant write surface this encodes was
+-- verified against the code (the routers mounted in backend/app/
+-- participant_app.py plus the modules they import, auth.router included):
+--   app.users             UPDATE password_hash only, the first-password claim
+--                         (routers/auth.py login). The INSERT INTO app.users
+--                         in the same file rides auth.staff_router, mounted
+--                         only by app.staff_app, so it is admin_api's surface.
+--   app.sessions          SELECT/INSERT/UPDATE (login, refresh, logout,
+--                         eviction, step-up); never DELETE, revocation is
+--                         UPDATE revoked_at.
+--   app.refresh_tokens    SELECT/INSERT/UPDATE (rotation and family
+--                         revocation); never DELETE, retiring a token is
+--                         UPDATE status.
+--   app.feature_flags     SELECT only: runtime flags are read per request
+--                         (app/feature_flags.py); writes are admin-plane
+--                         (routers/admin.py), so no participant path exists.
+--   app.schema_migrations SELECT only: scripts/migrate.sh (pgadmin) is the
+--                         sole writer; the runtime only probes it (readyz).
+-- Migration 0024 re-grants the full quartet while migrations run on a fresh
+-- database; the end state still converges because both bootstrap scripts run
+-- this grant block AFTER scripts/migrate.sh.
+REVOKE INSERT, UPDATE, DELETE ON TABLE app.users FROM app_api;
+-- Column-level UPDATE: role, token_version, email, name, tenant_id and every
+-- other column stay unwritable. SELECT ... FOR UPDATE row locks (auth login
+-- and refresh serialize on the users row, routers/auth.py:91/154) still work
+-- because PostgreSQL permits FOR UPDATE with UPDATE privilege on at least one
+-- column; pinned by the PR #71 escalation regressions in
+-- backend/tests/test_db_role_grants.py.
+GRANT UPDATE (password_hash) ON TABLE app.users TO app_api;
+REVOKE DELETE ON TABLE app.refresh_tokens FROM app_api;
+REVOKE DELETE ON TABLE app.sessions FROM app_api;
+REVOKE INSERT, UPDATE, DELETE ON TABLE app.feature_flags FROM app_api;
+REVOKE INSERT, UPDATE, DELETE ON TABLE app.schema_migrations FROM app_api;
+-- Default privileges for app_api stay schema-wide (Postgres cannot scope them
+-- per table), so future migration-created tables still receive the quartet
+-- the runtime needs. Consequence: a NEW authorization-sensitive table is
+-- writable by app_api from creation until this block re-runs; re-running this
+-- script (idempotent) is the fix, and extending the list above is part of the
+-- migration review, together with docs/implementation/REM-002/DB_ROLE_MATRIX.md.
+--
+-- admin_api (staff/admin API, app side): full DML quartet on app (the staff
+-- process legitimately manages roles, password resets and session revocation;
+-- app_api above is the narrowed participant variant, not a mirror anymore) +
+-- audit writer. No gt privileges: the staff API reaches gt only through a
+-- separate gt_author session.
 REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA app FROM admin_api;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA app TO admin_api;
 REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA app FROM admin_api;

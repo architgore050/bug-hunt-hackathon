@@ -108,6 +108,7 @@ jobs:
               tests/test_argon2_bound.py tests/test_config.py
               tests/test_flag_hygiene.py tests/test_per_family_rekey.py
               tests/test_packaging_flag_bootstrap.py
+              tests/test_portal_isolation.py tests/test_auth_portal_gate.py
           - group: evaluator
             tests: >-
               tests/test_security_dependencies.py tests/test_evaluator_handlers.py tests/test_evaluator_level_selection.py
@@ -135,6 +136,7 @@ jobs:
               tests/test_admin_managed_accounts.py tests/test_storage_adapter.py
               tests/test_storage_sessions.py
               tests/test_rules_version_bump.py
+              tests/test_staff_readiness.py
           - group: flow-and-workers
             tests: >-
               tests/test_flow_uploads.py tests/test_flow_gates.py
@@ -320,7 +322,7 @@ jobs:
       - name: Run process-isolation tests (no database required)
         run: |
           cd backend
-          python -m pytest tests/test_process_isolation.py tests/test_adversarial_isolation.py -q --timeout=120
+          python -m pytest tests/test_process_isolation.py tests/test_adversarial_isolation.py tests/test_deploy_hardening.py -q --timeout=120
           # Live deploy-time evidence run (non-DB checks; artifact scan skips
           # without a build; DB probes skip without PostgreSQL):
           python3 ../scripts/verify_split.py --no-write
@@ -413,9 +415,13 @@ jobs:
           cd backend
           # Participant API — its startup validation fails closed if ANY GT/
           # admin env name reaches it, so those are stripped (env -u) exactly
-          # like scripts/run_dev.sh does.
+          # like scripts/run_dev.sh does. VERIFICATION_SECRET (PR #71 review /
+          # D-005) is set on ALL THREE processes — the audit-chain family keys
+          # off it, and a worker-only setting would mint chain links the APIs
+          # cannot verify (mixed roots break release-time chain verification).
           nohup env -u DATABASE_URL_GT -u DATABASE_URL_ADMIN \
             DATABASE_URL_APP="postgresql+psycopg://app_api:app_api_dev@127.0.0.1:5433/bughunt" \
+            VERIFICATION_SECRET="dev-verification-secret-not-for-production-0123456789abcdef" \
             python -m uvicorn app.participant_app:app --host 127.0.0.1 --port 8100 > /tmp/participant-api.log 2>&1 &
           # Staff/admin API — app side on admin_api, GT authoring on gt_author
           # (REM-002 Wave 3 role matrix; passwords are the ci_bootstrap_db.sh
@@ -423,12 +429,19 @@ jobs:
           nohup env -u DATABASE_URL_ADMIN \
             DATABASE_URL_APP="postgresql+psycopg://admin_api:admin_api_dev@127.0.0.1:5433/bughunt" \
             DATABASE_URL_GT="postgresql+psycopg://gt_author:gt_author_dev@127.0.0.1:5433/bughunt" \
+            VERIFICATION_SECRET="dev-verification-secret-not-for-production-0123456789abcdef" \
             python -m uvicorn app.staff_app:app --host 127.0.0.1 --port 8101 > /tmp/staff-api.log 2>&1 &
           # Evaluator worker — app side on evaluator_app, GT read-only on
           # gt_reader (identity pinning refuses any other pair).
+          # VERIFICATION_SECRET (PR #71 review / D-005): the worker's keyed
+          # outputs (receipt codes, flag hashes, audit-chain links) derive
+          # from the verification root, and its boot gate requires the
+          # variable in every environment — the dev-marked default matches
+          # scripts/run_dev.sh (the production gate refuses this spelling).
           nohup env -u DATABASE_URL_ADMIN \
             DATABASE_URL_APP="postgresql+psycopg://evaluator_app:evaluator_app_dev@127.0.0.1:5433/bughunt" \
             DATABASE_URL_GT="postgresql+psycopg://gt_reader:gt_reader_dev@127.0.0.1:5433/bughunt" \
+            VERIFICATION_SECRET="dev-verification-secret-not-for-production-0123456789abcdef" \
             python evaluator_worker.py > /tmp/worker.log 2>&1 &
       - name: Wait for API health (both origins)
         run: |
