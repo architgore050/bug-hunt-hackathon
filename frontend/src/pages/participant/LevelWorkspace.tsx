@@ -77,6 +77,7 @@ import type { DraftAutosaveStatus } from '../../lib/workspace-sync/legacy-draft'
 import { BuildPanel } from '../../components/workspace/BuildPanel'
 import { UploadDialog } from '../../components/workspace/UploadDialog'
 import type { StagedArtifact } from '../../components/workspace/UploadDialog'
+import { ArtifactsPanel } from '../../components/workspace/ArtifactsPanel'
 import { Button, Chip, ErrorBanner, EmptyState, LoadingShell, Panel, StatusChip } from '../../ui/components'
 
 /** Autosave statuses come from the draft controller; submission states from doSubmit. */
@@ -136,6 +137,7 @@ export default function LevelWorkspace() {
   const [baseFiles, setBaseFiles] = useState<Record<string, string>>({})
   const [flagPanelOpen, setFlagPanelOpen] = useState(false)
   const [artifact, setArtifact] = useState<StagedArtifact | null>(null)
+  const [artifactTick, setArtifactTick] = useState(0)
   const [uploadOpen, setUploadOpen] = useState(false)
   const [submitOpen, setSubmitOpen] = useState(false)
   const [submitConfirmEmpty, setSubmitConfirmEmpty] = useState(false)
@@ -919,6 +921,19 @@ export default function LevelWorkspace() {
                     )}
                     <Button size="sm" onClick={() => requestSubmit(false)} disabled={wsFrozen}>Submit level</Button>
                   </div>
+                  {/* REM-045: the artifact lifecycle surface. Links GET /v1/uploads
+                      (list + quota), GET /v1/uploads/{id} (status) and DELETE
+                      /v1/uploads/{id} (free quota); on-demand so the page's
+                      default network contract is unchanged. A staged row can be
+                      re-selected after a reload restored the chip from the list. */}
+                  <ArtifactsPanel
+                    levelNo={n}
+                    selectedArtifactId={artifact ? artifact.artifact_id : null}
+                    onSelect={setArtifact}
+                    onClearSelection={() => setArtifact(null)}
+                    refreshTick={artifactTick}
+                    disabled={wsFrozen}
+                  />
                   <div className="notice-inline small">
                     Submitting locks this level: the server takes the latest saved draft or your staged artifact and you
                     cannot return to this level afterwards.
@@ -930,7 +945,16 @@ export default function LevelWorkspace() {
         )}
       </div>
 
-      <UploadDialog open={uploadOpen} levelNo={n} onClose={() => setUploadOpen(false)} onStaged={setArtifact} />
+      {/* A fresh upload bumps artifactTick so an open Artifacts panel refetches. */}
+      <UploadDialog
+        open={uploadOpen}
+        levelNo={n}
+        onClose={() => setUploadOpen(false)}
+        onStaged={(a) => {
+          setArtifact(a)
+          setArtifactTick((t) => t + 1)
+        }}
+      />
 
       <ConfirmModal
         open={submitOpen}

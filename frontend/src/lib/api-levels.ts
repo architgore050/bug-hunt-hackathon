@@ -269,6 +269,30 @@ export interface UploadResult {
   status: string
 }
 
+/* One row of the participant's own artifact list (REM-045 lifecycle). */
+export interface ArtifactSummary {
+  artifact_id: string
+  level_no: number
+  kind: string
+  filename: string
+  size_bytes: number
+  status: string
+  created_at: string
+}
+
+export interface ArtifactsResponse {
+  artifacts: ArtifactSummary[]
+  used_bytes: number
+  quota_bytes: number
+}
+
+/** Result of reopening a level recorded as missed (F-B-02). */
+export interface RecoverResult {
+  ok: boolean
+  level_no: number
+  status: LevelStatus
+}
+
 /* ---------- endpoints ---------- */
 
 export function fetchLevels(): Promise<LevelsResponse> {
@@ -333,6 +357,32 @@ export function uploadArtifact(level: number, file: File): Promise<UploadResult>
   const form = new FormData()
   form.append('file', file)
   return api<UploadResult>(`/v1/uploads?level=${level}`, { method: 'POST', body: form })
+}
+
+/** List the caller's own staged/submitted artifacts with the team quota (REM-045). */
+export function fetchArtifacts(status?: string): Promise<ArtifactsResponse> {
+  const suffix = status ? `?status=${encodeURIComponent(status)}` : ''
+  return api<ArtifactsResponse>(`/v1/uploads${suffix}`)
+}
+
+/** Lifecycle status of one of the caller's own artifacts (REM-045). */
+export function fetchArtifactStatus(artifactId: string): Promise<ArtifactSummary> {
+  return api<ArtifactSummary>(`/v1/uploads/${artifactId}`)
+}
+
+/** Delete one of the caller's own STAGED artifacts to free team quota (REM-045). */
+export function deleteArtifact(artifactId: string): Promise<{ ok: boolean; artifact_id: string }> {
+  return api<{ ok: boolean; artifact_id: string }>(`/v1/uploads/${artifactId}`, { method: 'DELETE' })
+}
+
+/**
+ * Reopen a level the deadline auto-submit recorded as missed (F-B-02). The
+ * server moves the pointer back to this level's explain node and resets its
+ * status to available; only a missed level inside its still-open window can be
+ * recovered, so server errors (ROUND_ENDED / VALIDATION_ERROR) are surfaced.
+ */
+export function recoverLevel(levelNo: number): Promise<RecoverResult> {
+  return api<RecoverResult>(`/v1/levels/${levelNo}/recover`, { method: 'POST' })
 }
 
 export function submitLevel(level: number, body: LevelSubmitBody): Promise<LevelSubmitReceipt> {
