@@ -215,9 +215,16 @@ def evaluate_submission(payload: dict) -> None:
                     {"submission_id": submission_id, "reason": "auto_accept_confirm", "priority": 7},
                 )
             else:
+                # L-6 reviewer follow-up: claim lost to a CONCURRENT delivery of
+                # the same job (overlapping leases) — only a still-evaluable
+                # submission may be relabeled; the winner may have just marked
+                # this one matched_auto.
                 session.execute(
-                    text("UPDATE app.submissions SET status='duplicate' WHERE id = CAST(:sid AS uuid)"),
-                    {"sid": submission_id},
+                    text(
+                        "UPDATE app.submissions SET status='duplicate' "
+                        "WHERE id = CAST(:sid AS uuid) AND status = ANY(CAST(:evaluable AS varchar[]))"
+                    ),
+                    {"sid": submission_id, "evaluable": list(ARTIFACT_EVALUABLE_STATUSES)},
                 )
         elif decision.outcome == "accept_partial":
             session.execute(
@@ -373,9 +380,14 @@ def verify_flag(payload: dict) -> None:
             submission_id=submission_id,
         )
         if not ok:
+            # L-6 reviewer follow-up: same evaluable-only guard (concurrent
+            # redelivery of the same flag job must not downgrade the winner).
             session.execute(
-                text("UPDATE app.submissions SET status='duplicate' WHERE id = CAST(:sid AS uuid)"),
-                {"sid": submission_id},
+                text(
+                    "UPDATE app.submissions SET status='duplicate' "
+                    "WHERE id = CAST(:sid AS uuid) AND status = ANY(CAST(:evaluable AS varchar[]))"
+                ),
+                {"sid": submission_id, "evaluable": list(ARTIFACT_EVALUABLE_STATUSES)},
             )
             return
         # ctf bonus capped per team: current bonus total + this flag <= cap
@@ -900,10 +912,16 @@ def apply_review_outcome(payload: dict) -> None:
                     {"st": REVIEW_DECISION_OUTCOMES[decision].submission_status, "sid": submission_id},
                 )
             else:
-                # another team already holds the unit: terminal duplicate, no requeue
+                # another team already holds the unit: terminal duplicate, no
+                # requeue. L-6 reviewer follow-up: evaluable-only guard — a
+                # concurrent delivery may already have marked this submission
+                # matched_auto.
                 session.execute(
-                    text("UPDATE app.submissions SET status='duplicate' WHERE id = CAST(:sid AS uuid)"),
-                    {"sid": submission_id},
+                    text(
+                        "UPDATE app.submissions SET status='duplicate' "
+                        "WHERE id = CAST(:sid AS uuid) AND status = ANY(CAST(:evaluable AS varchar[]))"
+                    ),
+                    {"sid": submission_id, "evaluable": list(ARTIFACT_EVALUABLE_STATUSES)},
                 )
             # REM-012: every decision ends with the review item decided
             session.execute(

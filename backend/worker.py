@@ -167,7 +167,15 @@ def _run_auto_submit_scan_if_leader() -> None:
         return
     # the scheduler is the authority for deadline auto-submits even
     # when every browser is closed (baseline 7.5)
-    submitted = auto_submit.scan_and_submit()
+    # REM-002 review follow-up (M-10): the scan is individually wrapped like
+    # every other leader-cycle task — a scan-PHASE DB failure (not the
+    # per-participant failures auto_submit isolates internally) must not skip
+    # the fenced scan, materialization and dispatch that follow in this cycle.
+    try:
+        submitted = auto_submit.scan_and_submit()
+    except Exception:
+        log.exception("auto-submit scan failed")
+        submitted = 0
     if submitted:
         log.warning("auto-submitted %d participant(s) at level deadline", submitted)
     # v3.6 §7.2: the fenced workspace levels (3-4) auto-submit through the same
@@ -258,9 +266,10 @@ def run_loop() -> None:
     """The durable job loop (REM-002 Wave 3: shared entrypoint body).
 
     Extracted VERBATIM from ``main()`` so ``worker.main()`` (legacy combined
-    entrypoint, app_api + gt_admin env DSNs until Wave 4) and
-    ``evaluator_worker.main()`` (evaluator_app + gt_reader DSNs, both engines
-    initialized explicitly before the loop) run IDENTICAL loop semantics:
+    entrypoint, identity-pinned to the SAME evaluator_app + gt_reader pair —
+    REM-002 review M-6) and ``evaluator_worker.main()`` (the real entrypoint;
+    both engines initialized and probed explicitly before the loop) run
+    IDENTICAL loop semantics:
     signal handlers, the REM-021 advisory leader lock, lease recovery, the
     auto-submit/artifact/execution leader scans and the REM-070 drain.
     """

@@ -116,7 +116,7 @@ export default function AdminChallenges() {
       setChallengeId(res.challenge_id)
       setLastCreated({ id: res.challenge_id, createdAt: new Date().toISOString() })
       setForm({ slug: '', title: '', instructions: '' })
-      void queryClient.invalidateQueries({ queryKey: ['admin-assignments'] })
+      void queryClient.invalidateQueries({ queryKey: ['admin-assignment'] })
     }
   }
 
@@ -136,7 +136,7 @@ export default function AdminChallenges() {
     if (res) {
       setUploadState(`Stored ${res.path} (${res.line_count} lines, ${fmtBytes(fileInput.files[0].size)})`)
       formEl.reset()
-      void queryClient.invalidateQueries({ queryKey: ['admin-assignments'] })
+      void queryClient.invalidateQueries({ queryKey: ['admin-assignment'] })
     }
   }
 
@@ -155,7 +155,7 @@ export default function AdminChallenges() {
         body: { stage_id: publishStage },
       }),
     )
-    if (!error) void queryClient.invalidateQueries({ queryKey: ['admin-assignments'] })
+    if (!error) void queryClient.invalidateQueries({ queryKey: ['admin-assignment'] })
   }
 
   async function recordTestResults(e: React.FormEvent) {

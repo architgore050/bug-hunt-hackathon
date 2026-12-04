@@ -379,14 +379,27 @@ def evaluate_level_submission(payload: dict) -> None:
         else:
             new_status = "received"  # explicit empty submission: nothing to match
             eval_state = "SCORED"
+        # L-6 reviewer follow-up: when the aggregate label is 'duplicate'
+        # (claim lost to a CONCURRENT delivery of the same level job), only a
+        # still-evaluable submission may be relabeled — the concurrent winner
+        # may have just marked this one matched_auto. Every other label keeps
+        # the unconditional write (they are terminal upgrades, never
+        # downgrades).
         session.execute(
             text(
                 "UPDATE app.submissions SET status = :st, "
                 "matched_bug_code = COALESCE(matched_bug_code, :mbc), "
                 "evaluation_state = :es "
-                "WHERE id = CAST(:sid AS uuid)"
+                "WHERE id = CAST(:sid AS uuid) "
+                "AND (:st <> 'duplicate' OR status = ANY(CAST(:evaluable AS varchar[])))"
             ),
-            {"st": new_status, "mbc": first_matched_code, "es": eval_state, "sid": submission_id},
+            {
+                "st": new_status,
+                "mbc": first_matched_code,
+                "es": eval_state,
+                "sid": submission_id,
+                "evaluable": ["received", "needs_review", "in_review"],
+            },
         )
         from .scoring import finalize_submission_score
 

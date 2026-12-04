@@ -12,9 +12,12 @@ WorkingDirectory=/opt/bughunt/backend
 # REM-002 Wave 4: the evaluator entrypoint is evaluator_worker.py (NOT the
 # legacy worker.py). /etc/bughunt/bughunt-worker.env is its OWN env file (no
 # longer shared with the API): DATABASE_URL_APP (evaluator_app) +
-# DATABASE_URL_GT (gt_reader) + ENVIRONMENT. Identity pinning inside
-# evaluator_worker.py refuses any other role pair at boot, so a stale env file
-# carrying app_api/gt_admin credentials makes this unit exit nonzero.
+# DATABASE_URL_GT (gt_reader) + ENVIRONMENT + JWT_SECRET (REM-002 review H-1:
+# the evaluator mints receipt codes keyed by the shared root secret — a
+# production boot without it fails the config gate; see DEPLOYMENT_RUNBOOK
+# §6.2). Identity pinning inside evaluator_worker.py refuses any other role
+# pair at boot, so a stale env file carrying app_api/gt_admin credentials
+# makes this unit exit nonzero.
 # SIGTERM triggers the graceful drain (REM-070); the stop timeout must exceed
 # the longest job.
 EnvironmentFile=/etc/bughunt/bughunt-worker.env

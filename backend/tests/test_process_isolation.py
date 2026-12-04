@@ -1343,6 +1343,35 @@ def test_evaluator_pinning_rejects_identity_override_query(monkeypatch):
     assert not dsn_has_identity_override("postgresql://evaluator_app:pw@h/db")
 
 
+def test_dsn_identity_override_rejects_options_role_tokens():
+    """REM-002 review L-8 (+ reviewer follow-up): every spelling of a
+    connect-time role override inside ?options is rejected — the short form
+    (-c role=, incl. percent-encoded, glued, multi-space and case variants)
+    and the libpq long form (--role=, reviewer-verified honored by the
+    server) — while ordinary libpq options keep passing."""
+    from app.config import dsn_has_identity_override
+
+    for dsn in (
+        "postgresql://evaluator_app:pw@h/db?options=-c role=app_api",
+        "postgresql://evaluator_app:pw@h/db?options=-c%20role%3Dapp_api",
+        "postgresql://evaluator_app:pw@h/db?options=-crole=app_api",
+        "postgresql://evaluator_app:pw@h/db?options=-c  role=app_api",
+        "postgresql://evaluator_app:pw@h/db?options=-c statement_timeout=30 -c role=app_api",
+        "postgresql://evaluator_app:pw@h/db?options=--role=app_api",
+        "postgresql://evaluator_app:pw@h/db?options=--role%3Dapp_api",
+        "postgresql://evaluator_app:pw@h/db?OPTIONS=-C%20ROLE%3Dapp_api",
+        "postgresql://evaluator_app:pw@h/db?options=-c ROLE=app_api",
+    ):
+        assert dsn_has_identity_override(dsn), f"role-override DSN must be rejected: {dsn}"
+    for dsn in (
+        "postgresql://evaluator_app:pw@h/db?options=-c%20timezone%3DUTC",
+        "postgresql://evaluator_app:pw@h/db?options=-c statement_timeout=30000 -c lock_timeout=10000",
+        "postgresql://evaluator_app:pw@h/db?sslmode=require",
+        "postgresql://evaluator_app:pw@h/db",
+    ):
+        assert not dsn_has_identity_override(dsn), f"legitimate DSN must pass: {dsn}"
+
+
 def test_evaluator_pinning_decodes_percent_encoded_roles():
     """A percent-encoded username must still compare equal to the pinned
     role (no false positives from encoding)."""
@@ -1499,45 +1528,223 @@ def _evaluator_granted_tables() -> tuple[set[str], set[str], set[str]]:
 def _evaluator_reachable_sources() -> dict[str, str]:
     """Transitive import closure of the evaluator entrypoints (static AST).
 
-    Starts from evaluator_worker.py and worker.py, resolves every import
-    (module-level AND function-level) to a file under backend/, and returns
-    {module_name: source}. Third-party/stdlib modules resolve to no file and
-    are skipped. The closure is the honest boundary of what the evaluator
-    PROCESS can execute, so a handler module added later is covered without
-    touching this test.
+    Starts from evaluator_worker.py and worker.py, resolves every import —
+    module-level AND function-level, absolute `import x` / `from x import y`,
+    `from pkg import submodule` AND relative `from . import y` (the app
+    package's dominant style) — to files under backend/, and returns
+    {module_name: source}. Third-party/stdlib modules resolve to no repo
+    file and are skipped. The closure is the honest boundary of what the
+    evaluator PROCESS can execute, so a handler module added later is
+    covered without touching this test.
+
+    Reviewer follow-up (H-6): the first version of this resolver followed
+    only `node.module`, which resolved `from app import evaluator` to the
+    empty app/__init__.py and skipped relative imports entirely — a 10-module
+    closure that silently missed evaluator.py, scoring.py, flow.py,
+    artifacts.py and the whole execution plane (the net was largely
+    vacuous). Both forms are resolved now, and the caller asserts a closure
+    floor so under-resolution fails loudly instead of passing green.
     """
+
+    def _module_file(name: str) -> pathlib.Path | None:
+        if name.startswith("app.") or name == "app":
+            rel = name.replace(".", "/")
+            for candidate in (BACKEND / f"{rel}.py", BACKEND / rel / "__init__.py"):
+                if candidate.exists():
+                    return candidate
+        else:
+            candidate = BACKEND / f"{name.split('.')[0]}.py"
+            if candidate.exists():
+                return candidate
+        return None
+
+    def _module_name_for(path: pathlib.Path) -> str:
+        # Path-relative naming: nested packages keep their dotted prefix
+        # (app/execution/control.py -> app.execution.control — a flat
+        # app.{stem} collapsed the execution plane into app.control etc.
+        # and broke both the closure names and relative-import resolution).
+        rel = path.relative_to(BACKEND).with_suffix("")
+        return ".".join(rel.parts)
+
     entrypoints = [BACKEND / "evaluator_worker.py", BACKEND / "worker.py"]
     seen: dict[str, str] = {}
-    stack = [(p.stem if p.parent == BACKEND else f"app.{p.stem}", p) for p in entrypoints]
+    stack: list[tuple[str, pathlib.Path]] = [(_module_name_for(p), p) for p in entrypoints]
     while stack:
         name, path = stack.pop()
         if name in seen or not path.exists():
             continue
         source = path.read_text(encoding="utf-8")
         seen[name] = source
+        # Relative imports resolve against the containing package. A plain
+        # module app.execution.control lives IN app.execution; a package
+        # __init__ (app/execution/__init__.py, module name app.execution) IS
+        # the package itself, so `from . import practice` there means
+        # app.execution.practice.
+        package = name if path.name == "__init__.py" else (name.rsplit(".", 1)[0] if "." in name else "")
         tree = ast.parse(source)
         for node in ast.walk(tree):
             targets: list[str] = []
             if isinstance(node, ast.Import):
                 targets = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-                targets = [node.module]
-            for target in targets:
-                base = target.split(".")[0]
-                # app.* -> backend/app/*; bare names (worker, flow, ...) ->
-                # backend/*.py. Anything else (stdlib/site-packages) has no
-                # repo file and is skipped.
-                if target == "app" or target.startswith("app."):
-                    rel = target.replace(".", "/")
-                    candidates = [BACKEND / f"{rel}.py", BACKEND / rel / "__init__.py"]
+            elif isinstance(node, ast.ImportFrom):
+                if node.level == 0:
+                    # `from X import y` may import the submodule X.y (the
+                    # app package's handler-registration idiom).
+                    if node.module:
+                        targets.append(node.module)
+                        targets.extend(f"{node.module}.{alias.name}" for alias in node.names)
+                    else:
+                        targets.extend(alias.name for alias in node.names)
                 else:
-                    candidates = [BACKEND / f"{base}.py"]
-                for candidate in candidates:
-                    if candidate.exists():
-                        mod_name = candidate.stem if candidate.parent == BACKEND else f"app.{candidate.stem}"
-                        stack.append((mod_name, candidate))
-                        break
+                    # Relative import: resolve against this module's package.
+                    base_parts = package.split(".") if package else []
+                    drop = node.level - 1
+                    if drop > len(base_parts):
+                        continue  # beyond top-level package: not resolvable here
+                    base = ".".join(base_parts[: len(base_parts) - drop]) if base_parts else ""
+                    prefix = f"{base}." if base else ""
+                    if node.module:
+                        targets.append(f"{prefix}{node.module}")
+                        targets.extend(f"{prefix}{node.module}.{alias.name}" for alias in node.names)
+                    else:
+                        targets.extend(f"{prefix}{alias.name}" for alias in node.names)
+            for target in targets:
+                if not target:
+                    continue
+                file = _module_file(target)
+                if file is not None:
+                    stack.append((_module_name_for(file), file))
     return seen
+
+
+def _is_package_module(name: str) -> bool:
+    return (BACKEND / pathlib.Path(*name.split(".")) / "__init__.py").exists()
+
+
+def _worker_call_graph_writes(sources: dict[str, str]) -> tuple[dict[tuple[str, str], str], set[str]]:
+    """Derive the evaluator's ACTUAL write set from a static call graph.
+
+    Returns ({(op, table) -> "module.function"}, covered_modules). Seeds:
+    worker.run_loop and every @jobs.handler-decorated function in the closure
+    (registry dispatch is dynamic, so every registered handler is an entry
+    point). Edges: direct calls, imported-function calls and module-attribute
+    calls (flow.get_pointer_for_update style), resolved through each module's
+    import bindings (absolute, `from pkg import name`, and relative). SQL
+    writes are extracted per reached function, so uncalled HTTP/staff-only
+    functions in shared modules do not count (the raw module closure
+    over-approximates: it flagged practice/control/workspace writes that only
+    the HTTP routes or not-yet-wired functions perform).
+    """
+    import re as _re
+
+    insert_re = _re.compile(r"\bINSERT\s+INTO\s+([a-zA-Z_][\w.]*)", _re.IGNORECASE)
+    update_re = _re.compile(r"\bUPDATE\s+([a-zA-Z_][\w.]*)\s+SET\b", _re.IGNORECASE)
+    delete_re = _re.compile(r"\bDELETE\s+FROM\s+([a-zA-Z_][\w.]*)", _re.IGNORECASE)
+
+    functions: dict[str, dict[str, ast.AST]] = {}
+    bindings: dict[str, dict[str, str]] = {}
+    handler_functions: set[str] = set()
+
+    for module, source in sources.items():
+        tree = ast.parse(source)
+        funcs: dict[str, ast.AST] = {}
+        binds: dict[str, str] = {}
+        package = module if _is_package_module(module) else (module.rsplit(".", 1)[0] if "." in module else "")
+
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                funcs[node.name] = node
+                if any(
+                    (isinstance(d, ast.Call) and getattr(d.func, "id", "") == "handler")
+                    or (isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "handler")
+                    or (isinstance(d, ast.Attribute) and d.attr == "handler")
+                    for d in node.decorator_list
+                ):
+                    handler_functions.add(f"{module}.{node.name}")
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    binds[alias.asname or alias.name.split(".")[0]] = f"__module__{alias.name}"
+            elif isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    local = alias.asname or alias.name
+                    if node.level == 0:
+                        base = node.module or ""
+                    else:
+                        parts = package.split(".") if package else []
+                        drop = node.level - 1
+                        if drop > len(parts):
+                            continue
+                        prefix = ".".join(parts[: len(parts) - drop]) if parts else ""
+                        base = f"{prefix}.{node.module}" if (prefix and node.module) else (prefix or node.module or "")
+                    if not base:
+                        continue
+                    binds[local] = f"__member__{base}.{alias.name}"
+        functions[module] = funcs
+        bindings[module] = binds
+
+    def _resolve(call_name: str, module: str) -> list[tuple[str, str]]:
+        out: list[tuple[str, str]] = []
+        if "." in call_name:
+            head, attr = call_name.split(".", 1)
+            bind = bindings[module].get(head, "")
+            if bind.startswith("__module__"):
+                out.append((bind[len("__module__") :], attr))
+            elif bind.startswith("__member__"):
+                target = bind[len("__member__") :]
+                if target in sources:
+                    out.append((target, attr))
+                else:
+                    out.append((target.rsplit(".", 1)[0], target.rsplit(".", 1)[1]))
+            return out
+        bind = bindings[module].get(call_name, "")
+        if bind.startswith("__module__"):
+            return []
+        if bind.startswith("__member__"):
+            target = bind[len("__member__") :]
+            out.append((target.rsplit(".", 1)[0], target.rsplit(".", 1)[1]))
+            return out
+        if call_name in functions.get(module, {}):
+            out.append((module, call_name))
+        return out
+
+    seeds: set[tuple[str, str]] = {("worker", "run_loop")} | {
+        tuple(h.rsplit(".", 1)) for h in handler_functions if h.rsplit(".", 1)[0] in sources
+    }
+    assert seeds, "no entry functions found (neither run_loop nor @handler functions)"
+
+    writes: dict[tuple[str, str], str] = {}
+    covered: set[str] = set()
+    seen_funcs: set[tuple[str, str]] = set()
+    work = sorted(seeds)
+    while work:
+        module, func = work.pop()
+        if (module, func) in seen_funcs or module not in functions or func not in functions[module]:
+            continue
+        seen_funcs.add((module, func))
+        covered.add(module)
+        node = functions[module][func]
+        label = f"{module}.{func}"
+        for sub in ast.walk(node):
+            value = None
+            if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                value = sub.value
+            elif isinstance(sub, ast.JoinedStr):
+                value = "".join(
+                    part.value for part in sub.values if isinstance(part, ast.Constant) and isinstance(part.value, str)
+                )
+            if value:
+                for regex, op in ((insert_re, "INSERT"), (update_re, "UPDATE"), (delete_re, "DELETE")):
+                    for m in regex.finditer(value):
+                        table = m.group(1).strip()
+                        if table.startswith("app."):
+                            table = table[len("app.") :]
+                        writes.setdefault((op, table), label)
+            if isinstance(sub, ast.Call):
+                if isinstance(sub.func, ast.Name):
+                    work.extend(_resolve(sub.func.id, module))
+                elif isinstance(sub.func, ast.Attribute) and isinstance(sub.func.value, ast.Name):
+                    work.extend(_resolve(f"{sub.func.value.id}.{sub.func.attr}", module))
+    return writes, covered
 
 
 def test_evaluator_write_set_is_derived_from_reachable_sql():
@@ -1554,7 +1761,6 @@ def test_evaluator_write_set_is_derived_from_reachable_sql():
     closure must contain no router module (a router in the worker graph
     would drag participant-surface writes into this derivation).
     """
-    import re
 
     granted_insert, granted_update, granted_delete = _evaluator_granted_tables()
     assert granted_insert and granted_update and granted_delete, (
@@ -1564,44 +1770,51 @@ def test_evaluator_write_set_is_derived_from_reachable_sql():
     sources = _evaluator_reachable_sources()
     assert sources, "evaluator import closure resolved to nothing (check the entrypoints)"
 
+    # Closure floor (H-6 reviewer follow-up): the resolver once silently
+    # under-resolved (only `node.module`, no relative imports) and the whole
+    # check stayed green while missing every real handler module. If any of
+    # these load-bearing modules drops out of the closure, the test fails
+    # loudly instead of scanning a vacuous subset.
+    closure_floor = {
+        "worker",
+        "app.evaluator",
+        "app.evaluator_level",
+        "app.scoring",
+        "app.flow",
+        "app.artifacts",
+        "app.workspace",
+        "app.workspace_submissions",
+        "app.jobs",
+        "app.level_submission",
+        "app.audit",
+        "app.execution.control",
+        "app.execution.practice",
+        "app.execution.judging",
+    }
+    missing_floor = sorted(closure_floor - sources.keys())
+    assert not missing_floor, (
+        f"the evaluator import closure lost module(s) {missing_floor} — the write-set "
+        "derivation would be vacuous; fix the resolver in _evaluator_reachable_sources"
+    )
+
     routers = sorted(name for name in sources if name.startswith("app.routers."))
     assert not routers, f"router module(s) reached from the evaluator entrypoints: {routers}"
 
-    writes: dict[tuple[str, str], str] = {}  # (op, table) -> module
-    insert_re = re.compile(r"\bINSERT\s+INTO\s+([a-zA-Z_][\w.]*)", re.IGNORECASE)
-    update_re = re.compile(r"\bUPDATE\s+([a-zA-Z_][\w.]*)\s+SET\b", re.IGNORECASE)
-    delete_re = re.compile(r"\bDELETE\s+FROM\s+([a-zA-Z_][\w.]*)", re.IGNORECASE)
-
-    def _record(op: str, matched: str, module: str) -> None:
-        table = matched.strip()
-        if table.startswith("app."):
-            table = table[len("app.") :]
-        writes.setdefault((op, table), module)
-
-    for module, source in sources.items():
-        tree = ast.parse(source)
-        for node in ast.walk(tree):
-            value = None
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                value = node.value
-            elif isinstance(node, ast.JoinedStr):
-                value = "".join(
-                    part.value for part in node.values if isinstance(part, ast.Constant) and isinstance(part.value, str)
-                )
-            if not value:
-                continue
-            for m in insert_re.finditer(value):
-                _record("INSERT", m.group(1), module)
-            for m in update_re.finditer(value):
-                _record("UPDATE", m.group(1), module)
-            for m in delete_re.finditer(value):
-                _record("DELETE", m.group(1), module)
-
-    assert writes, "no writes derived from the evaluator closure (the derivation is vacuous — check the extractors)"
+    # Writes are derived from the worker's CALL GRAPH, not the raw module
+    # closure: the closure over-approximates because shared modules
+    # (app.workspace, app.execution.practice/control, app.execution.advisory)
+    # carry HTTP/staff-only or not-yet-wired write functions the worker never
+    # calls. Seeds: run_loop (both entrypoints run it) and every
+    # @jobs.handler-registered function (registry dispatch is dynamic).
+    writes, coverage = _worker_call_graph_writes(sources)
+    assert coverage >= closure_floor, (
+        f"the worker call graph only covered {sorted(coverage)} — expected at least the closure floor"
+    )
+    assert writes, "no writes derived from the worker call graph (the derivation is vacuous — check the extractors)"
 
     ungranted = {
-        f"{op} {table} (from {module})": None
-        for (op, table), module in sorted(writes.items())
+        f"{op} {table} (worker-reachable via {origin})": None
+        for (op, table), origin in sorted(writes.items())
         if (op == "INSERT" and table not in granted_insert)
         or (op == "UPDATE" and table not in granted_update)
         or (op == "DELETE" and table not in granted_delete)

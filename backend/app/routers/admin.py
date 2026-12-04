@@ -29,10 +29,15 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+# REM-002 review (M-3 follow-up): import the module, never the engine
+# object — the staff lifespan REBINDS app.db.app_engine (staff label) and
+# disposes the import-time engine, so a frozen `from ..db import app_engine`
+# would read a dead pool in /v1/admin/system/health after boot.
+from .. import db as app_db_module
 from .. import security
 from ..audit import audit_verify, audit_write
 from ..config import settings
-from ..db import app_engine, app_session, db_now, health_probe, uuid7
+from ..db import app_session, db_now, health_probe, uuid7
 from ..deps import Principal, require_organizer, step_up_verified
 from ..errors import ApiError
 from ..jobs import enqueue, stage_release_blockers
@@ -3097,7 +3102,7 @@ def system_health(p: Principal = Depends(require_organizer)):
         open_disputes = s.execute(text("SELECT count(*) FROM app.disputes WHERE status='open'")).scalar_one()
     # DB pool stats are cheap to read from the SQLAlchemy engine status; surface
     # them so an operator can spot pool exhaustion without a separate metrics endpoint.
-    pool = app_engine.pool
+    pool = app_db_module.app_engine.pool  # call-time read: the staff lifespan rebinds it (M-3)
     pool_status = {
         "size": getattr(pool, "size", lambda: None)(),
         "checked_in": getattr(pool, "checkedin", lambda: None)(),

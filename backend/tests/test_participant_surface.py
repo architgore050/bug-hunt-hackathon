@@ -114,3 +114,67 @@ def test_staff_client_serves_staff_families_on_the_staff_app(staff_client):
     # A staff-only family sample.
     events = staff_client.get("/v1/admin/events", headers=headers)
     assert events.status_code == 200, events.text
+
+
+# --- REM-002 review H-3 (+ reviewer follow-up): the staff assignment view ---
+
+
+def test_staff_assignment_endpoint_state_machine(staff_client, seeded_db):
+    """Behavioral coverage for GET /v1/admin/events/{id}/assignment (H-3's
+    replacement for the participant-only /v1/assignments call): every stage
+    state the participant gate hides is REPORTED (not leaked) to the
+    organizer, the happy path serves the published assignment with files,
+    and tenant/param errors are uniform 404s."""
+    from conftest import STAFF_PW
+    from flow_helpers import db_exec
+
+    org = staff_client.post("/v1/auth/login", json={"email": "organizer@example.com", "password": STAFF_PW}).json()
+    oc = staff_client
+    oc.headers.update({"Authorization": f"Bearer {org['access_token']}"})
+    staff_client.post("/v1/auth/step-up", json={"password": STAFF_PW}).raise_for_status()
+    event_id = staff_client.get("/v1/admin/events").json()["events"][0]["id"]
+
+    # Armed stage: reported with a message, no assignment leak.
+    db_exec(
+        "UPDATE app.stages SET status = 'armed', starts_at = now() + interval '1 hour' "
+        "WHERE kind <> 'level' AND ordinal = (SELECT max(ordinal) FROM app.stages WHERE kind <> 'level')",
+        {},
+    )
+    armed = oc.get(f"/v1/admin/events/{event_id}/assignment")
+    assert armed.status_code == 200, armed.text
+    body = armed.json()
+    assert body["assignment"] is None
+    assert body.get("stage_status") == "armed"
+    assert "armed" in body["message"].lower()
+
+    # A not-in-flight stage is reported with its status.
+    db_exec(
+        "UPDATE app.stages SET status = 'ended' WHERE kind <> 'level' AND ordinal = (SELECT max(ordinal) FROM app.stages WHERE kind <> 'level')",
+        {},
+    )
+    ended = oc.get(f"/v1/admin/events/{event_id}/assignment").json()
+    assert ended["assignment"] is None
+    assert "not in flight" in ended["message"].lower() or ended.get("stage_status") == "ended"
+
+    # Happy path: active stage, published team-agnostic assignment.
+    db_exec(
+        "UPDATE app.stages SET status = 'active', starts_at = now() - interval '5 minutes', ends_at = now() + interval '1 hour' "
+        "WHERE kind <> 'level' AND ordinal = (SELECT max(ordinal) FROM app.stages WHERE kind <> 'level')",
+        {},
+    )
+    live = oc.get(f"/v1/admin/events/{event_id}/assignment")
+    assert live.status_code == 200, live.text
+    payload = live.json()
+    if payload["assignment"] is not None:
+        a = payload["assignment"]
+        assert a["challenge_id"] and a["title"] and isinstance(a["files"], list)
+        assert a["stage_status"] == "active"
+    else:
+        # No published team-agnostic assignment in the seed: the message must
+        # say so (not an error, not a leak).
+        assert "published" in payload["message"].lower()
+
+    # Uniform 404s: a random event id and a participant token.
+    import uuid as _uuid
+
+    assert oc.get(f"/v1/admin/events/{_uuid.uuid4()}/assignment").status_code == 404

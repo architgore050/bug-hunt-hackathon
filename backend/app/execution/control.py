@@ -628,7 +628,12 @@ def dispatch_one(session: Session, *, now: datetime | None = None) -> dict | Non
         if profile is not None:
             if str(row["task_type"]).startswith("practice"):
                 wall_limit_s = profile.get("wall_limit_practice_s")
-            wall_limit_s = wall_limit_s or profile.get("wall_limit_official_s")
+            if wall_limit_s is None:
+                # `is not None`, not truthiness: a wall of 0 is not a
+                # legitimate value (the admin route validates ge=1) but a
+                # falsy-check would silently fall through to the official
+                # wall and mis-derive the lease TTL.
+                wall_limit_s = profile.get("wall_limit_official_s")
         expires = _lease_ttl(now, wall_limit_s=wall_limit_s)
         try:
             session.execute(

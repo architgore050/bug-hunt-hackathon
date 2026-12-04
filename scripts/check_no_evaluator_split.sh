@@ -233,6 +233,7 @@ if worker:
     extra = sorted(set(env) - WORKER_ENV_ALLOWED)
     check(not extra, f"compose worker: env carries unexpected variables: {extra}")
     check("JWT_SECRET" in env, "compose worker: JWT_SECRET is required — the evaluator mints receipt codes keyed by the shared root secret (REM-002 review H-1)")
+    check(str(env.get("JWT_SECRET", "")).startswith("${JWT_SECRET:?"), "compose worker: JWT_SECRET must use the required-variable form ${JWT_SECRET:?...} (no literal or dev-default secret in the manifest)")
     check("FRONTEND_ORIGIN" not in env, "compose worker: the evaluator has no HTTP surface (no FRONTEND_ORIGIN)")
     check(dsn_role(env.get("DATABASE_URL_APP", "")) == "evaluator_app", f"compose worker: DATABASE_URL_APP role must be evaluator_app (got {dsn_role(env.get('DATABASE_URL_APP', ''))!r})")
     check(dsn_role(env.get("DATABASE_URL_GT", "")) == "gt_reader", f"compose worker: DATABASE_URL_GT role must be gt_reader (got {dsn_role(env.get('DATABASE_URL_GT', ''))!r})")

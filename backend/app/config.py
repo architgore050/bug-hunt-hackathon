@@ -169,8 +169,13 @@ class Settings(BaseSettings):
     # dev server (5173) and the staff dev server (vite.config.staff.ts, 5174)
     # — without 5174, every POST /v1/auth/refresh from the staff dev console
     # 403s on the CSRF/origin check and the session silently dies on reload.
+    # The 127.0.0.1 spelling of the staff port is included too (reviewer
+    # follow-up on M-17): cookies ignore ports, so the documented way to run
+    # the two dev consoles without their bhctf_refresh cookies overwriting
+    # each other is different HOSTS — participant on localhost:5173, staff on
+    # 127.0.0.1:5174 — and that origin must pass the CSRF gate as well.
     # Production sets the single deployed origin per process env file.
-    frontend_origin: str = "http://localhost:5173,http://localhost:5174"
+    frontend_origin: str = "http://localhost:5173,http://localhost:5174,http://127.0.0.1:5174"
 
     # --- v3.6: workspace service (spec 6.6 defaults; do not relax without a new load review) ---
     # Lease TTL 120s; the client renews over HTTPS at ~90 s (spec 6.2; the
@@ -466,8 +471,10 @@ def dsn_has_identity_override(url: str) -> bool:
     REM-002 review L-8: a ``role=`` token inside ``?options=-c role=...``
     overrides the session role the same way (SET ROLE at connect time) and is
     rejected too — defense in depth; exploiting it also needs role
-    membership the bootstrap never grants. Ordinary libpq options (e.g.
-    ``options=-c timezone=UTC`` in every test DSN) stay allowed.
+    membership the bootstrap never grants. The libpq LONG form
+    (``options=--role=...``, reviewer-verified honored by the server) is
+    rejected as well. Ordinary libpq options (e.g. ``options=-c
+    timezone=UTC`` in every test DSN) stay allowed.
     """
     try:
         query = parse_qsl(urlsplit(url).query, keep_blank_values=True)
@@ -476,7 +483,7 @@ def dsn_has_identity_override(url: str) -> bool:
     if any(key.lower() in ("user", "username") for key, _value in query):
         return True
     for key, value in query:
-        if key.lower() == "options" and re.search(r"(?:^|\s)-c\s*role\s*=", value.strip(), re.IGNORECASE):
+        if key.lower() == "options" and re.search(r"(?:^|\s)(?:-c\s*role|--role)\s*=", value.strip(), re.IGNORECASE):
             return True
     return False
 

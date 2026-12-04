@@ -962,3 +962,74 @@ def test_cancel_route_refuses_queued_job(exec_env, client, monkeypatch):
     # already-terminal cancel is a no-op answer
     r2 = oclient.post(f"/v1/execution/jobs/{job}/cancel", json={})
     assert r2.status_code == 200 and r2.json()["cancelled"] is False
+
+
+# --- REM-002 review M-7/M-8 (+ reviewer follow-ups): lock order + lease TTL ---
+
+
+def test_submit_paths_lock_stage_before_pointer():
+    """M-7 + reviewer follow-up: BOTH submit paths (manual levels submit and
+    the legacy auto-submit scanner) must take the stage row lock BEFORE the
+    participant pointer lock — the same order as the workspace fence. The
+    reviewer found the follow-up inversion (auto_submit locked pointer first)
+    recreated the deadline-rush AB-BA M-7 was filed against; this pins the
+    order so any future flip fails CI instead of deadlocking in production.
+    """
+    import ast as _ast
+    import pathlib as _pl
+
+    def _order(module_path: str, func_name: str) -> tuple[int, int]:
+        src = _pl.Path(module_path).read_text(encoding="utf-8")
+        tree = _ast.parse(src)
+        func = next(n for n in _ast.walk(tree) if isinstance(n, _ast.FunctionDef) and n.name == func_name)
+        stage_line = pointer_line = -1
+        for node in _ast.walk(func):
+            if (
+                isinstance(node, _ast.Constant)
+                and isinstance(node.value, str)
+                and "FROM app.stages" in node.value
+                and "FOR UPDATE" in node.value
+            ):
+                stage_line = max(stage_line, node.lineno)
+            if (
+                isinstance(node, _ast.Call)
+                and isinstance(node.func, _ast.Attribute)
+                and node.func.attr == "get_pointer_for_update"
+            ):
+                pointer_line = max(pointer_line, node.lineno)
+        assert stage_line > 0 and pointer_line > 0, f"{module_path}:{func_name} lost one of the locks"
+        return stage_line, pointer_line
+
+    stage, pointer = _order("app/routers/levels.py", "submit_level")
+    assert stage < pointer, (
+        f"levels.submit_level locks pointer (line {pointer}) before stage (line {stage}) — AB-BA vs the fence"
+    )
+    stage, pointer = _order("app/auto_submit.py", "_auto_submit_one")
+    assert stage < pointer, (
+        f"auto_submit._auto_submit_one locks pointer (line {pointer}) before stage (line {stage}) — AB-BA vs the fence"
+    )
+
+
+def test_lease_ttl_derives_from_wall_limit():
+    """M-8: the dispatch lease TTL must cover the ATTEMPT — max(base, 3*p95,
+    wall + base) — so a staff-configured 3600 s wall cannot have its attempt
+    recorded stale mid-run and requeued into the attempt ceiling."""
+    from datetime import UTC, datetime
+
+    from app.config import settings
+    from app.execution.control import _lease_ttl
+
+    now = datetime(2026, 12, 4, 12, 0, 0, tzinfo=UTC)
+    base = settings.execution_lease_ttl_s
+
+    ttl = _lease_ttl(now)
+    assert (ttl - now).total_seconds() == base
+
+    ttl = _lease_ttl(now, wall_limit_s=3600)
+    assert (ttl - now).total_seconds() == 3600 + base, "a 3600 s wall must outlive the attempt plus the base margin"
+
+    ttl = _lease_ttl(now, measured_p95_s=100.0)
+    assert (ttl - now).total_seconds() == max(base, 300)
+
+    ttl = _lease_ttl(now, measured_p95_s=100.0, wall_limit_s=60)
+    assert (ttl - now).total_seconds() == max(base, 300, 60 + base)

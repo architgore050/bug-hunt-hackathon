@@ -2,9 +2,11 @@
 
 Trust boundary (architecture 9.2, blind spot DAT-03):
 - REM-002 Wave 1: reachable only via ``app.db_gt.gt_session()`` — the
-  gt_reader role for the evaluator process, gt_author for the staff process
-  (no role can both read and author; the legacy over-privileged gt_admin is
-  frozen pending owner decision D-003).
+  gt_reader role for the evaluator process (SELECT-only on the four
+  evaluator tables), gt_author for the staff process (I/U on the five
+  authoring tables, no DELETE/TRUNCATE/CREATE — the evaluator's role can
+  never author and the authoring role can never delete; the legacy
+  over-privileged gt_admin is frozen pending owner decision D-003).
 - The app_api runtime role has no permission on this schema and is tested for it.
 - No value in this schema is ever returned by a participant-facing endpoint.
 """

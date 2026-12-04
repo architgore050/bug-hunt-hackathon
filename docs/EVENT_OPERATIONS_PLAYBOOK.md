@@ -199,9 +199,13 @@ walk this list top to bottom:
   Route reviewers to the queue; borderline matches arrive with priority 5 and
   auto-accepted confirmations with priority 7, so a flood of 5s means the
   matcher is finding near misses worth human eyes.
-- Databases. Both app and gt probes must read up. The participant API needs
-  the app database; evaluation needs the gt database; /health reports 503
-  degraded when the app database is down.
+- Databases. The participant API's /health reports 503 degraded when the app
+  database is down (database_app: down). The gt database is NOT probed from
+  the API processes post-split (REM-002): the participant /health carries the
+  marker `database_gt: "owned-by-evaluator"`, and the evaluator's own health
+  shows in the staff control room (GET /v1/admin/system/health) as the job
+  queue draining — a stuck queue (oldest queued age climbing, no dead
+  letters) is the evaluator/gt-side incident signal.
 - Participants estimate. This is the count of accounts in teams, not live
   presence; do not read it as "online now". Real attendance is a proctor
   count.
@@ -284,9 +288,10 @@ worker (`run_dev.sh` setup: it launches `evaluator_worker.py`; bare:
 `python evaluator_worker.py` from `backend/` with the worker env file;
 Compose: `docker compose restart worker`; systemd:
 `systemctl restart bughunt-worker`; the process recovers expired leases and
-resumes). Do NOT run `python worker.py`: the legacy combined entrypoint is
-identity-pinned to the retired gt_reader DSN shape and refuses to boot
-(REM-002 D-004). At-least-once
+resumes). Do NOT run `python worker.py`: the legacy combined entrypoint refuses the
+pre-split credentials (it is identity-pinned to the SAME evaluator_app +
+gt_reader pair as evaluator_worker.py, so the staff or pre-split env files
+make it exit nonzero; REM-002 D-004). At-least-once
 delivery plus idempotent handlers (award claim uniqueness, component checks)
 means a restart cannot double-score. If the worker cannot start, keep the
 round running: submissions still land with receipts; evaluation catches up.

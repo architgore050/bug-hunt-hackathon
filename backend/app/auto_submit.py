@@ -236,12 +236,14 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
         with app_session() as s:
             payload, artifact_meta, note = _auto_payload_for(s, member, user_id, level_no, challenge_version_id, cfg)
     with app_session() as s:
-        ptr = flow.get_pointer_for_update(s, user_id)
-        if ptr is None or int(ptr["level_no"]) != level_no or str(ptr["node"]) not in ("explain", "exec"):
-            return None  # already advanced elsewhere; idempotent no-op
-        st = flow.get_level_status(s, user_id, level_no)
-        if st in flow.DONE_STATUSES:
-            return None
+        # REM-002 review M-7 (reviewer follow-up): the STAGE row is locked
+        # BEFORE the participant pointer — the same stage -> pointer order as
+        # the manual submit path (routers/levels.py) and the workspace fence.
+        # The old pointer-first order here inverted against both and re-created
+        # the exact deadline-rush AB-BA M-7 was filed against: a participant's
+        # manual submit (stage -> pointer) racing this scan for the SAME
+        # participant deadlocked, PostgreSQL aborted the manual submit, and
+        # the participant got a 500.
         stage_state = (
             s.execute(
                 text("SELECT status, results_published_at FROM app.stages WHERE id = CAST(:s AS uuid) FOR UPDATE"),
@@ -250,6 +252,12 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
             .mappings()
             .first()
         )
+        ptr = flow.get_pointer_for_update(s, user_id)
+        if ptr is None or int(ptr["level_no"]) != level_no or str(ptr["node"]) not in ("explain", "exec"):
+            return None  # already advanced elsewhere; idempotent no-op
+        st = flow.get_level_status(s, user_id, level_no)
+        if st in flow.DONE_STATUSES:
+            return None
         if stage_state is None or stage_state["results_published_at"] is not None:
             # The publication marker, not the bare stage status, closes the
             # auto-submit window: a released-but-unpublished stage still owes
