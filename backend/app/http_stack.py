@@ -104,6 +104,30 @@ def _error_response(request_id: str, status: int, code: str, message: str) -> JS
     )
 
 
+def _apply_security_headers(response: JSONResponse) -> JSONResponse:
+    """REM-026 security-header baseline, shared by every response this
+    middleware emits -- including the early-shed 426/400/413 returns, which
+    previously returned before the post-call_next setdefault block and shipped
+    without the baseline the same logical failure gets on any other transport
+    (review F6). setdefault so a handler may still override (e.g. public cache
+    policy)."""
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Cache-Control", "private, no-store")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+    response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    # A restrictive default CSP; the SPA ships no inline scripts and loads
+    # only self-hosted assets, so 'self' is sufficient.  Handlers that need
+    # to relax this (none today) must do so explicitly.
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+        "font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
+    )
+    return response
+
+
 def _client_version_lt(candidate: str, minimum: str) -> bool:
     """Loose semver-ish comparison: True when ``candidate`` < ``minimum``.
 
@@ -128,7 +152,7 @@ def _client_version_lt(candidate: str, minimum: str) -> bool:
 
 
 def _route_body_limit(path: str, method: str) -> int:
-    """Route-aware request-body caps, mirroring the early Content-Length check.
+    """Route-aware request-body caps, shared by every size guard.
 
     The admin challenge-file route gets its own cap: the endpoint enforces
     512 KiB per file exactly, so the transport cap only adds headroom for
@@ -232,6 +256,10 @@ class BodyLimitMiddleware:
             if message["type"] == "http.request":
                 received += len(message.get("body") or b"")
                 if received > limit:
+                    # Defense-in-depth: unreachable in the wired stack (see
+                    # the class docstring) -- kept so this class stays a
+                    # complete standalone guard for any future stack where
+                    # nothing outer counts bodies.
                     raise _BodyTooLarge()
             return message
 
@@ -302,11 +330,13 @@ def configure_http_stack(app: FastAPI) -> None:
         if mv and request.url.path.startswith("/v1"):
             cv = request.headers.get(settings.client_version_header, "")
             if not cv or _client_version_lt(cv, mv):
-                return _error_response(
-                    request_id,
-                    426,
-                    "CLIENT_VERSION_UNSUPPORTED",
-                    "Your app version is no longer supported. Please refresh.",
+                return _apply_security_headers(
+                    _error_response(
+                        request_id,
+                        426,
+                        "CLIENT_VERSION_UNSUPPORTED",
+                        "Your app version is no longer supported. Please refresh.",
+                    )
                 )
 
         # REM-002 review M-20: the request-body cap is enforced by exactly ONE
@@ -318,23 +348,10 @@ def configure_http_stack(app: FastAPI) -> None:
 
         response = await call_next(request)
         response.headers["X-Request-Id"] = request_id
-        # Security response headers (REM-026): a complete baseline set rather
-        # than the previous partial two.  These are setdefault so a handler may
-        # still override (e.g. public cache policy).
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("Referrer-Policy", "no-referrer")
-        response.headers.setdefault("Cache-Control", "private, no-store")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
-        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-        # A restrictive default CSP; the SPA ships no inline scripts and loads
-        # only self-hosted assets, so 'self' is sufficient.  Handlers that need
-        # to relax this (none today) must do so explicitly.
-        response.headers.setdefault(
-            "Content-Security-Policy",
-            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
-            "font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'",
-        )
+        # Security response headers (REM-026): a complete baseline set; the
+        # same helper also covers the early-shed returns above so the header
+        # set cannot drift between response paths.
+        response = _apply_security_headers(response)
         # Public, cacheable surfaces: the static public event/rules reads and the
         # lightweight liveness probe. The staff-only ?detail=full health response
         # carries job counts and lease owners, so it must stay private and

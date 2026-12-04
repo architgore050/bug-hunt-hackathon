@@ -149,16 +149,19 @@ Re-run the role tests against PRODUCTION after any database grant change — `sc
 
 ## 6. CI wiring
 
-See `CI_CD_PIPELINE.md`. The committed workflow's logical jobs: secret scan, backend quality, eight backend test shards, the backend coverage gate, process isolation (no DB, plus the compose manifest assertion), backend e2e on the split stack, frontend quality (both builds + participant artifact scan), option-b tests, challenge parity and source hygiene. Contract:
+See `CI_CD_PIPELINE.md`. The committed workflow has twelve logical jobs: secret scan, backend quality, the matrix guard, eight backend test shards, the backend coverage gate, process isolation, backend e2e on the split stack, frontend quality, option-b tests, challenge parity, source hygiene and container smoke. Contract:
 
 - `secret-scan`: gitleaks over the full pull-request commit range.
 - `backend-quality`: Ruff lint/format, Bandit and pip-audit.
-- `backend-test-shards`: eight pytest runners, each with its own PostgreSQL 17 service container and migrations; a REM-081 guard step fails the check when any `backend/tests/test_*.py` file is not referenced by the workflow.
-- `backend-tests`: combines the eight shard coverage artifacts and enforces the 80% combined branch and statement gate; this keeps the original backend tests check name.
+- `backend-test-matrix-guard`: fails in seconds when the shard matrix and `backend/tests` disagree in either direction (a file no shard runs, or a shard entry with no matching file). Required check in its own right.
+- `backend-test-shards`: eight pytest runners, each with its own PostgreSQL 17 service container and migrations (conftest is service-compatible: it calls `dev_db.sh`/`migrate.sh`, which need `psql` on PATH and `PGPORT=5433`); a REM-081 guard step fails the check when any `backend/tests/test_*.py` file is not referenced by the workflow.
+- `backend-tests`: combines the eight shard coverage artifacts and enforces the 80% combined branch and statement gate (4 points below the 84% combined total measured locally with `--cov=app --cov-branch`); this keeps the original backend tests check name.
 - `process-isolation`: test_process_isolation.py (+ the Wave 5 adversarial file) with NO database, then `scripts/check_no_evaluator_split.sh --compose-check` (retired-acknowledgment guard + compose/Dockerfile structural assertions).
-- `backend-e2e`: seeded PostgreSQL 17 and the THREE-process split stack (participant :8100 / staff :8101 / evaluator), then the journey with `--staff-base`.
+- `backend-e2e`: seeded PostgreSQL 17 and the THREE-process split stack (participant :8100 / staff :8101 / evaluator), then the journeys with `--staff-base`.
 - `frontend-quality`: npm audit, lint, rendering tests, both production builds and the participant artifact scan on Node 22.
-- `option-b-tests` / `challenge-parity` / `source-hygiene`: challenge-content and hygiene gates.
+- `option-b-tests` / `challenge-parity`: challenge-content gates.
+- `source-hygiene`: frontend em-dash and platform placeholder gates.
+- `container-smoke`: compose build + `up --wait` on dev-placeholder secrets, then `/health` (`database_app: up`) and a structured 401 login probe through the `app_api` role.
 - Check the exact pull-request head commit on GitHub; the successful upstream `main` run is not evidence that this branch passes. Record the branch's successful run as readiness evidence only after it completes (OPS-02: never let the live event be the first full run).
 
 ## 7. Pre-event test gate list
