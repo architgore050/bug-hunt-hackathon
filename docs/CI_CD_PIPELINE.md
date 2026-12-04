@@ -13,7 +13,7 @@ Deployment reality (verified from the repository only):
 
 Triggers:
 
-- `push` to `main` only.
+- `push` to `main` and `sidequests-wip`.
 - `pull_request` to `main` only.
 - `contents: read` permission.
 - Concurrency group per workflow and ref; `cancel-in-progress` is true for pull requests only.
@@ -46,7 +46,7 @@ This job keeps the original `Backend tests (pytest + coverage)` check name so br
 
 ### Job 5: process-isolation (REM-002, no database)
 
-Runs `python -m pytest tests/test_process_isolation.py` (plus the Wave 5 adversarial file wired since Wave 5) with NO postgres service: the structural participant/GT process-isolation tests (fail-closed startup in subprocesses, import graph, route inventories, allowlists, compose/systemd manifest assertions) need no database. The job also runs `bash scripts/check_no_evaluator_split.sh --compose-check` — the retired-acknowledgment grep guard plus YAML/Dockerfile structural assertions of the split stack (api = participant app with no GT env; staff-api with no published port; worker = evaluator_worker.py on evaluator_app+gt_reader).
+Runs `python -m pytest tests/test_process_isolation.py` (plus the Wave 5 adversarial file wired since Wave 5) with NO postgres service: the structural participant/GT process-isolation tests (fail-closed startup in subprocesses, import graph, route inventories, allowlists, compose/systemd manifest assertions) need no database. The job also runs `bash scripts/check_no_evaluator_split.sh --compose-check` — the retired-acknowledgment grep guard plus YAML/Dockerfile structural assertions of the split stack (api = participant app with no GT env; staff-api with no published port; worker = evaluator_worker.py on evaluator_app+gt_reader) — and `python3 ../scripts/verify_split.py --no-write` (the deploy-time readiness evidence tool in check-only mode; the certifying run with zero FAIL / zero SKIP must come from the deployment environment).
 
 ### Job 6: backend-e2e (split stack)
 
@@ -56,7 +56,7 @@ PostgreSQL 17 service on port 5433, the shared `scripts/ci_bootstrap_db.sh` for 
 
 ### Job 7: frontend-quality
 
-Node 22: `npm ci`, `npm audit --audit-level=high`, `npm run lint`, `npm test` and `npm run build` in `frontend/` — the build produces BOTH REM-002 artifacts (`dist/participant` from `index.html` and `dist/staff` from `admin.html`), then `scripts/check_participant_bundle.sh` greps the emitted participant bytes for staff markers (admin/review pages, AdminShell, GT-authoring strings, `/v1/admin`, `/v1/review`, staff entry references, source maps) and fails on any hit.
+Node 22: `npm ci`, `npm audit --audit-level=high`, `npm run lint`, `npm test` and `npm run build` in `frontend/` — the build produces BOTH REM-002 artifacts (`dist/participant` from `index.html` and `dist/staff` from `admin.html`), then `scripts/check_participant_bundle.sh` greps the emitted participant bytes for staff markers (admin/review pages, AdminShell, GT-authoring strings, `/v1/admin`, `/v1/review`, staff entry references, source maps) and fails on any hit. The job then installs the backend Python requirements next to the build and runs `python3 scripts/check_staff_graph_routes.py` (REM-002 comprehensive review H-3): the scanner imports the REAL staff app and asserts every `/v1/` path literal in the BUILT staff artifact is a route the staff app actually serves, so a staff page calling a participant-only or non-existent endpoint fails CI instead of 404ing at runtime.
 
 ### Job 8: option-b-tests / Job 9: challenge-parity
 

@@ -24,7 +24,7 @@ honestly.
 | `challenge-app-option-b/` | "Marina", the clean nginx + FastAPI + SQLite source with the same frontend; its `PARTICIPANT_FILES.json` drives seeding and no defects or flags are planted yet |
 | `docs/` | The full documentation set (27+ documents, see below) |
 | `scripts/` | Dev bootstrap, migrations, seed reset, E2E journey, load test |
-| `.github/workflows/` | CI: required checks (secret scan, backend quality, PostgreSQL-backed tests, backend E2E, frontend quality, source hygiene) plus an advisory CodeQL scan that is feedback only and never blocks a merge |
+| `.github/workflows/` | CI: required checks (secret scan, backend quality, eight PostgreSQL-backed test shards + coverage gate, process isolation, backend E2E on the split stack, frontend quality incl. both artifact scans, option-b tests, challenge parity, source hygiene) plus an advisory CodeQL scan that is feedback only and never blocks a merge |
 | `.opencode/skills/` | Project-local OpenCode skills: eight-lens code review suite and `be-ambitious` |
 
 ## Quick start (D0 local profile)

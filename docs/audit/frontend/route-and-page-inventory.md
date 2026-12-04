@@ -10,8 +10,9 @@
 > `App.tsx` below are the 2026-12-01 pre-split snapshot. The emitted
 > participant artifact is scanned in CI (`scripts/check_participant_bundle.sh`)
 > for any staff marker; the committed backend route inventories live in
-> `backend/tests/test_process_isolation.py` (participant 76 / staff 108
-> signatures after the 2026-12-05 main merge of the admin console). Pre-split
+> `backend/tests/test_process_isolation.py` (participant 76 / staff 109
+> signatures after the 2026-12-05 main merge of the admin console and the
+> announcements dual-mount). Pre-split
 > known issues (dead `/app/workspace` CTA, the
 > `Participants.tsx` twin-page confusion) were carried into the split artifacts
 > unchanged unless noted here later.
@@ -89,7 +90,7 @@ Round: 2026-12-01 (amended 2026-12-03: GroundTruth pages deleted on main, see th
 | `/admin/ground-truth-bugs`, `/admin/ground-truth-flags` | `pages/admin/GroundTruthBugs.tsx`, `pages/admin/GroundTruthFlags.tsx` (STAFF artifact, REM-002 Wave 4 routing: routed and nav'd only in `StaffApp.tsx` / `AdminShell.tsx`) | platform (staff) | `admin_gt` authoring API (`POST /v1/admin/challenges/{id}/ground-truth/bugs|flags`, step-up gated) | partial (deliberate backend-first surface). Lineage: deleted on main 2026-12-03 (round 3, nit 10) as unrouted orphans, re-added by PR #104 as Challenge Tools tabs (`ChallengesTabs.tsx`), and restored as dedicated staff-only routes by the REM-002 split — the merged tree carries both surfaces; the standalone staff-only routes are the live one |
 | (page removed) | `pages/admin/ParticipantsTeams.tsx` | n/a | none | **deleted** (AUD-003, fixed in the 2026-12-04 remediation): the local-store placeholder was removed and `/admin/participants` routes the real roster page, see the note below |
 
-Note on `/admin/participants`: fixed in the 2026-12-04 remediation (AUD-003). `App.tsx:164` binds `path="participants"` to `AdminParticipants` (`pages/admin/Participants.tsx`, imported at `App.tsx:30`), the fully real roster page (staff/participant registration, moves, removals, password resets against `/v1/admin/events/{id}/participants*` and `/v1/auth/register`). Post-split the binding lives in `StaffApp.tsx` (`path="participants"` inside the `AdminShell` route, guarded by `RequireRole(['organizer','admin'], loginPath='/admin/login')`). The local-store placeholder `pages/admin/ParticipantsTeams.tsx` is deleted (grep across `frontend/src` finds no reference), so the sidebar link "Participants" (`admin/AdminShell.tsx:25`) opens the working tool. (The legacy `chrome.tsx:132` NAV entry pointing at the same URL never mounts, since `ConsoleShell area="/admin"` is not used by any route in `App.tsx`.)
+Note on `/admin/participants`: fixed in the 2026-12-04 remediation (AUD-003). `App.tsx:164` binds `path="participants"` to `AdminParticipants` (`pages/admin/Participants.tsx`, imported at `App.tsx:30`), the fully real roster page (staff/participant registration, moves, removals, password resets against `/v1/admin/events/{id}/participants*` and `/v1/auth/register`). Post-split the binding lives in `StaffApp.tsx` (`path="participants"` inside the `AdminShell` route, guarded by `RequireRole(['organizer','admin'], loginPath='/admin/login')`). The local-store placeholder `pages/admin/ParticipantsTeams.tsx` is deleted (grep across `frontend/src` finds no reference), so the sidebar link "Participants" (`admin/AdminShell.tsx:26`) opens the working tool. (The legacy `chrome.tsx:132` NAV entry pointing at the same URL never mounts, since `ConsoleShell area="/admin"` is not used by any route in the merged `StaffApp.tsx`.)
 
 ## API path → backend route verification (all confirmed present)
 
