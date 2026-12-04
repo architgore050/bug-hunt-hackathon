@@ -13,17 +13,40 @@ FROM python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_DEFAULT_TIMEOUT=120 \
+    PIP_RETRIES=10
 
 # postgresql-client provides psql for scripts/migrate.sh and the db bootstrap.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends postgresql-client \
-    && rm -rf /var/lib/apt/lists/*
+# Retries added for flaky networks.
+RUN set -eux; \
+    n=0; \
+    until [ "$n" -ge 8 ]; do \
+      apt-get update -o Acquire::Retries=8 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60 && break; \
+      n=$((n+1)); \
+      echo "apt-get update failed, retrying ($n/8)..." >&2; \
+      sleep 10; \
+    done; \
+    n=0; \
+    until [ "$n" -ge 8 ]; do \
+      apt-get install -y --no-install-recommends -o Acquire::Retries=8 -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60 postgresql-client && break; \
+      n=$((n+1)); \
+      echo "apt-get install failed, retrying ($n/8)..." >&2; \
+      sleep 10; \
+    done; \
+    rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
 COPY backend/requirements.txt backend/requirements-dev.txt /app/backend/
-RUN pip install --no-cache-dir -r backend/requirements.txt
+RUN set -eux; \
+    n=0; \
+    until [ "$n" -ge 8 ]; do \
+      pip install --no-cache-dir --retries 10 --timeout 120 --default-timeout 120 -r backend/requirements.txt && break; \
+      n=$((n+1)); \
+      echo "pip install failed, retrying ($n/8)..." >&2; \
+      sleep 15; \
+    done
 
 COPY backend /app/backend
 COPY scripts /app/scripts
