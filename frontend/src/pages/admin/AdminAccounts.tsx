@@ -20,13 +20,13 @@ export default function AdminAccounts() {
 
   function issueReset(acct: AdminAccount) {
     // Sample-directory reset (REM-002 review H-3 follow-up): this page runs
-    // on the local seed store (src/admin/store.tsx — "sample local directory;
+    // on the local seed store (src/admin/store.tsx, "sample local directory;
     // real credentials live in the platform backend"), and the platform has
     // no self-service reset endpoint by design (backend app/routers/auth.py:
     // "Self-service password-reset routes are disabled"). The old call to
     // /v1/auth/password/reset-request could only ever 404 on every origin,
     // so the button always showed the failure toast. Simulate the reset
-    // locally — flag the account and show a clearly-labeled demo token. The
+    // locally: flag the account and show a clearly-labeled demo token. The
     // REAL operator flow stays the step-up-protected
     // POST /v1/admin/users/{id}/password-reset on the staff API.
     setResetFor(acct)

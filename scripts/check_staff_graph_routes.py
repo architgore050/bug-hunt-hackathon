@@ -73,8 +73,18 @@ def staff_served_paths() -> set[str]:
     assert.
     """
     sys.path.insert(0, str(BACKEND))
-    from app.config import iter_route_signatures
-    from app.staff_app import create_staff_app
+    try:
+        from app.config import iter_route_signatures
+        from app.staff_app import create_staff_app
+    except ModuleNotFoundError as exc:
+        # Engines are lazy and no database is needed, but the IMPORT chain
+        # needs the backend Python dependencies (the CI frontend-quality job
+        # installs them next to the frontend build for exactly this scan).
+        raise SystemExit(
+            "the staff-graph route scan imports the REAL staff app, so it needs the "
+            "backend Python dependencies on this interpreter "
+            f"(missing: {exc.name}). Install them with `pip install -r backend/requirements.txt`."
+        ) from exc
 
     return {_normalize(path) for _method, path in iter_route_signatures(create_staff_app())}
 

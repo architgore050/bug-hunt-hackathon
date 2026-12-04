@@ -52,7 +52,7 @@ export default function AdminChallenges() {
     enabled: !!eventId,
   })
   // REM-002 review H-3: the pre-split page fetched the PARTICIPANT
-  // /v1/assignments view on the combined origin — under the process split
+  // /v1/assignments view on the combined origin; under the process split
   // that route is participant-only and 404'd here. The staff view answers
   // the organizer's question per selected event (the staff-only
   // GET /v1/admin/events/{id}/assignment).

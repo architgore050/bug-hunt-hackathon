@@ -479,6 +479,18 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0 (actions/setup-node)
         with:
           node-version: '22'
+      # REM-002 review H-3: the staff-graph route scan imports the REAL staff
+      # app (app.staff_app) to compare the built artifact's /v1/ path literals
+      # against the served route table, so this job needs the backend Python
+      # dependencies too (same pinned setup-python + pip cache pattern as the
+      # backend jobs; engine creation is lazy, no database needed).
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0 (actions/setup-python)
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Install backend dependencies (staff-graph route scan)
+        run: pip install -r backend/requirements.txt
       - name: Install frontend dependencies
         run: npm ci
         working-directory: frontend
