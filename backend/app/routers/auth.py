@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .. import security
 from ..audit import audit_write
+from ..config import is_production as config_is_production
 from ..config import settings
 from ..db import app_session, uuid7
 from ..deps import (
@@ -46,7 +47,9 @@ def _set_refresh_cookie(response: Response, raw_token: str) -> None:
         value=raw_token,
         max_age=settings.refresh_token_ttl_s,
         httponly=True,
-        secure=settings.environment == "production",
+        # REM-002 review M-12: normalized production check — a capitalized
+        # ENVIRONMENT must not silently send the refresh cookie unsecured.
+        secure=config_is_production(),
         samesite="strict",
         path="/v1/auth/refresh",  # scoped to the refresh route only (spec 6.1)
         domain=settings.cookie_domain or None,
@@ -246,7 +249,18 @@ class RegisterIn(BaseModel):
     password: str = Field(min_length=12, max_length=200)
 
 
-@router.post("/auth/register", status_code=201)
+# PR final R3 (reviewer 2 F-2): staff registration is admin-only
+# (require_admin + step_up) — a privileged account-creation route must not
+# ride the shared auth router onto the PUBLIC participant app. It now lives
+# on this staff-only router, mounted exclusively by app.staff_app; the
+# participant surface keeps the shared login/logout/refresh/step-up families
+# (also mounted staff-side so staff log in on their own origin). The exact
+# route tuple is pinned forbidden on the participant app by
+# config.FORBIDDEN_PARTICIPANT_ROUTES.
+staff_router = APIRouter(tags=["auth"])
+
+
+@staff_router.post("/auth/register", status_code=201)
 def register(
     body: RegisterIn,
     request: Request,

@@ -1,5 +1,5 @@
 [Unit]
-Description=Bug Hunt CTF API (uvicorn)
+Description=Bug Hunt CTF participant API (uvicorn app.participant_app:app)
 Documentation=file:///opt/bughunt/docs/DEPLOYMENT_RUNBOOK.md
 After=network-online.target
 Wants=network-online.target
@@ -9,8 +9,17 @@ Type=simple
 User=bughunt
 Group=bughunt
 WorkingDirectory=/opt/bughunt/backend
+# REM-002 Wave 4: the participant app only. /etc/bughunt/bughunt.env is the
+# REDUCED participant env file: DATABASE_URL_APP (app_api), JWT_SECRET,
+# ENVIRONMENT, PROFILE, FRONTEND_ORIGIN — nothing else. The app fails closed
+# at startup if any GT-flavored variable (a GT DSN, an admin DSN, the retired
+# pre-split acknowledgment, any *_GT_* name) is present, so a stale shared env
+# file with the old combined-app contents makes this unit exit nonzero instead
+# of booting pre-split. Staff env belongs in bughunt-staff.env
+# (bughunt-staff-api.service); evaluator env in bughunt-worker.env
+# (bughunt-worker.service).
 EnvironmentFile=/etc/bughunt/bughunt.env
-ExecStart=/opt/bughunt/backend/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8100
+ExecStart=/opt/bughunt/backend/.venv/bin/python -m uvicorn app.participant_app:app --host 127.0.0.1 --port 8100
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=60

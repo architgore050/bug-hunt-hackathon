@@ -28,7 +28,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from .config import settings
+from .config import is_production, settings
 
 # REM-072: Argon2 resource bounds come from settings so operators can size the
 # hash/verify cost for the deployment instead of hardcoded defaults. The
@@ -303,7 +303,7 @@ def create_access_token(
 ) -> tuple[str, datetime]:
     # REM-025: fail closed: a production deployment must never sign tokens with
     # the well-known development secret that ships in config.py defaults.
-    if settings.environment == "production" and settings.jwt_secret == "dev-only-insecure-secret-replace-me":
+    if is_production() and settings.jwt_secret == "dev-only-insecure-secret-replace-me":
         raise RuntimeError("refusing to issue access tokens: jwt_secret is the development default in production")
     now = datetime.now(UTC)
     exp = now + timedelta(seconds=settings.access_token_ttl_s)

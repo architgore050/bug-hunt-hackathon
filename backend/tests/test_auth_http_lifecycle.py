@@ -11,14 +11,14 @@ from http.cookies import SimpleCookie
 
 import pytest
 from app import security
-from app.config import settings
+from app.config import cors_origins, settings
 from app.db import app_session
 from app.routers import auth as auth_router
 from conftest import STAFF_PW
 from sqlalchemy import text
 
 REFRESH_COOKIE = "bhctf_refresh"
-CSRF_HEADERS = {"Origin": settings.frontend_origin, "X-BHCTF-Client": "web"}
+CSRF_HEADERS = {"Origin": cors_origins()[0], "X-BHCTF-Client": "web"}
 NEW_PASSWORD = "New-Password-For-Coverage-123!"
 
 

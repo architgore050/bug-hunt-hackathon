@@ -27,12 +27,17 @@ from __future__ import annotations
 
 import psycopg
 import pytest
-from conftest import ADMIN_URL, APP_URL, GT_URL
+from conftest import ADMIN_URL, APP_URL, GT_URL, PGPORT, TEST_DB
 
 # Same DSNs as conftest (PGPORT-aware), in plain libpq form for psycopg.
 APP_DSN = APP_URL.replace("+psycopg", "")
 GT_DSN = GT_URL.replace("+psycopg", "")
 ADMIN_DSN = ADMIN_URL.replace("+psycopg", "")
+# REM-002 Wave 3: conftest's GT_URL is the gt_author authoring identity now,
+# but the truncate-guard probe below is explicitly about the FROZEN legacy
+# gt_admin role (it still holds the TRUNCATE grant for scheduler-family
+# compatibility until the Wave 5 revocation), so it connects as gt_admin.
+GT_ADMIN_DSN = f"postgresql://gt_admin:gt_admin_dev@127.0.0.1:{PGPORT}/{TEST_DB}"
 
 APP_API_DML = ("SELECT", "INSERT", "UPDATE", "DELETE")
 
@@ -143,7 +148,7 @@ def test_truncate_guard_blocks_privileged_non_superuser_roles(_test_db):
     """0023: gt_admin still holds the TRUNCATE grant (kept for scheduler-family
     compatibility), but the statement-level trigger rejects the statement - and
     the bypass parameter is superuser-only, so the role cannot escape it."""
-    with psycopg.connect(GT_DSN) as conn, conn.cursor() as cur:
+    with psycopg.connect(GT_ADMIN_DSN) as conn, conn.cursor() as cur:
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             cur.execute("SET session_replication_role = replica")
         conn.rollback()  # the failed SET aborted the transaction

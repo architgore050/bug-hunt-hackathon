@@ -1,7 +1,11 @@
-# Bug Hunt CTF backend image (API + worker share this image; the compose
-# services override this ENTRYPOINT to select their process, because a compose
-# `command` would only be appended to it). Pinned multi-arch digest, never
-# "latest".
+# Bug Hunt CTF backend image (participant API, staff API and evaluator worker
+# share this image; the compose services and systemd units override this
+# ENTRYPOINT to select their process, because a compose `command` would only
+# be appended to it). The default process is the PARTICIPANT app
+# (REM-002 Wave 4): it runs GT-free — the participant app fails closed at
+# startup if any GT-flavored environment variable is set — so the image's
+# out-of-the-box process is the least-privileged one. Pinned multi-arch
+# digest, never "latest".
 # Runtime verification: the image has NOT been built in this environment; the
 # Dockerfile is validated by `docker compose config` and a lint self-check only.
 FROM python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
@@ -31,5 +35,12 @@ RUN useradd --create-home --uid 10001 appuser \
 USER appuser
 
 WORKDIR /app/backend
+# EXPOSE documents/publishes ONLY the participant port (docker run -P must not
+# accidentally publish the staff API). The staff API listens on 8101 inside its
+# container on the internal compose network — deliberately NOT exposed here.
 EXPOSE 8100
-ENTRYPOINT ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8100"]
+# Default process = the participant app (GT-free by construction; see header).
+# Non-default processes override the entrypoint: staff API (uvicorn
+# app.staff_app:app --port 8101) and evaluator (python evaluator_worker.py) —
+# see docker-compose.yml and deploy/systemd/.
+ENTRYPOINT ["python", "-m", "uvicorn", "app.participant_app:app", "--host", "0.0.0.0", "--port", "8100"]

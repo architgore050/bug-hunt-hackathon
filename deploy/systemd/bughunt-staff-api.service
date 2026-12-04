@@ -1,0 +1,35 @@
+[Unit]
+Description=Bug Hunt CTF staff/admin API (uvicorn app.staff_app:app)
+Documentation=file:///opt/bughunt/docs/DEPLOYMENT_RUNBOOK.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bughunt
+Group=bughunt
+WorkingDirectory=/opt/bughunt/backend
+# REM-002 Wave 4: the staff/admin API is a SEPARATELY SUPERVISED service
+# (never mounted inside the participant API). /etc/bughunt/bughunt-staff.env
+# holds its own credential pair: DATABASE_URL_APP (admin_api) +
+# DATABASE_URL_GT (gt_author) + JWT_SECRET + ENVIRONMENT + PROFILE +
+# FRONTEND_ORIGIN (the ADMIN origin, not the participant origin).
+# Loopback binding: the admin-origin gateway (Cloudflare Access tunnel /
+# reverse proxy, owner decision D-001) is the only intended route in. The
+# same-VM loopback reachability from the participant process is a recorded
+# residual risk (DECISIONS D-003: firewall/namespace hardening or explicit
+# acceptance).
+EnvironmentFile=/etc/bughunt/bughunt-staff.env
+ExecStart=/opt/bughunt/backend/.venv/bin/python -m uvicorn app.staff_app:app --host 127.0.0.1 --port 8101
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=60
+# Hardening (identical directives to bughunt-api.service).
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/bughunt/data
+
+[Install]
+WantedBy=multi-user.target
