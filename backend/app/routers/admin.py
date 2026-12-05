@@ -1432,6 +1432,22 @@ def _build_import_preview(
             )
         }
 
+    # Emails already attached to a team in THIS event (already members).
+    existing_member_emails: set[str] = set()
+    if emails:
+        existing_member_emails = {
+            row[0]
+            for row in s.execute(
+                text(
+                    "SELECT lower(u.email) FROM app.users u "
+                    "JOIN app.team_members tm ON tm.user_id = u.id "
+                    "JOIN app.teams t ON t.id = tm.team_id "
+                    "WHERE t.event_id = CAST(:e AS uuid) AND lower(u.email) = ANY(:emails)"
+                ),
+                {"e": event_id, "emails": emails},
+            )
+        }
+
     existing_teams: set[str] = {
         row[0]
         for row in s.execute(
@@ -1466,6 +1482,9 @@ def _build_import_preview(
     }
 
     new_accounts = sum(1 for e in emails if e not in existing_emails)
+    # Rows that add a DISTINCT user to this event (new account, or an existing
+    # account not already a member here). Already-members add nobody.
+    new_to_event = sum(1 for e in emails if e not in existing_member_emails)
     unknown_teams = [t for t in team_names if t not in existing_teams]
     teams_to_create = unknown_teams if create_teams else []
 
@@ -1488,7 +1507,7 @@ def _build_import_preview(
             }
         )
 
-    projected_participants = int(current_participants) + new_accounts
+    projected_participants = int(current_participants) + new_to_event
     projected_teams = int(current_teams) + len(teams_to_create)
 
     capacity_ok = (
@@ -1685,6 +1704,17 @@ async def commit_participant_import(
                 {"e": event_id},
             ).scalar_one()
         )
+        # Distinct user_ids already attached to a team in this event.
+        event_user_ids = {
+            str(row[0])
+            for row in s.execute(
+                text(
+                    "SELECT tm.user_id FROM app.team_members tm "
+                    "JOIN app.teams t ON t.id = tm.team_id WHERE t.event_id = CAST(:e AS uuid)"
+                ),
+                {"e": event_id},
+            )
+        }
 
         row_results = []
         accepted = 0
@@ -1731,12 +1761,6 @@ async def commit_participant_import(
                         "reg": str(uuid7())[:8],
                     },
                 )
-                running_participants += 1
-                if running_participants > max_participants:
-                    raise ApiError(
-                        "VALIDATION_ERROR",
-                        details={"capacity": f"Participant cap ({max_participants}) reached."},
-                    )
             else:
                 user_id = str(existing["id"])
                 if existing["role"] != "participant":
@@ -1746,20 +1770,36 @@ async def commit_participant_import(
                     )
                 status = "reused"
 
-            s.execute(
+            # Capacity: this row adds a distinct user to the event only if that
+            # user is not already a member here (existing accounts included).
+            if user_id not in event_user_ids:
+                if running_participants + 1 > max_participants:
+                    raise ApiError(
+                        "VALIDATION_ERROR",
+                        details={"capacity": f"Participant cap ({max_participants}) reached."},
+                    )
+                running_participants += 1
+                event_user_ids.add(user_id)
+
+            inserted = s.execute(
                 text(
                     "INSERT INTO app.team_members (id, team_id, user_id) "
-                    "VALUES (CAST(:id AS uuid), CAST(:t AS uuid), CAST(:u AS uuid))"
+                    "VALUES (CAST(:id AS uuid), CAST(:t AS uuid), CAST(:u AS uuid)) "
+                    "ON CONFLICT (team_id, user_id) DO NOTHING"
                 ),
                 {"id": str(uuid7()), "t": team_id, "u": user_id},
-            )
-            accepted += 1
-            row_results.append({"row": r.row_number, "status": status, "error_code": None})
+            ).rowcount
+            if inserted:
+                accepted += 1
+                row_results.append({"row": r.row_number, "status": status, "error_code": None})
+            else:
+                row_results.append({"row": r.row_number, "status": "already_member", "error_code": None})
 
+        skipped = sum(1 for x in row_results if x["status"] == "already_member")
         result = {
             "total_rows": len(parsed.rows),
             "accepted_rows": accepted,
-            "skipped_rows": 0,
+            "skipped_rows": skipped,
             "created_teams": created_teams,
             "rows": row_results,
         }
@@ -1782,13 +1822,15 @@ async def commit_participant_import(
                     "f": filename,
                     "tr": len(parsed.rows),
                     "ar": accepted,
-                    "sr": 0,
+                    "sr": skipped,
                     "ct": created_teams,
                     "res": json.dumps(result),
                 },
             )
         except IntegrityError:
-            # A concurrent identical commit won the race; return its result.
+            # A concurrent identical commit won the race; the transaction is
+            # aborted, so roll back before re-querying the stored result.
+            s.rollback()
             prior = (
                 s.execute(
                     text(

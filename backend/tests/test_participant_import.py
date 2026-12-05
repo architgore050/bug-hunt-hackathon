@@ -217,3 +217,36 @@ def test_commit_enforces_participant_cap(client: TestClient, staff_identity_app_
             {"e": event_id},
         ).scalar_one()
     assert count == 0
+
+
+def test_commit_counts_existing_accounts_toward_cap(client: TestClient, staff_identity_app_session):
+    # Existing tenant accounts that are not yet members of THIS event still
+    # consume event capacity (the cap counts distinct event members).
+    admin = _staff(client, "admin@example.com", step_up=True)
+    event_id = _event(admin, max_participants=1)
+    _team(admin, event_id, "Team A")
+    one = "email,name,team_name\np1.team1@example.com, P1 ,Team A\n"
+    r = _upload(admin, event_id, one, create_teams=False, commit=True)
+    assert r.status_code == 201, r.text
+    # A second existing account would exceed the cap of 1 -> rejected.
+    two = "email,name,team_name\np2.team1@example.com, P2 ,Team A\n"
+    r2 = _upload(admin, event_id, two, create_teams=False, commit=True)
+    assert r2.status_code == 422, r2.text
+
+
+def test_commit_overlapping_roster_is_clean_not_500(client: TestClient, staff_identity_app_session):
+    # A different file (new hash) that re-lists an existing member must not 500;
+    # the duplicate membership is skipped and reported.
+    admin = _staff(client, "admin@example.com", step_up=True)
+    event_id = _event(admin)
+    _team(admin, event_id, "Team A")
+    first = "email,name,team_name\na@x.com,Alice,Team A\n"
+    assert _upload(admin, event_id, first, create_teams=False, commit=True).status_code == 201
+    second = "email,name,team_name\na@x.com,Alice,Team A\nc@x.com,Carol,Team A\n"
+    r = _upload(admin, event_id, second, create_teams=False, commit=True)
+    assert r.status_code == 201, r.text
+    result = r.json()["result"]
+    assert result["accepted_rows"] == 1
+    assert result["skipped_rows"] == 1
+    statuses = {row["status"] for row in result["rows"]}
+    assert "already_member" in statuses

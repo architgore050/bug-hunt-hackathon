@@ -126,18 +126,21 @@ def parse_csv(
     idx = {h: headers.index(h) for h in headers}
     seen_emails: set[str] = set()
     rows: list[ImportRow] = []
+    data_count = 0
 
     for row_number, raw in enumerate(reader, start=1):
-        if row_number > max_rows:
+        # Skip fully blank lines (common trailing newline in exports) BEFORE
+        # applying the row limit, so a trailing blank line never trips it.
+        if not raw or all((c or "").strip() == "" for c in raw):
+            continue
+        data_count += 1
+        if data_count > max_rows:
             return ParseResult(
                 headers=headers,
                 rows=rows,
                 fatal_error="TOO_MANY_ROWS",
                 fatal_detail=f"The file exceeds the {max_rows}-row limit.",
             )
-        # Skip fully blank lines (common trailing newline in exports).
-        if not raw or all((c or "").strip() == "" for c in raw):
-            continue
 
         def cell(row: list[str], name: str) -> str:
             i = idx.get(name)
