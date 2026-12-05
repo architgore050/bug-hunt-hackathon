@@ -1,6 +1,12 @@
 {
   "generated_by": "scripts/build_marina_challenge.py",
   "files": [
+    ".devcontainer/Dockerfile",
+    ".devcontainer/devcontainer.json",
+    ".devcontainer/post-create.sh",
+    ".devcontainer/setup-aider-key.sh",
+    ".devcontainer/start-aider.sh",
+    "CODESPACE.md",
     "README.md",
     "agent/AGENT_RULES.md",
     "agent/DRAFT_NOTES.md",

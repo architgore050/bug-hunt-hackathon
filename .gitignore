@@ -43,6 +43,13 @@ challenge-app-option-b/*.log
 challenge-app-option-b/.pytest_cache/
 challenge-app-option-b-injected/
 
+# Aider local state and any key file placed inside a challenge tree.
+# The Codespace stores keys in ~/.config/aider (outside the repo); these
+# patterns keep a locally created file out of git as a defensive measure.
+challenge-app/.aider*
+challenge-app/.devcontainer/aider.env
+challenge-app-option-b/.aider*
+
 # Runtime logs (local only; never committed)
 logs/
 
