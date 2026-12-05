@@ -20,3 +20,6 @@ agent/AGENT_LOG.txt
 .env
 *.pem
 *.key
+
+# Build marker for safe rebuild-over; not part of the repo.
+.codespace-build-marker

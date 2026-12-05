@@ -43,6 +43,11 @@ DEVCONTAINER_FILES = ["devcontainer.json", "Dockerfile", "post-create.sh", "welc
 GUIDE_FILE = "PARTICIPANT_GUIDE.md"
 GITIGNORE_FILE = ".gitignore"
 
+# Written into a fresh output directory; its presence marks a previously
+# assembled Codespace repo that is safe to rebuild over. A non-empty output
+# directory WITHOUT this marker is never removed.
+BUILD_MARKER = ".codespace-build-marker"
+
 
 def fail(msg: str) -> None:
     print(f"BUILD FAILED: {msg}", file=sys.stderr)
@@ -65,11 +70,19 @@ def load_participant_files(tree: Path) -> list[str]:
 
 
 def copy_participant_tree(tree: Path, files: list[str], out: Path) -> None:
+    tree_root = tree.resolve()
+    out_root = out.resolve()
     for rel in files:
-        src = tree / rel
+        # The manifest is a trusted generated artifact, but validate anyway:
+        # never copy from outside the option tree or write outside the output.
+        src = (tree / rel).resolve()
+        if not (src == tree_root or tree_root in src.parents):
+            fail(f"participant path escapes the option tree: {rel}")
+        dst = (out / rel).resolve()
+        if not (dst == out_root or out_root in dst.parents):
+            fail(f"participant path escapes the output directory: {rel}")
         if not src.exists():
             fail(f"participant file listed but missing in {tree.name}: {rel}")
-        dst = out / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
 
@@ -128,8 +141,16 @@ def main() -> None:
     if out == REPO or REPO in out.parents:
         fail("output directory must be outside the repository tree")
     if out.exists():
+        if not out.is_dir():
+            fail(f"output path exists and is not a directory: {out}")
+        entries = list(out.iterdir())
+        # Rebuild only a previously assembled output (marker present) or an
+        # empty directory; NEVER rmtree an arbitrary user directory.
+        if entries and (out / BUILD_MARKER) not in entries:
+            fail(f"output directory is not empty and was not built here: {out}")
         shutil.rmtree(out)
     out.mkdir(parents=True)
+    (out / BUILD_MARKER).write_text("assembled by scripts/build_codespace_repo.py\n", encoding="utf-8")
 
     files = load_participant_files(tree)
     copy_participant_tree(tree, files, out)
