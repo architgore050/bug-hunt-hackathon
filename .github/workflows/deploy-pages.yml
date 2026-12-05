@@ -35,7 +35,7 @@ jobs:
     environment: production
     env:
       # Deploy target: Cloudflare Pages project (created via wrangler).
-      PAGES_PROJECT: bughunt-frontend
+      PAGES_PROJECT: bughunt
     steps:
       - name: Guard production deployment to the main branch
         run: |
