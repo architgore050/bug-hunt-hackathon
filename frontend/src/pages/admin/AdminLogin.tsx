@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Wordmark } from '../../components/chrome'
 import { Panel, Button, Field, ErrorBanner, PortalHandoffNotice, isWrongPortal } from '../../ui/components'
 import { useAuth } from '../../lib/auth'
@@ -10,10 +10,25 @@ import { ShieldIcon } from '../../ui/icons'
 export default function AdminLogin() {
   const { login, user, status } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ApiRequestError | null>(null)
+
+  // Already signed in (or signed in during this render): a staff member goes
+  // straight to their console, the participant login's mirror, honoring the
+  // from target the shared RequireRole guard attached when it bounced them
+  // here. Only staff roles redirect: this artifact serves no participant
+  // routes, and the server refuses a participant credential here (403
+  // AUTH_WRONG_PORTAL), so a signed-in participant keeps the note below that
+  // points at the public site instead of being routed into a missing console.
+  useEffect(() => {
+    if (status === 'authed' && user && (user.role === 'admin' || user.role === 'organizer' || user.role === 'reviewer')) {
+      const from = (location.state as { from?: string } | null)?.from
+      navigate(from ?? staffHomePathFor(user.role), { replace: true })
+    }
+  }, [status, user, navigate, location.state])
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
