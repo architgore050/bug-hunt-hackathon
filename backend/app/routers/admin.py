@@ -41,6 +41,7 @@ from ..db import app_session, db_now, health_probe, uuid7
 from ..deps import Principal, require_organizer, step_up_verified
 from ..errors import ApiError, require_reason
 from ..jobs import enqueue, stage_release_blockers
+from ..participant_import import ParseResult, parse_csv
 from ..paths import normalize_virtual_path
 from ..scoring import DEFAULT_COMPONENT_WEIGHTS, add_ledger_entry
 from ..snapshot import refresh_public_snapshot_if_published
@@ -1371,6 +1372,455 @@ def register_event_participant(
         "team_id": body.team_id,
         "password_setup_required": password_setup_required,
     }
+
+
+# --- ADM-GAP-03: bulk participant import (preview + commit) ------------------
+
+_IMPORT_UPLOAD_MAX_BYTES = settings.participant_import_max_bytes
+_IMPORT_MAX_ROWS = settings.participant_import_max_rows
+
+
+async def _read_import_upload(file: UploadFile) -> bytes:
+    """Read an import upload with a hard byte ceiling (fail closed)."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(64 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > _IMPORT_UPLOAD_MAX_BYTES:
+            raise ApiError(
+                "VALIDATION_ERROR",
+                details={"file": f"Max {_IMPORT_UPLOAD_MAX_BYTES // (1024 * 1024)} MiB per import file."},
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _build_import_preview(
+    s,
+    event: dict,
+    parsed: ParseResult,
+    *,
+    create_teams: bool,
+) -> dict:
+    """Enrich a parsed CSV with DB state and compute capacity impact.
+
+    Read-only: performs SELECTs only, never mutates. Returns the preview dict
+    the admin console renders and the commit path re-validates against.
+    """
+    event_id = str(event["id"])
+    tenant_id = str(event["tenant_id"])
+    max_participants = int(event["max_participants"])
+    max_teams = int(event["max_teams"])
+
+    valid = parsed.valid_rows
+    emails = [r.email for r in valid]
+    team_names = sorted({r.team_name for r in valid})
+
+    existing_emails: set[str] = set()
+    if emails:
+        existing_emails = {
+            row[0]
+            for row in s.execute(
+                text(
+                    "SELECT lower(email) FROM app.users "
+                    "WHERE tenant_id = CAST(:t AS uuid) AND lower(email) = ANY(:emails)"
+                ),
+                {"t": tenant_id, "emails": emails},
+            )
+        }
+
+    existing_teams: set[str] = {
+        row[0]
+        for row in s.execute(
+            text("SELECT name FROM app.teams WHERE event_id = CAST(:e AS uuid)"),
+            {"e": event_id},
+        )
+    }
+
+    current_teams = s.execute(
+        text("SELECT count(*) FROM app.teams WHERE event_id = CAST(:e AS uuid)"),
+        {"e": event_id},
+    ).scalar_one()
+    current_participants = s.execute(
+        text(
+            "SELECT count(DISTINCT tm.user_id) FROM app.team_members tm "
+            "JOIN app.teams t ON t.id = tm.team_id WHERE t.event_id = CAST(:e AS uuid)"
+        ),
+        {"e": event_id},
+    ).scalar_one()
+
+    # Per-team current membership (for the per-team cap projection).
+    per_team_current: dict[str, int] = {
+        row[0]: int(row[1])
+        for row in s.execute(
+            text(
+                "SELECT t.name, count(*) FROM app.teams t "
+                "LEFT JOIN app.team_members tm ON tm.team_id = t.id "
+                "WHERE t.event_id = CAST(:e AS uuid) GROUP BY t.name"
+            ),
+            {"e": event_id},
+        )
+    }
+
+    new_accounts = sum(1 for e in emails if e not in existing_emails)
+    unknown_teams = [t for t in team_names if t not in existing_teams]
+    teams_to_create = unknown_teams if create_teams else []
+
+    per_team_new: dict[str, int] = {}
+    for r in valid:
+        per_team_new[r.team_name] = per_team_new.get(r.team_name, 0) + 1
+
+    per_team = []
+    for name in team_names:
+        current = per_team_current.get(name, 0)
+        projected = current + per_team_new.get(name, 0)
+        per_team.append(
+            {
+                "team_name": name,
+                "current_members": current,
+                "new_members": per_team_new.get(name, 0),
+                "projected_members": projected,
+                "within_cap": projected <= settings.max_team_members,
+                "exists": name in existing_teams,
+            }
+        )
+
+    projected_participants = int(current_participants) + new_accounts
+    projected_teams = int(current_teams) + len(teams_to_create)
+
+    capacity_ok = (
+        projected_participants <= max_participants
+        and projected_teams <= max_teams
+        and all(t["within_cap"] for t in per_team)
+    )
+
+    errors = [{"row": r.row_number, "error_code": r.error_code} for r in parsed.invalid_rows]
+    fatal = parsed.fatal_error
+    ok = fatal is None and not errors and capacity_ok and (not unknown_teams or create_teams)
+
+    return {
+        "ok": ok,
+        "fatal_error": fatal,
+        "fatal_detail": parsed.fatal_detail,
+        "headers": parsed.headers,
+        "create_teams": create_teams,
+        "total_rows": len(parsed.rows),
+        "valid_rows": len(valid),
+        "invalid_rows": len(errors),
+        "duplicate_emails_in_file": sum(1 for r in parsed.invalid_rows if r.error_code == "DUPLICATE_EMAIL_IN_FILE"),
+        "existing_accounts": len(emails) - new_accounts,
+        "new_accounts": new_accounts,
+        "current_participants": int(current_participants),
+        "projected_participants": projected_participants,
+        "max_participants": max_participants,
+        "current_teams": int(current_teams),
+        "teams_to_create": len(teams_to_create),
+        "unknown_teams": unknown_teams,
+        "projected_teams": projected_teams,
+        "max_teams": max_teams,
+        "per_team": per_team,
+        "errors": errors,
+    }
+
+
+@router.post("/admin/events/{event_id}/participants/import/preview")
+async def preview_participant_import(
+    event_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    create_teams: bool = Query(False),
+    p: Principal = Depends(require_organizer),
+):
+    """ADM-GAP-03 step 2-4: parse and validate an upload, report impact.
+
+    Non-mutating and available to organizers (no step-up); it only reads state.
+    """
+    raw = await _read_import_upload(file)
+    text_content = raw.decode("utf-8-sig", errors="replace")
+    parsed = parse_csv(text_content, max_rows=_IMPORT_MAX_ROWS, max_bytes=_IMPORT_UPLOAD_MAX_BYTES)
+    with app_session() as s:
+        event = require_event_in_tenant(s, event_id, p.tenant_id)  # REM-001 tenant scope
+        # Re-read under a consistent snapshot for the capacity projection.
+        event = (
+            s.execute(
+                text("SELECT id, tenant_id, max_participants, max_teams FROM app.events WHERE id = CAST(:e AS uuid)"),
+                {"e": event_id},
+            )
+            .mappings()
+            .first()
+        )
+        preview = _build_import_preview(s, event, parsed, create_teams=create_teams)
+    preview["filename"] = file.filename or "import.csv"
+    return preview
+
+
+@router.post("/admin/events/{event_id}/participants/import/commit", status_code=201)
+async def commit_participant_import(
+    event_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+    create_teams: bool = Query(False),
+    p: Principal = Depends(admin_step_up_verified),
+):
+    """ADM-GAP-03 step 5-11: commit a validated import (all-or-nothing).
+
+    Admin + fresh step-up. Idempotent by source-file hash: re-uploading the
+    same bytes returns the stored result without re-applying. Every accepted
+    participant is created passwordless and attached to their event team; caps
+    and uniqueness are enforced server-side under the event row lock.
+    """
+    import hashlib
+
+    raw = await _read_import_upload(file)
+    source_hash = hashlib.sha256(raw).hexdigest()
+    text_content = raw.decode("utf-8-sig", errors="replace")
+    parsed = parse_csv(text_content, max_rows=_IMPORT_MAX_ROWS, max_bytes=_IMPORT_UPLOAD_MAX_BYTES)
+    filename = (file.filename or "import.csv")[:255]
+
+    with app_session() as s:
+        require_event_in_tenant(s, event_id, p.tenant_id)  # REM-001 tenant scope
+        # Serialize commits for this event; the event row lock also makes the
+        # idempotency check below race-free.
+        event = (
+            s.execute(
+                text(
+                    "SELECT id, tenant_id, max_participants, max_teams FROM app.events "
+                    "WHERE id = CAST(:e AS uuid) FOR UPDATE"
+                ),
+                {"e": event_id},
+            )
+            .mappings()
+            .first()
+        )
+        if event is None:
+            raise ApiError("NOT_FOUND")
+
+        prior = (
+            s.execute(
+                text(
+                    "SELECT id, result FROM app.participant_import_batches "
+                    "WHERE event_id = CAST(:e AS uuid) AND source_hash = :h"
+                ),
+                {"e": event_id, "h": source_hash},
+            )
+            .mappings()
+            .first()
+        )
+        if prior is not None:
+            return {"idempotent": True, "batch_id": str(prior["id"]), "result": prior["result"]}
+
+        # All-or-nothing: any fatal or per-row error rejects the whole batch.
+        if parsed.fatal_error is not None or parsed.invalid_rows:
+            preview = _build_import_preview(s, event, parsed, create_teams=create_teams)
+            raise ApiError(
+                "VALIDATION_ERROR",
+                details={
+                    "import": "Fix the reported rows and re-upload. No accounts were created.",
+                    "fatal_error": parsed.fatal_error,
+                    "errors": [{"row": r.row_number, "error_code": r.error_code} for r in parsed.invalid_rows],
+                    "capacity_ok": preview["ok"],
+                },
+            )
+
+        # Re-validate capacity + unknown-team policy under the lock.
+        preview = _build_import_preview(s, event, parsed, create_teams=create_teams)
+        if not preview["ok"]:
+            raise ApiError(
+                "VALIDATION_ERROR",
+                details={"import": "The import exceeds capacity or has unknown teams.", "preview": preview},
+            )
+
+        tenant_id = str(event["tenant_id"])
+        max_participants = int(event["max_participants"])
+        max_teams = int(event["max_teams"])
+
+        # Create unknown teams first (explicit opt-in), respecting the team cap.
+        team_ids: dict[str, str] = {}
+        existing_team_rows = {
+            row[0]: row[1]
+            for row in s.execute(
+                text("SELECT name, id FROM app.teams WHERE event_id = CAST(:e AS uuid)"),
+                {"e": event_id},
+            )
+        }
+        team_ids.update(existing_team_rows)
+        created_teams = 0
+        for name in preview["unknown_teams"]:
+            if not create_teams:
+                continue
+            live_team_count = int(
+                s.execute(
+                    text("SELECT count(*) FROM app.teams WHERE event_id = CAST(:e AS uuid)"),
+                    {"e": event_id},
+                ).scalar_one()
+            )
+            if live_team_count >= max_teams:
+                raise ApiError("VALIDATION_ERROR", details={"capacity": f"Team cap ({max_teams}) reached."})
+            import secrets
+
+            tid = str(uuid7())
+            s.execute(
+                text(
+                    "INSERT INTO app.teams (id, event_id, name, join_code) "
+                    "VALUES (CAST(:id AS uuid), CAST(:e AS uuid), :n, :jc)"
+                ),
+                {"id": tid, "e": event_id, "n": name, "jc": secrets.token_hex(4).upper()},
+            )
+            team_ids[name] = tid
+            created_teams += 1
+
+        # Per-team lock set so concurrent commits serialize per team.
+        for tid in {team_ids[r.team_name] for r in parsed.valid_rows}:
+            s.execute(text("SELECT 1 FROM app.teams WHERE id = CAST(:t AS uuid) FOR UPDATE"), {"t": tid})
+
+        running_participants = int(
+            s.execute(
+                text(
+                    "SELECT count(DISTINCT tm.user_id) FROM app.team_members tm "
+                    "JOIN app.teams t ON t.id = tm.team_id WHERE t.event_id = CAST(:e AS uuid)"
+                ),
+                {"e": event_id},
+            ).scalar_one()
+        )
+
+        row_results = []
+        accepted = 0
+        for r in parsed.valid_rows:
+            team_id = team_ids[r.team_name]
+            team_member_count = int(
+                s.execute(
+                    text("SELECT count(*) FROM app.team_members WHERE team_id = CAST(:t AS uuid)"),
+                    {"t": team_id},
+                ).scalar_one()
+            )
+            if team_member_count >= settings.max_team_members:
+                raise ApiError(
+                    "TEAM_FULL",
+                    details={"team_id": f"Team member cap ({settings.max_team_members}) reached for {r.team_name}."},
+                )
+
+            existing = (
+                s.execute(
+                    text(
+                        "SELECT id, role, password_hash FROM app.users "
+                        "WHERE lower(email) = :email AND tenant_id = CAST(:t AS uuid) FOR UPDATE"
+                    ),
+                    {"email": r.email, "t": tenant_id},
+                )
+                .mappings()
+                .first()
+            )
+            status = "created"
+            if existing is None:
+                user_id = str(uuid7())
+                s.execute(
+                    text(
+                        "INSERT INTO app.users "
+                        "(id, tenant_id, email, name, role, password_hash, registration_id) "
+                        "VALUES (CAST(:id AS uuid), CAST(:t AS uuid), :email, :name, "
+                        "'participant', NULL, :reg)"
+                    ),
+                    {
+                        "id": user_id,
+                        "t": tenant_id,
+                        "email": r.email,
+                        "name": r.name,
+                        "reg": str(uuid7())[:8],
+                    },
+                )
+                running_participants += 1
+                if running_participants > max_participants:
+                    raise ApiError(
+                        "VALIDATION_ERROR",
+                        details={"capacity": f"Participant cap ({max_participants}) reached."},
+                    )
+            else:
+                user_id = str(existing["id"])
+                if existing["role"] != "participant":
+                    raise ApiError(
+                        "VALIDATION_ERROR",
+                        details={"email": f"{r.email} is already a non-participant account."},
+                    )
+                status = "reused"
+
+            s.execute(
+                text(
+                    "INSERT INTO app.team_members (id, team_id, user_id) "
+                    "VALUES (CAST(:id AS uuid), CAST(:t AS uuid), CAST(:u AS uuid))"
+                ),
+                {"id": str(uuid7()), "t": team_id, "u": user_id},
+            )
+            accepted += 1
+            row_results.append({"row": r.row_number, "status": status, "error_code": None})
+
+        result = {
+            "total_rows": len(parsed.rows),
+            "accepted_rows": accepted,
+            "skipped_rows": 0,
+            "created_teams": created_teams,
+            "rows": row_results,
+        }
+        batch_id = str(uuid7())
+        try:
+            s.execute(
+                text(
+                    "INSERT INTO app.participant_import_batches "
+                    "(id, tenant_id, event_id, actor_id, source_hash, filename, status, "
+                    "total_rows, accepted_rows, skipped_rows, created_teams, result) "
+                    "VALUES (CAST(:id AS uuid), CAST(:t AS uuid), CAST(:e AS uuid), CAST(:a AS uuid), "
+                    ":h, :f, 'committed', :tr, :ar, :sr, :ct, CAST(:res AS jsonb))"
+                ),
+                {
+                    "id": batch_id,
+                    "t": tenant_id,
+                    "e": event_id,
+                    "a": p.id,
+                    "h": source_hash,
+                    "f": filename,
+                    "tr": len(parsed.rows),
+                    "ar": accepted,
+                    "sr": 0,
+                    "ct": created_teams,
+                    "res": json.dumps(result),
+                },
+            )
+        except IntegrityError:
+            # A concurrent identical commit won the race; return its result.
+            prior = (
+                s.execute(
+                    text(
+                        "SELECT id, result FROM app.participant_import_batches "
+                        "WHERE event_id = CAST(:e AS uuid) AND source_hash = :h"
+                    ),
+                    {"e": event_id, "h": source_hash},
+                )
+                .mappings()
+                .first()
+            )
+            return {"idempotent": True, "batch_id": str(prior["id"]), "result": prior["result"]}
+
+        audit_write(
+            s,
+            actor_id=p.id,
+            actor_role=p.role,
+            action="participant.import_committed",
+            entity_type="event",
+            entity_id=event_id,
+            request_id=request.state.request_id,
+            event_scope=f"event:{event_id}",
+            details={
+                "source_hash": source_hash,
+                "filename": filename,
+                "total_rows": len(parsed.rows),
+                "accepted_rows": accepted,
+                "created_teams": created_teams,
+            },
+        )
+
+    return {"idempotent": False, "batch_id": batch_id, "result": result}
 
 
 @router.patch("/admin/events/{event_id}/participants/{user_id}/team")

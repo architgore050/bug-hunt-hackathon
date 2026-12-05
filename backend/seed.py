@@ -783,6 +783,10 @@ def main(
                 # append-only ledger uses. Referenced rows (events, stages,
                 # users) are deleted later in the app-role pass.
                 "DELETE FROM app.sidequest_revisions",
+                # 0037: bulk participant import batches reference users (actor_id)
+                # and events; clear them here so the later app-role user DELETE
+                # does not hit the FK.
+                "DELETE FROM app.participant_import_batches",
                 # REM-002 Wave 3: the gt ground-truth DELETEs run on THIS
                 # privileged owner connection, not on the gt_author session
                 # below — the authoring role deliberately holds no DELETE and

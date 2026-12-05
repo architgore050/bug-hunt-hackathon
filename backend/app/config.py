@@ -228,6 +228,10 @@ class Settings(BaseSettings):
     # Per-team member cap enforced on every roster add/reassign. The separate
     # event-wide participant cap is stored on the events row.
     max_team_members: int = 6
+    # ADM-GAP-03 bulk participant import bounds. The server enforces these on
+    # both preview and commit; a file above either ceiling is rejected closed.
+    participant_import_max_rows: int = 1000
+    participant_import_max_bytes: int = 2 * 1024 * 1024
     # Artifact uploads (Levels 3-4): spec default 5 MB; the transport cap adds
     # headroom for multipart encoding. Configurable per deployment.
     max_upload_bytes: int = 6 * 1024 * 1024

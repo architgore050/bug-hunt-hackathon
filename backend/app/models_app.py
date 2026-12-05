@@ -734,3 +734,35 @@ class RunnerEvaluation(AppBase):
     error_code: Mapped[str | None] = mapped_column(String(40))
     created_at: Mapped[datetime] = ts()
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ParticipantImportBatch(AppBase):
+    """ADM-GAP-03 bulk participant import ledger (migration 0037).
+
+    One row per committed import file. ``(event_id, source_hash)`` is unique, so
+    re-uploading the same bytes is idempotent: the commit path returns the stored
+    result instead of re-applying. The original file is never stored; only its
+    hash, safe counts and a per-row result report (no credentials) are kept.
+    """
+
+    __tablename__ = "participant_import_batches"
+    __table_args__ = (
+        UniqueConstraint("event_id", "source_hash", name="participant_import_batches_hash_key"),
+        {"schema": "app"},
+    )
+
+    id: Mapped[uuid.UUID] = pk()
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("app.tenants.id"), nullable=False)
+    event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("app.events.id"), nullable=False, index=True)
+    actor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("app.users.id"), nullable=False)
+    source_hash: Mapped[str] = mapped_column(String(80), nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(20), default="committed", server_default=text("'committed'"), nullable=False
+    )
+    total_rows: Mapped[int] = mapped_column(Integer, nullable=False)
+    accepted_rows: Mapped[int] = mapped_column(Integer, nullable=False)
+    skipped_rows: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_teams: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"), nullable=False)
+    result: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"), nullable=False)
+    created_at: Mapped[datetime] = ts()

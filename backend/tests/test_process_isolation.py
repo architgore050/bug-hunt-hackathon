@@ -702,6 +702,8 @@ _STAFF_ROUTE_INVENTORY = frozenset(
         ("POST", "/v1/admin/events/{event_id}/config"),
         ("POST", "/v1/admin/events/{event_id}/levels/bootstrap"),
         ("POST", "/v1/admin/events/{event_id}/participants"),
+        ("POST", "/v1/admin/events/{event_id}/participants/import/commit"),
+        ("POST", "/v1/admin/events/{event_id}/participants/import/preview"),
         ("POST", "/v1/admin/events/{event_id}/readiness/{key}"),
         ("POST", "/v1/admin/events/{event_id}/repo-options"),
         ("POST", "/v1/admin/events/{event_id}/sidequest/import"),
