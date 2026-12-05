@@ -183,6 +183,7 @@ jobs:
               tests/test_admin_challenge_scoring.py tests/test_admin_levels.py
               tests/test_admin_scoring_operations.py tests/test_admin_setup_scoring.py
               tests/test_admin_managed_accounts.py tests/test_storage_adapter.py
+              tests/test_sidequest_authoring.py tests/test_sidequest_admin_api.py
               tests/test_storage_sessions.py
               tests/test_rules_version_bump.py
               tests/test_staff_readiness.py
@@ -195,6 +196,7 @@ jobs:
               tests/test_idempotency.py tests/test_gt_isolation.py
               tests/test_seed_reset_safety.py tests/test_db_role_grants.py
               tests/test_flow_uniqueness_event_scope.py
+              tests/test_flow_event_scoping.py
               tests/test_worker_jobs.py tests/test_worker_flow.py
               tests/test_worker_auto_submit.py
               tests/test_artifact_quota_cleanup.py

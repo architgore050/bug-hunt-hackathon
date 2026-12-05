@@ -517,7 +517,7 @@ _FRAMEWORK_DOC_ROUTES = frozenset(
     }
 )
 
-# Committed PARTICIPANT route inventory (REM-002 Wave 4; 76 signatures in
+# Committed PARTICIPANT route inventory (REM-002 Wave 4; 79 signatures in
 # development mode — PR final R3 moved the admin-only auth/register and the
 # organizer step-up official-run-signature to the staff app, and re-pinned
 # the WS signature to its served /v1 path). Exact equality is asserted:
@@ -550,6 +550,7 @@ _PARTICIPANT_ROUTE_INVENTORY = frozenset(
         ("GET", "/v1/levels/{level_no}/gate"),
         ("GET", "/v1/levels/{level_no}/workspace"),
         ("GET", "/v1/me"),
+        ("GET", "/v1/me/events"),
         ("GET", "/v1/me/sessions"),
         ("GET", "/v1/openapi.json"),
         ("GET", "/v1/progress"),
@@ -590,6 +591,8 @@ _PARTICIPANT_ROUTE_INVENTORY = frozenset(
         ("POST", "/v1/levels/{level_no}/tests/run"),
         ("POST", "/v1/malpractice/events"),
         ("POST", "/v1/me/acceptances"),
+        ("POST", "/v1/me/events/active/clear"),
+        ("POST", "/v1/me/events/{event_id}/activate"),
         ("POST", "/v1/runs"),
         ("POST", "/v1/submissions"),
         ("POST", "/v1/submissions/{submission_id}/dispute"),
@@ -610,7 +613,7 @@ _PARTICIPANT_ROUTE_INVENTORY = frozenset(
     }
 )
 
-# Committed STAFF route inventory (REM-002 Wave 4; 109 signatures in
+# Committed STAFF route inventory (REM-002 Wave 4; 112 signatures in
 # development mode — PR #67's reviewer claim-release flow added
 # POST /v1/review/items/{item_id}/release at the #71/#67 merge; PR final R3
 # added the §13.3 official-run-signature moved from the participant
@@ -649,6 +652,9 @@ _STAFF_ROUTE_INVENTORY = frozenset(
         ("GET", "/v1/admin/events/{event_id}/participants"),
         ("GET", "/v1/admin/events/{event_id}/progress"),
         ("GET", "/v1/admin/events/{event_id}/readiness"),
+        ("GET", "/v1/admin/events/{event_id}/sidequest/revisions"),
+        ("GET", "/v1/admin/events/{event_id}/sidequest/revisions/{version_no}"),
+        ("GET", "/v1/admin/events/{event_id}/sidequest/revisions/{version_no}/preview"),
         ("GET", "/v1/admin/events/{event_id}/teams"),
         ("GET", "/v1/admin/execution/challenges/{challenge_version_id}/commands"),
         ("GET", "/v1/admin/execution/health"),
@@ -663,6 +669,7 @@ _STAFF_ROUTE_INVENTORY = frozenset(
         ("GET", "/v1/docs"),
         ("GET", "/v1/leaderboard/{stage_id}"),
         ("GET", "/v1/me"),
+        ("GET", "/v1/me/events"),
         ("GET", "/v1/me/sessions"),
         ("GET", "/v1/openapi.json"),
         ("GET", "/v1/ops/flags"),
@@ -697,6 +704,9 @@ _STAFF_ROUTE_INVENTORY = frozenset(
         ("POST", "/v1/admin/events/{event_id}/participants"),
         ("POST", "/v1/admin/events/{event_id}/readiness/{key}"),
         ("POST", "/v1/admin/events/{event_id}/repo-options"),
+        ("POST", "/v1/admin/events/{event_id}/sidequest/import"),
+        ("POST", "/v1/admin/events/{event_id}/sidequest/revisions"),
+        ("POST", "/v1/admin/events/{event_id}/sidequest/revisions/{version_no}/publish"),
         ("POST", "/v1/admin/events/{event_id}/stages"),
         ("POST", "/v1/admin/events/{event_id}/status"),
         ("POST", "/v1/admin/events/{event_id}/teams"),
@@ -732,6 +742,8 @@ _STAFF_ROUTE_INVENTORY = frozenset(
         # execution_admin.py — staff surface only.
         ("POST", "/v1/execution/submissions/{submission_id}/official-run-signature"),
         ("POST", "/v1/me/acceptances"),
+        ("POST", "/v1/me/events/active/clear"),
+        ("POST", "/v1/me/events/{event_id}/activate"),
         ("POST", "/v1/review/items/{item_id}/claim"),
         ("POST", "/v1/review/items/{item_id}/decision"),
         ("POST", "/v1/review/items/{item_id}/release"),
@@ -739,6 +751,7 @@ _STAFF_ROUTE_INVENTORY = frozenset(
         ("POST", "/v1/testing/faults"),
         ("POST", "/v1/testing/lease"),
         ("POST", "/v1/testing/revoke-membership"),
+        ("PUT", "/v1/admin/events/{event_id}/sidequest/revisions/{version_no}"),
     }
 )
 

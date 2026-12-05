@@ -49,6 +49,7 @@ from ..level_submission import (  # AUD-017/REM-050: flag contract + draft/diff 
     _validate_flag,
 )
 from ..paths import normalize_virtual_path
+from ..sidequest import validate_stage_config_sidequest
 from ..tenancy import require_event_in_tenant, require_team_in_tenant
 
 router = APIRouter(tags=["levels"])
@@ -61,16 +62,22 @@ def _member(s, p: Principal) -> dict:
     # require_event_in_tenant are the canonical helpers; here the join already
     # carries tenant_id on app.events, so we add the predicate directly and the
     # dedicated endpoints below additionally re-verify via the helpers.
-    # DECISIONS.md D-2: deterministic interim pending owner Q3; upgrade path = explicit active-event selection contract.
+    # DECISIONS.md D-2/Q3 RESOLVED (review round 3, M3): the caller's explicit
+    # active-event selection (app.participant_event_selections, set only through the
+    # validated POST /v1/me/events/{id}/activate route) takes precedence; the
+    # recorded deterministic fallback (live first, then newest) applies when no
+    # selection exists. A NULL selection keeps the fallback ordering
+    # byte-for-byte.
     row = (
         s.execute(
             text(
                 "SELECT tm.team_id, t.name AS team_name, t.event_id, "
                 "e.tenant_id, e.status AS event_status, e.config AS event_config "
                 "FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
+                "LEFT JOIN app.participant_event_selections sel ON sel.user_id = tm.user_id "
                 "JOIN app.events e ON e.id = t.event_id "
                 "WHERE tm.user_id = CAST(:u AS uuid) AND e.tenant_id = CAST(:tid AS uuid) "
-                "ORDER BY (e.status = 'live') DESC, e.created_at DESC, t.event_id, tm.team_id LIMIT 1"
+                "ORDER BY (t.event_id = sel.event_id) DESC NULLS LAST, (e.status = 'live') DESC, e.created_at DESC, t.event_id, tm.team_id LIMIT 1"
             ),
             {"u": p.id, "tid": p.tenant_id},
         )
@@ -338,6 +345,23 @@ def _public_repo_options(s, event_id: str) -> list[dict]:
 # --- workspace entry (exec node) ----------------------------------------------
 
 
+def _verified_sidequest_block(cfg: dict) -> dict | None:
+    """The frozen stage-config side-quest block, served only when it verifies.
+
+    Publishing is the only application writer of the block and the live
+    transition gate validates it fail-closed (ADM-GAP-06D); this delivery-time
+    recompute is defense in depth against out-of-band stage-config edits: a
+    block whose fingerprint no longer matches the content it ships is not
+    served to participants.
+    """
+    block = cfg.get("sidequest")
+    if not isinstance(block, dict):
+        return None
+    if validate_stage_config_sidequest(block):
+        return None
+    return block
+
+
 @router.get("/levels/{level_no}/workspace")
 def level_workspace(level_no: int, p: Principal = Depends(get_principal)):
     """Enter the execution node. Enforces the gate server-side and advances
@@ -403,6 +427,13 @@ def level_workspace(level_no: int, p: Principal = Depends(get_principal)):
         # draft). Delivered here, behind the gate this endpoint just enforced;
         # never through the explain read, which is ungated by design.
         "workspace_brief_md": cfg.get("workspace_brief_md") if level_no >= 3 else None,
+        # ADM-GAP-06D: the published structured side-quest (participant slice,
+        # frozen into the stage config by the versioned editor's publish
+        # action). Same gate as the brief: Level 3 workspace entry only, never
+        # the explain read; the reviewer rubric stays in the revision table
+        # and admin previews, out of participant payloads. Served only when
+        # its integrity check passes (see _verified_sidequest_block).
+        "sidequest": _verified_sidequest_block(cfg) if level_no == 3 else None,
         "files": [dict(f) for f in files],
         "draft": {
             "payload": draft["payload"],
