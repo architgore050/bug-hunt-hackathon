@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Assemble a publishable participant Codespace repository (OPTIONAL path).
+
+This script builds the repository a team opens in GitHub Codespaces for the
+optional Level 3 coding-agent path. It combines:
+
+  - the participant file set of one challenge option (from that tree's
+    PARTICIPANT_FILES.json, which never contains organizer material), and
+  - the Codespace harness under ``codespace/`` (devcontainer, Dockerfile,
+    post-create, welcome, participant guide).
+
+The output is a clean tree that bakes in NO secret and NO organizer material.
+Before writing, the same leakage lint used by the challenge build runs over the
+assembled tree, so a restricted token can never reach a participant Codespace.
+
+Usage:
+    python scripts/build_codespace_repo.py --option a --out /tmp/marina-codespace-a
+    python scripts/build_codespace_repo.py --option b --out /tmp/marina-codespace-b
+
+The output directory is a normal repository root: commit it, push it to your
+team's GitHub repository, then open it with Code > Codespaces.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+CODESPACE = REPO / "codespace"
+OPTION_TREES = {
+    "a": REPO / "challenge-app",
+    "b": REPO / "challenge-app-option-b",
+}
+
+# Files under codespace/ that become the .devcontainer/ harness plus the guide.
+# The devcontainer.json, Dockerfile, post-create.sh and welcome.txt are copied
+# into .devcontainer/; the participant guide is copied to the repo root.
+DEVCONTAINER_FILES = ["devcontainer.json", "Dockerfile", "post-create.sh", "welcome.txt"]
+GUIDE_FILE = "PARTICIPANT_GUIDE.md"
+GITIGNORE_FILE = ".gitignore"
+
+
+def fail(msg: str) -> None:
+    print(f"BUILD FAILED: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def load_participant_files(tree: Path) -> list[str]:
+    manifest = tree / "PARTICIPANT_FILES.json"
+    if not manifest.exists():
+        fail(f"{tree.name}/PARTICIPANT_FILES.json is missing; generate it from the real tree first")
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    files = data.get("files")
+    if not isinstance(files, list) or not files:
+        fail(f"{manifest} has an unexpected shape")
+    # The agent/ materials are Level 3 workspace brief content delivered through
+    # the level-gated brief, never as a participant-tree directory (the leakage
+    # lint bans an `agent` directory outright). The Codespace guide carries the
+    # same rules, so the harness omits them here.
+    return [f for f in files if not f.startswith("agent/")]
+
+
+def copy_participant_tree(tree: Path, files: list[str], out: Path) -> None:
+    for rel in files:
+        src = tree / rel
+        if not src.exists():
+            fail(f"participant file listed but missing in {tree.name}: {rel}")
+        dst = out / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+
+
+def copy_harness(out: Path) -> None:
+    devcontainer = out / ".devcontainer"
+    devcontainer.mkdir(parents=True, exist_ok=True)
+    for name in DEVCONTAINER_FILES:
+        src = CODESPACE / name
+        if not src.exists():
+            fail(f"codespace harness file missing: {name}")
+        shutil.copy2(src, devcontainer / name)
+    # The post-create script must be executable.
+    (devcontainer / "post-create.sh").chmod(0o755)
+    guide_src = CODESPACE / GUIDE_FILE
+    if not guide_src.exists():
+        fail(f"codespace guide missing: {GUIDE_FILE}")
+    shutil.copy2(guide_src, out / "CODESPACE.md")
+    # Ignore dependency, runtime, agent-log and credential artifacts so nothing
+    # secret or noisy is committed; credentials live under $CODEX_HOME anyway.
+    gitignore_src = CODESPACE / GITIGNORE_FILE
+    if not gitignore_src.exists():
+        fail(f"codespace gitignore missing: {GITIGNORE_FILE}")
+    shutil.copy2(gitignore_src, out / ".gitignore")
+
+
+def run_leakage_lint(out: Path, manifest_path: Path) -> None:
+    """Reuse the challenge build's leakage lint over the assembled tree.
+
+    The lint fails on organizer tokens (BUG-, FLAG{, answer key, ground truth,
+    root cause, and the restricted prose windows) and on banned organizer
+    filenames. Running it here guarantees the Codespace repo cannot ship
+    restricted material, exactly as the injected challenge tree is guarded.
+    """
+    import build_marina_challenge as bmc  # scripts/ is sys.path[0]
+
+    bmc.leakage_lint(out, manifest_path)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--option", choices=["a", "b"], required=True, help="which challenge option to package")
+    parser.add_argument("--out", required=True, help="output repository root (created fresh)")
+    args = parser.parse_args()
+
+    tree = OPTION_TREES[args.option]
+    if not tree.exists():
+        fail(f"challenge tree missing: {tree}")
+    manifest_path = (
+        REPO / "organizer" / ("injection-manifest.json" if args.option == "a" else "injection-manifest-option-b.json")
+    )
+    if not manifest_path.exists():
+        fail(f"injection manifest missing: {manifest_path} (run the challenge build first)")
+
+    out = Path(args.out).resolve()
+    if out == REPO or REPO in out.parents:
+        fail("output directory must be outside the repository tree")
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+
+    files = load_participant_files(tree)
+    copy_participant_tree(tree, files, out)
+    copy_harness(out)
+    run_leakage_lint(out, manifest_path)
+
+    print(f"codespace repo ready: {out}")
+    print(f"  option: {args.option} ({tree.name})")
+    print(f"  participant files: {len(files)}")
+    print("  harness: .devcontainer/ + CODESPACE.md")
+    print("  leakage lint: passed (no organizer material)")
+    print("next: git init && git add -A && git commit && git push, then open in Codespaces")
+
+
+if __name__ == "__main__":
+    main()
