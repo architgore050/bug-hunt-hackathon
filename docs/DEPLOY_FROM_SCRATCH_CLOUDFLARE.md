@@ -83,7 +83,7 @@ on every push to `main` and expects:
 - repository secrets `CLOUDFLARE_API_TOKEN` (a token with the
   Cloudflare Pages:Edit permission) and `CLOUDFLARE_ACCOUNT_ID`;
 - the Pages project name it deploys to is set once in the workflow
-  (`PAGES_PROJECT` env, default `bughunt`) - create the project
+  (`PAGES_PROJECT` env, default `fallback-sdc`) - create the project
   with the same name in this section or the deploy fails closed.
 
 
@@ -119,7 +119,7 @@ The SPA is a static build plus a Pages Function that proxies `/v1/*` and `/healt
 
 2. Deploy `dist/participant` to Cloudflare Pages:
    - Cloudflare dashboard → Workers & Pages → Create → Pages → Upload assets.
-   - Project name: e.g. `bughunt`.
+   - Project name: e.g. `fallback-sdc`.
    - Build output directory: `dist/participant` (if you let Pages build from Git, set build command `npm ci && npm run build:participant` and output `dist/participant`).
    - **Do NOT** add a build command that runs `build:staff`; the staff artifact must never be published.
 
@@ -134,7 +134,7 @@ The SPA is a static build plus a Pages Function that proxies `/v1/*` and `/healt
 
 5. Update the backend CORS allow-list to include the Pages origin:
    ```bash
-   export FRONTEND_ORIGIN="http://localhost:5173,https://bughunt.pages.dev,https://echoflow.in,https://www.echoflow.in,https://app.echoflow.in"
+   export FRONTEND_ORIGIN="http://localhost:5173,https://fallback-sdc.pages.dev,https://echoflow.in,https://www.echoflow.in,https://app.echoflow.in"
    docker compose up -d --force-recreate api
    docker exec bug-hunt-hackathon-api-1 env | grep FRONTEND_ORIGIN
    ```
