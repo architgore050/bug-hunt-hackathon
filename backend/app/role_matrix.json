@@ -3,6 +3,7 @@
     "review.claim": ["reviewer"],
     "review.decide": ["reviewer"],
     "review.release": ["reviewer"],
-    "review.view": ["reviewer", "organizer", "admin"]
+    "review.view": ["reviewer", "organizer", "admin"],
+    "participant.register": ["reviewer", "organizer", "admin"]
   }
 }
