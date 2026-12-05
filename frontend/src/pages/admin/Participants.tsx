@@ -14,6 +14,7 @@ import {
 } from '../../ui/components'
 import { adminErrorText, needsStepUp, StepUpGateHint, StepUpPanel, useStepUpWindow } from '../../components/StepUp'
 import { useSelectedEvent } from '../../admin/SelectedEvent'
+import BulkImportPanel from './BulkImportPanel'
 
 interface Team {
   id: string
@@ -384,6 +385,13 @@ Participants without a password choose one at first sign-in. Staff receive an ad
               {teamsQ.data && teams.length === 0 && <EmptyState title="No teams" note="No teams exist yet. Team creation is in the console: Setup & scoring → Create team (admin access with a fresh identity confirmation; POST /v1/admin/events/{event_id}/teams under the hood)." />}
             </Panel>
           </div>
+
+          <BulkImportPanel
+            eventId={eventId}
+            isAdmin={isAdmin}
+            elevated={elevated}
+            onImported={() => void participantsQ.refetch()}
+          />
 
           <Panel exhibit="04" title="Registered participant roster">
             {participantsQ.isLoading && <LoadingShell label="Loading participants" />}
