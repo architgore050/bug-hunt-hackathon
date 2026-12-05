@@ -1,0 +1,30 @@
+{
+  "name": "Marina challenge (FastAPI) + Gemini CLI",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22"
+    }
+  },
+  "remoteUser": "vscode",
+  "containerEnv": {
+    "GEMINI_TELEMETRY_ENABLED": "false"
+  },
+  "postCreateCommand": "npm install -g @google/gemini-cli && sudo python -m pip install -r requirements.txt",
+  "postAttachCommand": "bash .devcontainer/welcome.sh",
+  "forwardPorts": [8081],
+  "portsAttributes": {
+    "8081": {
+      "label": "Marina API (open http://localhost:8081)",
+      "onAutoForward": "notify"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "files.trimTrailingWhitespace": true,
+        "files.insertFinalNewline": true
+      }
+    }
+  }
+}
