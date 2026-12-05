@@ -164,7 +164,7 @@ test('homePathFor routes each role to its own console', async () => {
   }
 })
 
-test('login sends the tenant slug only when non-blank, trimmed (PR #72 tenant login contract)', async () => {
+test('login sends exactly the credential pair, never a tenant key (D-9 SPA contract)', async () => {
   const { load, stop } = await startHarness()
   const apiMod = await load('/src/lib/api.ts')
   apiMod.setAccessToken(null)
@@ -175,25 +175,32 @@ test('login sends the tenant slug only when non-blank, trimmed (PR #72 tenant lo
     ])
     const { captured } = await renderWithProbe(load)
 
-    // blank/whitespace organization: the key is OMITTED - the request body is
-    // byte-identical to the pre-tenant login (the DEPLOYMENT_RUNBOOK claim).
-    await captured.login('p1.team1@example.com', 'Dev-only!Passw0rd!', '   ')
-    // path-filtered, not index-based: the login under test is the /v1/auth/login
-    // call itself, wherever the provider's boot requests land in `calls`.
-    let sent = JSON.parse(calls.filter((c) => c.path === '/v1/auth/login')[0].body)
-    assert.deepEqual(Object.keys(sent).sort(), ['email', 'password'], 'a blank organization must not send a tenant key')
-    assert.equal(sent.email, 'p1.team1@example.com')
-
-    // a filled organization is sent TRIMMED, alongside the credentials.
-    await captured.login('p1.team1@example.com', 'Dev-only!Passw0rd!', '  sdc-vitb  ')
-    sent = JSON.parse(calls.filter((c) => c.path === '/v1/auth/login')[1].body)
+    // D-9: the sign-in pages no longer collect an organization slug, so the
+    // provider cannot send one either. The body stays byte-identical on every
+    // stack: the root Node mock serves /v1/auth/login from email and password
+    // only, and the real backend folds a tenant-less login into its probe
+    // path (fail-closed only when an email exists in more than one tenant,
+    // which a single-tenant seed cannot produce).
+    await captured.login('p1.team1@example.com', 'Dev-only!Passw0rd!')
+    const sent = JSON.parse(calls.filter((c) => c.path === '/v1/auth/login')[0].body)
     assert.deepEqual(
       Object.keys(sent).sort(),
-      ['email', 'password', 'tenant'],
-      'a non-blank organization sends the tenant slug'
+      ['email', 'password'],
+      'the login body is exactly the credential pair; no tenant key is ever sent'
     )
-    assert.equal(sent.tenant, 'sdc-vitb', 'the slug is trimmed before sending')
     assert.equal(sent.email, 'p1.team1@example.com')
+
+    // Belt pin against a silent re-add: even if a future change reintroduces
+    // an optional tenant parameter with the old omit-when-blank logic, this
+    // call must still send exactly the credential pair. A two-parameter login
+    // ignores the extra argument, so the assertion holds today.
+    await captured.login('p1.team1@example.com', 'Dev-only!Passw0rd!', 'sdc-vitb')
+    const resent = JSON.parse(calls.filter((c) => c.path === '/v1/auth/login')[1].body)
+    assert.deepEqual(
+      Object.keys(resent).sort(),
+      ['email', 'password'],
+      'a third argument never reintroduces a tenant key into the login body'
+    )
   } finally {
     apiMod.setAccessToken(null)
     unmockFetch()

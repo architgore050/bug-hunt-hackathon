@@ -40,12 +40,12 @@ interface AuthContextValue {
    */
   sessionRevoked: boolean
   /**
-   * F-011 (AUTH_EMAIL_BRIEF.md §5 item 5): an optional organization slug
-   * (backend LoginIn.tenant) that scopes the login lookup to one tenant,
-   * disambiguating emails registered under several. Omitted or blank keeps
-   * the tenant-less request exactly as before.
+   * Signs in with exactly the credential pair. The backend's additive
+   * LoginIn.tenant slug stays an API-level contract for non-SPA clients
+   * (DECISIONS.md D-9); a single-tenant deployment cannot need it, so no
+   * sign-in page collects one.
    */
-  login: (email: string, password: string, tenant?: string) => Promise<LoginResponse>
+  login: (email: string, password: string) => Promise<LoginResponse>
   logout: () => Promise<void>
   refreshMe: () => Promise<void>
   acceptRules: () => Promise<void>
@@ -228,15 +228,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   )
 
   const login = useCallback(
-    async (email: string, password: string, tenant?: string): Promise<LoginResponse> => {
-      // F-011: pass the organization slug ONLY when it is non-empty after
-      // trimming; the key is omitted otherwise so an empty field submits the
-      // same request body as before (the backend folds blank values into the
-      // tenant-less login path).
-      const tenantSlug = tenant?.trim()
+    async (email: string, password: string): Promise<LoginResponse> => {
+      // D-9 (DECISIONS.md): the SPA sends exactly the credential pair. The
+      // request body is byte-identical on every stack (the root Node mock
+      // serves login from email and password only; the real backend folds a
+      // tenant-less login into its fail-closed probe path).
       const res = await api<LoginResponse>('/v1/auth/login', {
         method: 'POST',
-        body: tenantSlug ? { email, password, tenant: tenantSlug } : { email, password },
+        body: { email, password },
       })
       setAccessToken(res.access_token)
       const me = await loadMe().catch(() => null)

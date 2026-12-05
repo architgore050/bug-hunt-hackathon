@@ -277,3 +277,42 @@ fail-closed mechanisms is now recorded here and in the deployment runbook's
 kill-switch note. Changing the barrier's behavior (excluding the count when the flag is
 off) is an owner decision; the documented recovery path is to re-enable the flag (or
 auto-submit manually) and publish once the count drains.
+
+### D-9 (2026-12-05, fork bug-fix pass) - Login page organization field removed; the API tenant slug stays
+
+A bug-fix pass re-examined the F-011 organization field both sign-in pages shipped
+(Wave 3's user-facing leg of Q2) and removed it. Recording, per the register rule,
+because it changes shipped Wave-3 surface rather than only code comments:
+
+- **Why removed.** Every seeded deployment is single-tenant (the dev seed creates
+  exactly one tenant, `sdc-vitb`), no user exists in more than one tenant, and
+  accounts are administrator-created only, so the field could never change a login
+  outcome in practice. Its hint ("fill it in if your email is registered with more
+  than one organization") described a state no seeded login can reach. On the root
+  Node mock stack the value was silently discarded entirely (the mock login reads
+  only email and password). And a mistyped slug returned the generic 401
+  `AUTH_INVALID_CREDENTIALS` (the deliberate non-enumerating contract, unchanged),
+  indistinguishable from a wrong password, leaving the UI no way to indicate the
+  organization value was the culprit.
+- **What changed.** Both sign-in pages (`frontend/src/pages/Login.tsx`,
+  `frontend/src/pages/admin/AdminLogin.tsx`) dropped the field and its state, and the
+  auth provider's `login` lost its optional tenant parameter, so the SPA always sends
+  exactly `{email, password}` (pinned by the rewritten contract test in
+  `frontend/tests/render/auth_provider.test.mjs`; the login request body is now
+  byte-identical on the mock stack and the real backend). The same pass tied the
+  shared `Field` scaffold's hint/error text to its control via aria-describedby
+  (`frontend/tests/render/field_hint_linkage.test.mjs`) and gave the staff sign-in
+  page the already-signed-in redirect its participant twin has.
+- **What stays.** The backend `LoginIn.tenant` optional slug, the tenant-scoped email
+  index (0031) and the probe index (0032) are untouched: the additive API contract
+  stays for non-SPA clients, and a tenant-less login whose email matches more than
+  one tenant still fails closed with the generic 401 (AEB section 5.1's count-probe
+  leg, test-pinned in `backend/tests/test_db4_tenant_email.py`). The generic
+  unknown-slug 401 is likewise unchanged (non-enumerating by design; the UI entry
+  point for a mistyped slug is gone with the field).
+- **AEB 5.1 frontend translation leg superseded.** The brief's "the frontend
+  translates [the ambiguous-email 401] to 'select your organization'" was never
+  implemented and is now moot for the SPA: there is no organization input to select or
+  fill. When a second tenant becomes real, re-introduce a disambiguation surface
+  (field or selector) on the sign-in pages; the backend contract for it is already in
+  place, and the deployment runbook's single-tenant note points here.
