@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import { cloneElement, isValidElement, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactElement, ReactNode } from 'react'
 import { ApiRequestError } from '../lib/api'
 import { countdownPhase, fmtCountdown, fmtPoints, type CountdownPhase } from '../lib/format'
 import { AlertTriangleIcon, CheckIcon, ClockIcon, CrossIcon, MagnifierIcon } from './icons'
@@ -284,6 +284,15 @@ export function ConfirmButton({
 
 /* ---------------- fields ---------------- */
 
+/**
+ * Form field scaffold: label, control, and the hint/error text that belongs
+ * to it. The hint and error divs carry ids derived from the control id (every
+ * caller already matches `htmlFor` to the control's own id) and are tied to
+ * the control through aria-describedby, so screen readers announce them with
+ * the control instead of as free-floating text. A control that already
+ * carries its own aria-describedby (a longer page-level note) keeps it and
+ * gains the hint/error ids after it; the scaffold never clobbers it.
+ */
 export function Field({
   label,
   htmlFor,
@@ -299,14 +308,21 @@ export function Field({
   required?: boolean
   children: ReactNode
 }) {
+  const describedBy = [hint ? `${htmlFor}-hint` : '', error ? `${htmlFor}-error` : ''].filter(Boolean).join(' ')
+  let control = children
+  if (describedBy && isValidElement(children)) {
+    const existing = (children.props as Record<string, unknown>)['aria-describedby']
+    const merged = [typeof existing === 'string' ? existing.trim() : '', describedBy].filter(Boolean).join(' ')
+    control = cloneElement(children as ReactElement<Record<string, unknown>>, { 'aria-describedby': merged })
+  }
   return (
     <div className="field">
       <label className="field-label" htmlFor={htmlFor}>
         {label} {required && <span className="req" aria-hidden="true">*</span>}
       </label>
-      {children}
-      {hint && <div className="field-hint">{hint}</div>}
-      {error && <div className="field-error" role="alert">{error}</div>}
+      {control}
+      {hint && <div className="field-hint" id={`${htmlFor}-hint`}>{hint}</div>}
+      {error && <div className="field-error" id={`${htmlFor}-error`} role="alert">{error}</div>}
     </div>
   )
 }
