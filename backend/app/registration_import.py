@@ -1140,8 +1140,10 @@ def commit_registration_import(
                         "id": user_id,
                         "tenant": event_tenant_id,
                         "email": member_prev.email,
-                        "name": member_prev.name or member_prev.email,
-                        "registration_id": member_prev.registration_id or None,
+                        "name": (member_prev.name or member_prev.email)[:160],
+                        "registration_id": (member_prev.registration_id[:64] or None)
+                        if member_prev.registration_id
+                        else None,
                     },
                 )
                 participants_created.append(
