@@ -1,0 +1,96 @@
+# Optional coding-agent Codespace: organizer wiring
+
+- Project: Bug Hunt CTF platform (Fall Back event, Software Development Club, VIT Bhopal University)
+- Status: CURRENT for the optional Level 3 path; the default event mode stays manual coding and this path never blocks registration, coding, submission, evaluation, or results
+- Audience: organizers and the build team
+
+This document explains how to publish and hand out the optional coding-agent
+GitHub Codespace. The participant-facing walkthrough is
+[`codespace/PARTICIPANT_GUIDE.md`](../codespace/PARTICIPANT_GUIDE.md). The harness
+packaging (devcontainer, Dockerfile, post-create, welcome, `.gitignore`)
+lives under `codespace/`.
+
+## What it is and what it is not
+
+- It IS an optional Level 3 workspace: a ready-to-use browser VS Code Codespace
+  with the Marina app, its dependencies, and the OpenAI Codex CLI installed. The
+  student signs in with their OWN free ChatGPT account.
+- It is NOT a platform component. The Codespace is a separate GitHub repository
+  a team opens; the platform never embeds, controls, or monitors it.
+- It bakes in NO secret. The event never issues, stores, or sees any AI account,
+  token, or key. The student's Codex credential is created at sign-in time under
+  the Codespace's `$CODEX_HOME` and is never part of the repository.
+
+## Build the participant repository
+
+The Codespace repository is assembled from one challenge option's participant
+file set plus the harness. The builder reuses the challenge build's leakage lint,
+so no organizer material can reach the Codespace.
+
+```bash
+# from the repo root, after the challenge build has produced the manifests
+python3 scripts/build_codespace_repo.py --option a --out /tmp/marina-codespace-a
+python3 scripts/build_codespace_repo.py --option b --out /tmp/marina-codespace-b
+```
+
+Each output directory is a normal repository root (challenge app + `.devcontainer/`
++ `CODESPACE.md` + `.gitignore`). The builder refuses to write inside the platform
+repository and fails if the leakage lint finds any restricted token. The `agent/`
+Level 3 brief directory is stripped; agent rules reach participants through the
+platform Level 3 brief, and no credential path is created in the repository.
+
+## Publish and hand out
+
+1. Create one GitHub repository per option your event uses (A, B, or both). A
+   single repository per option is enough for every team on that option; the
+   challenge is identical across teams.
+2. Push the assembled tree to that repository:
+
+   ```bash
+   cd /tmp/marina-codespace-a
+   git init && git add -A && git commit -m "Marina coding-agent Codespace (Fall Back)"
+   git remote add origin <your-new-repo-url>
+   git push -u origin main
+   ```
+
+3. Share the Codespace launch with participants one of two ways:
+   - the repository's Code > Codespaces menu (participants create their own), or
+   - a deep link of the form `https://codespaces.new/<owner>/<repo>`.
+4. Optionally set `codespace_url` on the team's assignment so the platform can
+   surface the launch link. The assignment already carries `repo_url` and
+   `codespace_url` fields (`app.assignments`); point `codespace_url` at the
+   `https://codespaces.new/...` link. This is optional: the Codespace works
+   without any platform change.
+
+## Account and quota facts to communicate
+
+- A free GitHub account is enough; Codespaces free core-hours are limited per
+  month. Tell participants to stop the Codespace when idle.
+- A free ChatGPT account is enough to sign in; Codex usage availability and
+  limits vary by plan and OpenAI policy. A paid plan only raises limits; it is
+  not required to sign in.
+- Free-tier limits and the Codex CLI version are set by OpenAI and can change.
+  The Codespace is verified structurally; the exact limits on the day are
+  whatever the participant's plan and OpenAI's current policy allow.
+
+## Fairness and rules posture
+
+- The Codespace is a convenience, not a monitored exam terminal. The event's
+  fairness controls (venue network isolation on the day, the honor clause, and
+  human review of every submission) still apply.
+- Agent use is a Level 3 path only. Levels 1 and 2 stay no-AI.
+- Do not use the Codespace to reach outside the challenge app. The agent works
+  only inside the repository, and the participant owns every change.
+
+## What is verified and what is not
+
+- Verified locally: both option repositories assemble; the devcontainer JSON is
+  valid; the post-create script is valid bash; the leakage lint passes on the
+  assembled trees (no organizer material, no `agent/` directory); the generated
+  Option A tree passes `npm ci` + `npm test` (66/66) and `npm start` serves
+  `/api/health`; the generated Option B tree passes `pip install -r
+  requirements.txt` + `pytest` (66 passed). These checks ran in this sandbox.
+- Not verified here (needs a real Codespace and a real ChatGPT account): the
+  image build on GitHub's builders, the `codex login --device-auth` round trip,
+  and the current free-plan usage limits. Treat those as runtime-unverified until
+  a participant completes one session end to end.
