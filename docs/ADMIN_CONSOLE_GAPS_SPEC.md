@@ -120,6 +120,15 @@ Add actual infrastructure metrics to the current System Health and Live Operatio
 
 **Priority:** P0 before bulk registration
 
+**Status (2026-12-05): IMPLEMENTED.** Backend `POST /v1/admin/events/{id}/participants/import/preview`
+(non-mutating, organizer) and `.../import/commit` (admin + step-up, all-or-nothing, idempotent by
+source-file sha256, server-side caps, audited, per-row result report) in `backend/app/routers/admin.py`;
+pure parser in `backend/app/participant_import.py`; ledger table `app.participant_import_batches`
+(migration `0037`). Console UI: `frontend/src/pages/admin/BulkImportPanel.tsx` on Admin > Participants.
+A Google-Forms `.xlsx` flattener with a dry-run anomaly report lives at
+`scripts/google_form_import.py` (stdlib only). Tests: `backend/tests/test_participant_import.py`.
+The original file is never retained (only its hash + safe counts + per-row report).
+
 Add a CSV import workflow to Admin > Participants.
 
 **Initial CSV schema**

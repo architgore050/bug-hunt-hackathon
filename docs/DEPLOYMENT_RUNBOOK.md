@@ -66,6 +66,7 @@ Environment variables (all optional in dev, see `backend/app/config.py`):
 - Kill-switch ceilings: `RUNNER_ENABLED` / `AI_ASSESSMENT_ENABLED` / `TELEMETRY_ENABLED` (all default false).
 - `MINIMUM_CLIENT_VERSION`: when set, `/v1` requests from clients older than this version (or sending no `X-Client-Version` header) are rejected with 426 `CLIENT_VERSION_UNSUPPORTED`; empty means the gate is off.
 - `HIDDEN_TEST_RUNNER_PATH`: optional external runner executable for hidden functional tests (REM-043; leave unset to disable the runner). Participant-triggered runner children receive a scrubbed environment (`PATH`, `LANG`, `TZ`, `HOME` only) — never DB URLs or secrets.
+- `PARTICIPANT_IMPORT_MAX_ROWS` (default 1000) and `PARTICIPANT_IMPORT_MAX_BYTES` (default 2 MiB): server-side bounds for the ADM-GAP-03 bulk participant import (preview and commit). A file above either ceiling is rejected closed.
 - A `.env` file next to the backend is read by pydantic-settings.
 
 ## 2. D1: OCI Always Free VM deployment (procedure; core artifacts committed, runtime unverified)
