@@ -630,6 +630,8 @@ _PARTICIPANT_ROUTE_INVENTORY = frozenset(
 # must consciously update this set in the same PR.
 _STAFF_ROUTE_INVENTORY = frozenset(
     {
+        ("POST", "/v1/admin/events/{event_id}/registration-import/commit"),
+        ("POST", "/v1/admin/events/{event_id}/registration-import/preview"),
         ("DELETE", "/v1/admin/events/{event_id}/participants/{user_id}"),
         ("DELETE", "/v1/me/sessions/{session_id}"),
         ("GET", "/"),

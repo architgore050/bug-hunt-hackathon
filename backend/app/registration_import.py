@@ -886,20 +886,24 @@ def build_registration_import_preview(
                             "message": note,
                         }
                     )
-                    if opts.require_all_members_have_email:
-                        member_prev.status = "error"
-                        team_prev.errors.append(note)
-                        preview.errors.append(
-                            {
-                                "row_number": parsed_row.row_number,
-                                "team_name": proposed_name,
-                                "member_name": member.name,
-                                "code": "MISSING_EMAIL_STRICT",
-                                "message": note,
-                            }
-                        )
-                        team_prev.members.append(member_prev)
-                        continue
+                if opts.require_all_members_have_email:
+                    strict_note = (
+                        f"Member {member.name} ({member.registration_id or 'no reg no'}) in {proposed_name} "
+                        f"(row {parsed_row.row_number}) has no valid email address."
+                    )
+                    member_prev.status = "error"
+                    team_prev.errors.append(strict_note)
+                    preview.errors.append(
+                        {
+                            "row_number": parsed_row.row_number,
+                            "team_name": proposed_name,
+                            "member_name": member.name,
+                            "code": "MISSING_EMAIL_STRICT",
+                            "message": strict_note,
+                        }
+                    )
+                    team_prev.members.append(member_prev)
+                    continue
                 # Synthetic deterministic address.
                 resolved_email = synthetic_email_for(member.registration_id, member.name, m_idx).replace(
                     f"@{SYNTHETIC_EMAIL_DOMAIN}", f"@{opts.synthetic_email_domain}"
