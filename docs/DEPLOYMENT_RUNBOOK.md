@@ -129,6 +129,101 @@ For releases that apply migrations `0006_remove_legacy_account_tokens.sql`, `000
 - Legacy invite and public reset-token tables are dropped by migration `0006_remove_legacy_account_tokens.sql`. Account lifecycle status is removed by `0007_remove_account_status.sql`; disabled/disqualified legacy users have memberships detached, password hashes cleared and sessions revoked before the column is dropped. Migration `0008_drop_team_status.sql` removes the obsolete team status column; disqualification is represented by removing the member/team. User rows remain for scoring/audit foreign-key history.
 - Seeded deployments are single-tenant (the dev seed creates exactly one tenant, `sdc-vitb`), no seeded user exists in more than one tenant, and accounts are administrator-created only, so the sign-in pages carry no organization field: the optional field's hint described a state no seeded login can reach, and a mistyped slug returned the same generic 401 as a wrong password with nothing in the UI pointing at the culprit, so the field was removed (DECISIONS.md D-9). The login API keeps the optional tenant slug (`LoginIn.tenant`, resolved server-side, non-enumerating) for API clients. A tenant-less login whose email matches more than one tenant still fails closed with the generic 401 (the same non-enumerating `AUTH_INVALID_CREDENTIALS` as a wrong password, never an arbitrary tenant's account). When a second tenant becomes real, re-introduce a disambiguation surface on the sign-in pages; the backend contract is already in place.
 
+## Bulk registration import (one-time, staff-driven, Google Form .xlsx)
+
+After migrations and staff accounts are in place, load event registrations
+from the club's Google Forms "Responses" .xlsx export in one shot. This is a
+**one-time, staff-driven** operation; it is **not** public registration and it
+**never** touches ground truth. It runs entirely on the staff (admin) API
+process (`admin_api` role; the participant API has no user-provisioning
+grant) and writes only the `app` schema, in **one transaction**, audited as
+`registration.imported`.
+
+**What it reads.** The Google Form "Responses" sheet (sheet 1): one row per
+team; `Timestamp`, `Name`, `Reg.No.`, `Email`, `Team size`, member names +
+registration numbers across a **Solo / Duo / Trio / Quadra** grid whose shape
+depends on team size, `Attach the payment screenshot`, `12-Digit transaction
+ID`, `Referral`, and a trailing `Email Address`. **Typically only the team
+leader has an email** (column `D` or `AF`). `.xlsx` only, <= 4 MiB. The real
+Fall Back export is parsed without any third-party spreadsheet dependency.
+
+**What it creates.** One `app.teams` row per non-empty response row (random
+`join_code`, name rendered from a template, default `Team {n:02d} - {leader}`;
+placeholders `{n}`, `{leader}`, `{reg_no}`); one **passwordless `participant`
+account per member**; and `app.team_members` (`is_lead` on the top-level
+leader). Members keep their registration number in `app.users.registration_id`.
+Capacity is enforced against `max_teams`, `max_participants`, per-team
+`max_team_members`, in the same transaction while the event row is locked.
+Import is refused for `closed` / `finalized` / `archived` events.
+
+**Email policy for members without email.** Every member becomes a
+participant account, but `app.users.email` is non-null. Members with no known
+email get a **deterministic synthetic, non-deliverable address
+`member-<key>@import.invalid`** (`key` = registration number, else name
+slug; RFC 2606 reserved domain; no mail is sent). No password is set: a member
+signs in only after an administrator assigns a password
+(`POST /v1/admin/users/{user_id}/password-reset`, step-up; deliver
+out-of-band, never by email/logs), or a passwordless participant who already
+belongs to a team claims an initial password on first sign-in. Members with a
+known email keep it. The `SYNTHETIC_EMAIL` / `MISSING_EMAIL` anomalies list
+exactly which accounts need follow-up. Set `require_all_members_have_email`
+to refuse instead of assigning synthetic addresses.
+
+**Safe / idempotent re-run.** Teams are matched by rendered name within the
+event; participants by `(tenant, lower(email))` (synthetic addresses are
+deterministic); memberships `ON CONFLICT (team_id, user_id) DO NOTHING`.
+Re-running the **same file** against the same event creates nothing new and
+reports `teams_reused` / `already_in_team`; nothing is deleted or
+double-counted. `commit` re-validates inside the transaction; pass
+`expected_sha256` (from `preview`) to pin the exact file. Any blocking error
+(duplicate registration number across rows, duplicate email, invalid email,
+participant already in another team, non-participant account, team/participant
+cap, no member identity) aborts the whole transaction; **anomalies**
+(team-size mismatch vs declared `Team size`, missing email/synthetic email,
+invalid email, missing registration number, missing lead email, no member
+identity, blank rows skipped) are **surfaced, not silently dropped**.
+Preview first: `preview` writes nothing.
+
+**Console.** Staff app (admin origin), organizer **or** admin:
+`Admin > Registration import` (`/admin/registration-import`); choose event +
+file, **Preview**, review anomalies/errors, **Import**. Requires fresh
+step-up (`ADMIN_STEP_UP_REQUIRED`, 5-minute window).
+
+**Script (documented CLI; works against a deployed stack).**
+`scripts/import_registrations.py`; staff credentials come from environment,
+never source. Staff API origin = admin origin.
+
+```bash
+# converter only, no stack, no database (prints JSON teams/members/anomalies):
+backend/.venv/bin/python scripts/import_registrations.py convert     "Fall-Back registration form (Responses).xlsx"
+
+# dry-run against a live event (no writes); prints can_commit + anomalies:
+BUGHUNT_STAFF_EMAIL=organizer@example.org BUGHUNT_STAFF_PASSWORD=... BUGHUNT_STAFF_BASE_URL=https://<admin-origin> backend/.venv/bin/python scripts/import_registrations.py preview     --event-id <event-uuid> "Fall-Back registration form (Responses).xlsx"
+
+# apply (one transaction; safe to re-run; re-checks file sha256):
+BUGHUNT_STAFF_EMAIL=organizer@example.org BUGHUNT_STAFF_PASSWORD=... BUGHUNT_STAFF_BASE_URL=https://<admin-origin> backend/.venv/bin/python scripts/import_registrations.py commit     --event-id <event-uuid> "Fall-Back registration form (Responses).xlsx"
+```
+
+**API.** `POST /v1/admin/events/{event_id}/registration-import/preview` and
+`POST /v1/admin/events/{event_id}/registration-import/commit` on the **staff
+origin only**; organizer/admin + recent step-up; tenant-scoped (404 for
+unknown/foreign events); multipart `file` (.xlsx, <= 4 MiB); optional
+`create_teams` (default true), `team_name_template`, `require_all_members_have_email`, `expected_sha256`. Same error envelope (`VALIDATION_ERROR`,
+`ADMIN_STEP_UP_REQUIRED`, `AUTH_FORBIDDEN`, `NOT_FOUND`). The staff family
+`/v1/admin/*` is already proxied to the staff API on the admin origin (see
+section 6.6); the participant origin does not serve it.
+
+**Deployment integration.** No new service, process, secret, environment
+variable, migration, or network rule. The router is mounted on the staff app
+(`app.staff_app.STAFF_ROUTERS`); the console page is part of the built
+`dist/staff` bundle; run it after step 6 cutover and any `seed`, before
+event-day launch (section 3); only `admin_api` needs `app.users` INSERT
+(already granted, migration `0024`/`0031`). Run `scripts/migrate.sh` first;
+keep the `.xlsx` off the repo (it can contain personal data); keep staff
+passwords in the staff env file. `scripts/check_staff_graph_routes.py` and
+`scripts/check_participant_bundle.sh` continue to pin the staff/participant
+split.
+
 ## Worker lifecycle (REM-052 note)
 
 - Worker leader election: the deadline auto-submit scan is guarded by a session-level `pg_try_advisory_lock` on a fixed key (REM-021), so with N workers running only the elected leader runs the singleton scan; the others skip it. No external scheduler is required.

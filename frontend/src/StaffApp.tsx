@@ -10,6 +10,7 @@ import AdminChallengeTools from './pages/admin/ChallengesTabs'
 import { AdminShell } from './admin/AdminShell'
 import AdminOverview from './pages/admin/Overview'
 import AdminParticipants from './pages/admin/Participants'
+import AdminRegistrationImport from './pages/admin/RegistrationImport'
 import AdminEvaluations from './pages/admin/Evaluations'
 import AdminScoreboard from './pages/admin/Scoreboard'
 import AdminMalpractice from './pages/admin/Malpractice'
@@ -68,6 +69,7 @@ export default function StaffApp() {
       >
         <Route index element={<AdminOverview />} />
         <Route path="participants" element={<AdminParticipants />} />
+        <Route path="registration-import" element={<AdminRegistrationImport />} />
         <Route path="evaluations" element={<AdminEvaluations />} />
         <Route path="scoreboard" element={<AdminScoreboard />} />
         <Route path="malpractice" element={<AdminMalpractice />} />
