@@ -8,9 +8,9 @@ This document maps the running Bug Hunt CTF deployment (frontend + backend + tun
 
 | Surface | URL | Notes |
 | --- | --- | --- |
-| Participant frontend (primary) | https://app.echoflow.in | Cloudflare named tunnel proxies to `https://bughunt-frontend.pages.dev` (Pages CI/CD deployment) |
+| Participant frontend (primary) | https://app.echoflow.in | Cloudflare named tunnel -> local frontend nginx (`127.0.0.1:5173`); can be switched to `https://fallback-sdc.pages.dev` once Pages project is deployed |
 | Participant frontend (tunnel, alt) | https://www.echoflow.in | Same tunnel/frontend |
-| Participant frontend (Pages) | https://bughunt-frontend.pages.dev | Cloudflare Pages project `bughunt-frontend` (auto-deploy workflow on `main`) |
+| Participant frontend (Pages) | https://fallback-sdc.pages.dev | Cloudflare Pages project `fallback-sdc` (auto-deploy workflow on `main`) |
 | Participant frontend (Pages, previous) | https://echoflow-app.pages.dev | Earlier Pages project (still deployed earlier) |
 | Backend API (tunnel) | https://api.echoflow.in | Cloudflare named tunnel -> local API (`127.0.0.1:8100`) |
 | Participant API (local) | http://127.0.0.1:8100 | Docker `api` service |
@@ -39,7 +39,7 @@ Started via `docker compose` from repo root (`docker-compose.yml`).
 
 Redeploy (dev, with required envs; values shown are dev placeholders, not production secrets):
 ```bash
-FRONTEND_ORIGIN="https://echoflow-app.pages.dev,http://localhost:5173,https://www.echoflow.in,https://echoflow.in,https://app.echoflow.in,https://bughunt-frontend.pages.dev" \
+FRONTEND_ORIGIN="https://echoflow-app.pages.dev,http://localhost:5173,https://www.echoflow.in,https://echoflow.in,https://app.echoflow.in,https://fallback-sdc.pages.dev" \
 STAFF_FRONTEND_ORIGIN="http://localhost:5174" \
 VERIFICATION_SECRET="dev-only-verification-secret-change-me-0123456789" \
 JWT_SECRET_STAFF="dev-only-staff-secret-change-me-0123456789" \
@@ -60,11 +60,11 @@ docker exec -i bug-hunt-hackathon-staff-api-1 python - < scripts/seed_dev_work_d
 
 | Item | Value |
 | --- | --- |
-| Named tunnel | `bughunt` (ID `23617b23-de08-42ee-b6e3-99c055f95b10`) |
+| Named tunnel | `fallback-sdc` (ID `23617b23-de08-42ee-b6e3-99c055f95b10`) |
 | Tunnel config | `~/.cloudflared/config.yml` (local machine) |
-| Tunnel creds | `~/.cloudflared/23617b23-de08-42ee-b6e3-99c055f95b10.json` (local machine) |
-| Tunnel routes | `api.echoflow.in` -> `http://127.0.0.1:8100`, `app.echoflow.in` -> `https://bughunt-frontend.pages.dev` (serves Pages CI/CD deploy), `www.echoflow.in` -> `http://127.0.0.1:5173` |
-| Pages project | `bughunt-frontend` (`bughunt-frontend.pages.dev`) |
+| Tunnel creds | `~/.cloudflared/5c53dc03-7952-4217-891b-2afb81b4961c.json` (local machine) |
+| Tunnel routes | `api.echoflow.in` -> `http://127.0.0.1:8100`, `app.echoflow.in` -> `http://127.0.0.1:5173` (local frontend), `www.echoflow.in` -> `http://127.0.0.1:5173` |
+| Pages project | `fallback-sdc` (`fallback-sdc.pages.dev`) |
 | Pages auto-deploy | `.github/workflows/deploy-pages.yml` (on push to `main` for `frontend/**` or workflow file; also `workflow_dispatch`) |
 | Pages build | `npm run build:participant` in `frontend/`, deploy `frontend/dist/participant` |
 
