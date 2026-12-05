@@ -114,6 +114,10 @@ R2.4 Enforcement, in three layers:
 
 R2.5 What would have to change to allow AI use: a explicit organizer decision recorded as a numbered decision (no informal Slack-style flip), a version bump of the event rules with the new AI clause published before registration closes, and a platform config freeze confirming which flag states ship on event day. If organizers ever want an "AI-assisted auxiliary track" (unscored, separate prizes), the same three steps apply and the main-task prohibition stays untouched.
 
+### 4.6 Optional participant Codespace (organizer-gated, does not change R2)
+
+An optional participant coding-agent Codespace using the open-source Gemini CLI on the student's own Google account is implemented in this branch: dev container definitions in both challenge trees (`challenge-app/.devcontainer/`, `challenge-app-option-b/.devcontainer/`) plus the organizer guide `docs/CODESPACE_PARTICIPANT_GUIDE.md`. It does not flip R2. Enabling participant agent use on event day still requires the R2.5 process (explicit decision, rules version bump, config freeze). The guide records the tension between R2, the Level 3 agent rules in the challenge tree, and the participant handbook wording, all of which must be reconciled in that decision.
+
 ## 5. Provider evaluation gate for future AI scoring
 
 This gate must pass in full before anyone flips `ai_assessment_enabled` to `true` in `backend/app/config.py` (line 48). The flag is the single kill switch; while any item below is open, it stays `False`, exactly as DEC-13 requires.

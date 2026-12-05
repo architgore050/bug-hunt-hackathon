@@ -27,6 +27,14 @@ honestly.
 | `.github/workflows/` | CI: required checks (secret scan, backend quality, the backend test matrix guard, eight PostgreSQL-backed test shards + coverage gate, process isolation, backend E2E on the split stack, frontend quality incl. both artifact scans, option-b tests, challenge parity, source hygiene, container smoke) plus an advisory CodeQL scan that is feedback only and never blocks a merge |
 | `.opencode/skills/` | Project-local OpenCode skills: eight-lens code review suite and `be-ambitious` |
 
+An optional participant coding-agent Codespace is included for both Marina
+variants: `challenge-app/.devcontainer/` and
+`challenge-app-option-b/.devcontainer/` open a ready-to-use browser workspace
+with the open-source Google Gemini CLI, and each challenge tree ships a
+participant guide at `docs/CODESPACE.md`. Organizer details are in
+`docs/CODESPACE_PARTICIPANT_GUIDE.md`. The Codespace bakes in no secret; the
+student signs in with their own Google account.
+
 ## Quick start (D0 local profile)
 
 Requirements: Python 3.12+, Node 22+, a local PostgreSQL 16 or 17. The scripts
@@ -149,7 +157,8 @@ Traceability:
 `docs/AUTONOMOUS_DECISION_LOG.md`, `docs/ONE_SHOT_ACCEPTANCE_CRITERIA.md`,
 `docs/KNOWNS_LIMITATIONS_AND_FOLLOWUPS.md`. Design:
 `docs/FRONTEND_DESIGN_DIRECTION.md`. AI tooling:
-`docs/AI_TOOLING_RESEARCH_AND_DECISION.md`. Admin-console capability gaps
+`docs/AI_TOOLING_RESEARCH_AND_DECISION.md` and the participant Codespace guide
+`docs/CODESPACE_PARTICIPANT_GUIDE.md`. Admin-console capability gaps
 (the console now wires every operator action to the real API; the remaining
 rows are requirements, not implemented features):
 `docs/ADMIN_CONSOLE_GAPS_SPEC.md`.
