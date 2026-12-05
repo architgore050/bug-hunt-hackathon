@@ -189,6 +189,18 @@ test('login sends exactly the credential pair, never a tenant key (D-9 SPA contr
       'the login body is exactly the credential pair; no tenant key is ever sent'
     )
     assert.equal(sent.email, 'p1.team1@example.com')
+
+    // Belt pin against a silent re-add: even if a future change reintroduces
+    // an optional tenant parameter with the old omit-when-blank logic, this
+    // call must still send exactly the credential pair. A two-parameter login
+    // ignores the extra argument, so the assertion holds today.
+    await captured.login('p1.team1@example.com', 'Dev-only!Passw0rd!', 'sdc-vitb')
+    const resent = JSON.parse(calls.filter((c) => c.path === '/v1/auth/login')[1].body)
+    assert.deepEqual(
+      Object.keys(resent).sort(),
+      ['email', 'password'],
+      'a third argument never reintroduces a tenant key into the login body'
+    )
   } finally {
     apiMod.setAccessToken(null)
     unmockFetch()

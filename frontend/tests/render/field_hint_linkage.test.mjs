@@ -32,6 +32,40 @@ test('Field ties its hint and error text to the control via aria-describedby', a
   }
 })
 
+test('Field ties its hint to a wrapped control (the select-wrap pattern)', async () => {
+  const { load, stop } = await startHarness()
+  try {
+    const { Field } = await load('/src/ui/components.tsx')
+    const html = renderToString(
+      createElement(
+        Field,
+        { label: 'Claimed severity', htmlFor: 'f-severity', hint: 'Optional; scoring uses ground truth.' },
+        createElement(
+          'div',
+          { className: 'select-wrap' },
+          createElement(
+            'select',
+            { id: 'f-severity', className: 'select' },
+            createElement('option', { value: 'major' }, 'major'),
+            createElement('option', { value: 'minor' }, 'minor'),
+          ),
+        ),
+      ),
+    )
+    assert.ok(html.includes('id="f-severity-hint"'), 'the hint div carries an id derived from the control id')
+    assert.ok(
+      html.includes('aria-describedby="f-severity-hint"'),
+      'the wrapped select, not the wrapper div, is described by the hint text',
+    )
+    assert.ok(
+      !html.includes('<div class="select-wrap" aria-describedby'),
+      'the wrapper div never carries the describedby meant for the select inside it',
+    )
+  } finally {
+    await stop()
+  }
+})
+
 test('Field keeps a control-provided aria-describedby and only extends it', async () => {
   const { load, stop } = await startHarness()
   try {

@@ -285,13 +285,47 @@ export function ConfirmButton({
 /* ---------------- fields ---------------- */
 
 /**
+ * Attach `describe` to the control inside `node`: the element whose id
+ * matches `htmlFor`, whether the caller passed the control directly or
+ * wrapped it (the select-wrap pattern). The element's own
+ * aria-describedby (a longer page-level note) is kept and the new ids are
+ * appended; nothing is ever clobbered. Nodes without a matching descendant
+ * come back unchanged.
+ */
+function describeControl(node: ReactNode, htmlFor: string, describe: string): ReactNode {
+  if (!isValidElement(node)) return node
+  const props = node.props as { id?: string; 'aria-describedby'?: string; children?: ReactNode }
+  if (props.id === htmlFor) {
+    const existing = typeof props['aria-describedby'] === 'string' ? props['aria-describedby'].trim() : ''
+    const merged = [existing, describe].filter(Boolean).join(' ')
+    return cloneElement(node as ReactElement<Record<string, unknown>>, { 'aria-describedby': merged })
+  }
+  const children = props.children
+  if (children === undefined || children === null || typeof children === 'boolean' || typeof children === 'string' || typeof children === 'number') {
+    return node
+  }
+  if (Array.isArray(children)) {
+    let changed = false
+    const next = children.map((child) => {
+      const described = describeControl(child, htmlFor, describe)
+      if (described !== child) changed = true
+      return described
+    })
+    return changed ? cloneElement(node as ReactElement<Record<string, unknown>>, { children: next }) : node
+  }
+  const described = describeControl(children, htmlFor, describe)
+  return described === children
+    ? node
+    : cloneElement(node as ReactElement<Record<string, unknown>>, { children: described })
+}
+
+/**
  * Form field scaffold: label, control, and the hint/error text that belongs
  * to it. The hint and error divs carry ids derived from the control id (every
- * caller already matches `htmlFor` to the control's own id) and are tied to
- * the control through aria-describedby, so screen readers announce them with
- * the control instead of as free-floating text. A control that already
- * carries its own aria-describedby (a longer page-level note) keeps it and
- * gains the hint/error ids after it; the scaffold never clobbers it.
+ * caller matches `htmlFor` to the control's own id) and are tied to the
+ * control through aria-describedby, so screen readers announce them with the
+ * control instead of as free-floating text, whether the control is the direct
+ * child or wrapped (the select-wrap pattern).
  */
 export function Field({
   label,
@@ -309,18 +343,12 @@ export function Field({
   children: ReactNode
 }) {
   const describedBy = [hint ? `${htmlFor}-hint` : '', error ? `${htmlFor}-error` : ''].filter(Boolean).join(' ')
-  let control = children
-  if (describedBy && isValidElement(children)) {
-    const existing = (children.props as Record<string, unknown>)['aria-describedby']
-    const merged = [typeof existing === 'string' ? existing.trim() : '', describedBy].filter(Boolean).join(' ')
-    control = cloneElement(children as ReactElement<Record<string, unknown>>, { 'aria-describedby': merged })
-  }
   return (
     <div className="field">
       <label className="field-label" htmlFor={htmlFor}>
         {label} {required && <span className="req" aria-hidden="true">*</span>}
       </label>
-      {control}
+      {describedBy ? describeControl(children, htmlFor, describedBy) : children}
       {hint && <div className="field-hint" id={`${htmlFor}-hint`}>{hint}</div>}
       {error && <div className="field-error" id={`${htmlFor}-error`} role="alert">{error}</div>}
     </div>
