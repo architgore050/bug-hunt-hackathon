@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Wordmark } from '../../components/chrome'
 import { Panel, Button, Field, ErrorBanner, PortalHandoffNotice, isWrongPortal } from '../../ui/components'
 import { useAuth } from '../../lib/auth'
@@ -10,21 +10,34 @@ import { ShieldIcon } from '../../ui/icons'
 export default function AdminLogin() {
   const { login, user, status } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  // F-011 (AUTH_EMAIL_BRIEF.md section 5 item 5): optional organization slug;
-  // staff ambiguous-email disambiguation uses the same backend LoginIn.tenant
-  // mechanism as participant login. Blank submits exactly as before.
-  const [organization, setOrganization] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ApiRequestError | null>(null)
+
+  // Already signed in (or signed in during this render): a staff member goes
+  // straight to their console, the participant login's mirror, honoring the
+  // from target the shared RequireRole guard attached when it bounced them
+  // here. Only staff roles redirect: this artifact serves no participant
+  // routes, and the server refuses a participant credential here (403
+  // AUTH_WRONG_PORTAL), so a signed-in participant keeps the note below that
+  // points at the public site instead of being routed into a missing console.
+  useEffect(() => {
+    if (status === 'authed' && user && (user.role === 'admin' || user.role === 'organizer' || user.role === 'reviewer')) {
+      const from = (location.state as { from?: string } | null)?.from
+      navigate(from ?? staffHomePathFor(user.role), { replace: true })
+    }
+  }, [status, user, navigate, location.state])
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
     setBusy(true)
     setError(null)
     try {
-      const res = await login(email.trim(), password, organization)
+      // D-9 (DECISIONS.md): the staff artifact's sign-in page sends exactly
+      // the credential pair, same as the participant sign-in page.
+      const res = await login(email.trim(), password)
       // REM-002 Wave 4: this is the STAFF artifact's only sign-in page, so it
       // admits every staff role: reviewers land on /review, organizers and
       // admins on /admin (staffHomePathFor - staff-only import graph, PR
@@ -72,9 +85,6 @@ export default function AdminLogin() {
             </Field>
             <Field label="Password" htmlFor="admin-login-password" required>
               <input id="admin-login-password" className="input mono" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-            </Field>
-            <Field label="Organization" htmlFor="admin-login-organization" hint="Optional. Fill it in if your email is registered with more than one organization.">
-              <input id="admin-login-organization" className="input mono" type="text" autoComplete="off" maxLength={80} value={organization} onChange={(e) => setOrganization(e.target.value)} placeholder="your-organization-slug" />
             </Field>
             <Button type="submit" variant="primary" disabled={busy || !email || !password}>{busy ? 'Signing in' : 'Sign in'}</Button>
           </form>

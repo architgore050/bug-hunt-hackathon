@@ -175,6 +175,13 @@ current tree before starting.
   `event_id` to the migration-0003 uniqueness keys (level_drafts,
   participant_progress, participant_pointers) via a forward migration (this
   supersedes the standalone migration-0003 item in §3).
+  **2026-12-05 amendment (DECISIONS.md D-9):** the login page organization
+  field (F-011's user-facing leg) was removed from `main`'s platform
+  frontend: seeded deployments are single-tenant, the field's hint described
+  a state no seeded login can reach, and a mistyped slug returned the
+  generic 401 with no UI indication of the culprit. The backend
+  `LoginIn.tenant` API, the 0031/0032 indexes and the fail-closed ambiguity
+  behavior stay; the SPA login now sends exactly the credential pair.
   **Landed 2026-12-02, the migration-0003 slice only:**
   `0025_event_scoped_flow_uniqueness.sql` (constraint/concurrency tests in
   `tests/test_flow_uniqueness_event_scope.py`); the other DB-4 sub-items above
@@ -362,7 +369,7 @@ Underway by: Archit (in progress; cloud-agent one-shot): L3 side-quest structure
 - [ ] **Tests**: `test_db4_catalog_integrity.py` (11, PG-gated), `test_db4_multi_event_isolation.py` (6, skips until Archit's 0025 keys), `test_db4_transitional_premerge.py` (4, self-retiring).
 - [ ] **Docs**: new `docs/implementation/DB-4/*` (STATUS, WAVE_LOG, DECISIONS, QUERY_MAP, SCHEMA_MAP, SOURCE_MATRIX, MIGRATION_RUNBOOK, 24 review records) + DATA_MODEL/API_REFERENCE/SCORING_MODEL sync.
 
-Gated / deferred: Wave 3 tenant-local email uniqueness (`0027_users_email_tenant_unique.sql` not authored) blocked on owner Q1/Q2; multi-event isolation tests un-skip only after Archit's migration-0003 keys land (already in `main`).
+Gated / deferred: Wave 3 tenant-local email uniqueness was once gated on owner Q1/Q2; it shipped as migration `0031_db4_tenant_scoped_email.sql` + the additive `LoginIn.tenant` (D-6), and the login page organization field was later removed from `main`'s frontend (D-9) while the API contract stays. Multi-event isolation tests un-skip only after Archit's migration-0003 keys land (already in `main`).
 
 ### 9.3 PR #102 → living PR devansh1012007#71 (OPEN) - REM-002 / AUD-038 process isolation
 
