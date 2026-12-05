@@ -1,0 +1,25 @@
+{
+  "name": "Marina challenge (Node) + Gemini CLI",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:22-bookworm",
+  "remoteUser": "node",
+  "containerEnv": {
+    "GEMINI_TELEMETRY_ENABLED": "false"
+  },
+  "postCreateCommand": "npm install -g @google/gemini-cli && (npm ci --no-audit --no-fund || npm install --no-audit --no-fund)",
+  "postAttachCommand": "bash .devcontainer/welcome.sh",
+  "forwardPorts": [4173],
+  "portsAttributes": {
+    "4173": {
+      "label": "Marina app (open http://localhost:4173)",
+      "onAutoForward": "notify"
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "files.trimTrailingWhitespace": true,
+        "files.insertFinalNewline": true
+      }
+    }
+  }
+}

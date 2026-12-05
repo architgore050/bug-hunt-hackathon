@@ -1,6 +1,9 @@
 {
   "generated_by": "scripts/build_marina_challenge.py",
   "files": [
+    ".devcontainer/devcontainer.json",
+    ".devcontainer/welcome.sh",
+    ".gemini/settings.json",
     "README.md",
     "agent/AGENT_RULES.md",
     "agent/DRAFT_NOTES.md",
@@ -24,6 +27,7 @@
     "docs/API.md",
     "docs/ARCHITECTURE.md",
     "docs/CHANGELOG.md",
+    "docs/CODESPACE.md",
     "docs/CONFIG.md",
     "docs/DATA_MODEL.md",
     "domain/audit/digest.js",
