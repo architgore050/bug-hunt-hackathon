@@ -49,6 +49,10 @@ export default function AdminParticipants() {
   const { user } = useAuth()
   const queryClient = useQueryClient()
   const isAdmin = user?.role === 'admin'
+  // Walk-in registration (participant create / move / remove) is open to any
+  // staff role at the console; staff-account creation and password resets stay
+  // admin-only.
+  const isStaff = user?.role === 'admin' || user?.role === 'organizer'
   // R4-M2: the shell-preferred default (persisted id, then the live event,
   // then the newest) now lives in the shared SelectedEvent context, so this
   // page, the shell header chip and the other admin pages all follow one
@@ -186,7 +190,7 @@ export default function AdminParticipants() {
 
   async function registerParticipant(e: React.FormEvent) {
     e.preventDefault()
-    if (!isAdmin || !elevated || !eventId || !form.team_id) return
+    if (!isStaff || !elevated || !eventId || !form.team_id) return
     setBusy(true)
     clearMessages()
     try {
@@ -217,7 +221,7 @@ export default function AdminParticipants() {
   }
 
   async function moveParticipant(participant: Participant) {
-    if (!isAdmin || !elevated || !eventId) return
+    if (!isStaff || !elevated || !eventId) return
     const team_id = teamChoices[participant.id] ?? participant.team_id
     if (team_id === participant.team_id) return
     setBusy(true)
@@ -238,7 +242,7 @@ export default function AdminParticipants() {
   }
 
   async function removeParticipant(participant: Participant) {
-    if (!isAdmin || !elevated || !eventId) return
+    if (!isStaff || !elevated || !eventId) return
     setBusy(true)
     clearMessages()
     try {
@@ -304,12 +308,12 @@ Participants without a password choose one at first sign-in. Staff receive an ad
       {error && <div className="banner banner-tone-danger" role="alert">{error}</div>}
       {notice && <div className="banner banner-tone-ok" role="status">{notice}</div>}
 
-      {isAdmin && (
+      {isStaff && (
         <StepUpPanel
           stepUpUntil={stepUpUntil}
           onStepUp={setStepUpUntil}
           nowMs={nowMs}
-          note="Staff and participant registration, team creation/changes, removal and password resets require a fresh admin password confirmation, valid for five minutes."
+          note="Participant registration, team creation/changes and removal require a fresh staff password confirmation, valid for five minutes. Staff-account creation and password resets are admin-only."
         />
       )}
 
@@ -345,8 +349,8 @@ Participants without a password choose one at first sign-in. Staff receive an ad
       {eventId && (
         <>
           <div className="grid-2">
-            <Panel exhibit="02" title="Register participant" actions={isAdmin && !elevated ? <StepUpGateHint /> : undefined}>
-              {isAdmin ? (
+            <Panel exhibit="02" title="Register participant" actions={isStaff && !elevated ? <StepUpGateHint /> : undefined}>
+              {isStaff ? (
                 <form onSubmit={registerParticipant} className="stack" style={{ gap: 12 }}>
                   <Field label="Email address" htmlFor="participant-email" required>
                     <input id="participant-email" className="input" type="email" autoComplete="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
@@ -368,7 +372,7 @@ Participants without a password choose one at first sign-in. Staff receive an ad
                   </p>
                 </form>
               ) : (
-                <p className="muted small">Participant registration is restricted to administrators.</p>
+                <p className="muted small">Participant registration is restricted to staff.</p>
               )}
             </Panel>
 
@@ -434,7 +438,7 @@ Participants without a password choose one at first sign-in. Staff receive an ad
                     <thead>
                       <tr>
                         <th scope="col">Email</th><th scope="col">Name</th><th scope="col">Team</th><th scope="col">Password</th>
-                        {isAdmin && <th scope="col">Admin actions</th>}
+                        {isStaff && <th scope="col">Actions</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -444,7 +448,7 @@ Participants without a password choose one at first sign-in. Staff receive an ad
                           <td>{participant.name}</td>
                           <td>{participant.team_name}</td>
                           <td><Chip tone={participant.password_set ? 'ok' : 'warn'}>{participant.password_set ? 'set' : 'first sign-in pending'}</Chip></td>
-                          {isAdmin && (
+                          {isStaff && (
                             <td style={{ minWidth: 280 }}>
                               <div className="stack" style={{ gap: 8 }}>
                                 <div style={{ display: 'flex', gap: 6 }}>
@@ -479,13 +483,15 @@ Participants without a password choose one at first sign-in. Staff receive an ad
                                   </div>
                                 ) : (
                                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                                    <button
-                                      ref={(node) => { resetTriggerRefs.current[participant.id] = node }}
-                                      type="button"
-                                      className="btn btn-ghost btn-sm"
-                                      disabled={busy || !elevated}
-                                      onClick={() => { setResetTarget(participant.id); setResetPasswordValue('') }}
-                                    >Reset password</button>
+                                    {isAdmin && (
+                                      <button
+                                        ref={(node) => { resetTriggerRefs.current[participant.id] = node }}
+                                        type="button"
+                                        className="btn btn-ghost btn-sm"
+                                        disabled={busy || !elevated}
+                                        onClick={() => { setResetTarget(participant.id); setResetPasswordValue('') }}
+                                      >Reset password</button>
+                                    )}
                                     <ConfirmButton
                                       label="Remove participant"
                                       confirmLabel="Confirm removal"

@@ -442,6 +442,25 @@ def require_rules_accepted(p: Principal) -> None:
 STEP_UP_WINDOW_S = 300
 
 
+def _step_up_is_fresh(p: Principal) -> bool:
+    """Server-side freshness check for a recent step-up (AUTH-09).
+
+    step_up_at is written by PostgreSQL now(); compare it against the DB clock
+    (TIM-01/02) so app/DB skew cannot widen the step-up window.
+    """
+    from datetime import timedelta
+
+    with app_session() as s:
+        row = s.execute(
+            text("SELECT step_up_at FROM app.sessions WHERE id = CAST(:sid AS uuid)"),
+            {"sid": p.session_id},
+        ).first()
+        step_up_at = row[0] if row else None
+        # PDF-Q5: compare against the DB clock (same alignment as review.claim).
+        now = db_now(s)
+    return step_up_at is not None and step_up_at >= now - timedelta(seconds=STEP_UP_WINDOW_S)
+
+
 def step_up_verified(request: Request, p: Principal = Depends(get_principal)) -> Principal:
     """ADMIN_STEP_UP_REQUIRED: sensitive routes require recent step-up (AUTH-09).
 
@@ -453,19 +472,22 @@ def step_up_verified(request: Request, p: Principal = Depends(get_principal)) ->
     """
     if p.role not in ("organizer", "admin"):
         raise ApiError("AUTH_FORBIDDEN")
-    from datetime import timedelta
+    if not _step_up_is_fresh(p):
+        raise ApiError("ADMIN_STEP_UP_REQUIRED")
+    return p
 
-    with app_session() as s:
-        row = s.execute(
-            text("SELECT step_up_at FROM app.sessions WHERE id = CAST(:sid AS uuid)"),
-            {"sid": p.session_id},
-        ).first()
-        step_up_at = row[0] if row else None
-        # PDF-Q5: step_up_at is written by PostgreSQL now(); compare it against
-        # the DB clock (TIM-01/02) so app/DB skew cannot widen the step-up
-        # window. Same alignment as review.claim_item's claim-freshness check.
-        now = db_now(s)
-    if step_up_at is None or step_up_at < now - timedelta(seconds=STEP_UP_WINDOW_S):
+
+def require_staff_step_up(request: Request, p: Principal = Depends(get_principal)) -> Principal:
+    """Any staff role (admin/organizer/reviewer) with a fresh step-up.
+
+    Used for last-minute walk-in registration from the staff console: any staff
+    member may register a participant or create a team after a fresh step-up,
+    not only admins. The /v1/auth/step-up endpoint is open to any authenticated
+    staff session, so a reviewer can satisfy this the same way an admin does.
+    """
+    if p.role not in ("admin", "organizer", "reviewer"):
+        raise ApiError("AUTH_FORBIDDEN")
+    if not _step_up_is_fresh(p):
         raise ApiError("ADMIN_STEP_UP_REQUIRED")
     return p
 

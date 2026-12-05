@@ -157,35 +157,26 @@ def test_admin_only_participant_registration_move_remove_and_password_reset(clie
     assert denied_move.status_code == 401
     assert denied_move.json()["error"]["code"] == "AUTH_SESSION_REVOKED"
 
-    # Organizers can inspect the roster but cannot create, move, remove or reset participants.
+    # Organizers (any staff role) may take walk-in registrations after a fresh
+    # step-up. Password resets and staff-account creation remain admin-only.
     organizer = _staff(client, "organizer@example.com")
     organizer.post("/v1/auth/step-up", json={"password": STAFF_PW}).raise_for_status()
     assert organizer.get(f"/v1/admin/events/{event_id}/participants").status_code == 200
-    denied_team = organizer.post(
-        f"/v1/admin/events/{event_id}/teams",
-        json={"name": f"Organizer denied {uuid.uuid4().hex[:8]}"},
-    )
-    assert denied_team.status_code == 403
-    denied_register = organizer.post(
+    org_register = organizer.post(
         f"/v1/admin/events/{event_id}/participants",
         json={
-            "email": f"not-admin-{uuid.uuid4().hex[:8]}@example.com",
-            "name": "Not an Admin",
+            "email": f"org-walkin-{uuid.uuid4().hex[:8]}@example.com",
+            "name": "Organizer Walk-in",
             "team_id": team_a,
         },
     )
-    assert denied_register.status_code == 403
-    assert denied_register.json()["error"]["code"] == "AUTH_FORBIDDEN"
-    denied_move = organizer.patch(
-        f"/v1/admin/events/{event_id}/participants/{participant_id}/team",
-        json={"team_id": team_b},
-    )
-    assert denied_move.status_code == 403
+    assert org_register.status_code == 201, org_register.text
     denied_reset = organizer.post(
         f"/v1/admin/users/{participant_id}/password-reset",
         json={"password": "Organizer-Reset-Password-123"},
     )
     assert denied_reset.status_code == 403
+    assert denied_reset.json()["error"]["code"] == "AUTH_FORBIDDEN"
 
     moved = admin.patch(
         f"/v1/admin/events/{event_id}/participants/{participant_id}/team",

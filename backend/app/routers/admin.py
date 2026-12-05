@@ -38,7 +38,7 @@ from .. import security
 from ..audit import audit_verify, audit_write
 from ..config import settings
 from ..db import app_session, db_now, health_probe, uuid7
-from ..deps import Principal, require_organizer, step_up_verified
+from ..deps import Principal, require_organizer, require_staff_step_up, step_up_verified
 from ..errors import ApiError, require_reason
 from ..jobs import enqueue, stage_release_blockers
 from ..paths import normalize_virtual_path
@@ -1148,7 +1148,7 @@ class TeamIn(BaseModel):
 
 
 @router.post("/admin/events/{event_id}/teams", status_code=201)
-def create_team(event_id: str, body: TeamIn, request: Request, p: Principal = Depends(admin_step_up_verified)):
+def create_team(event_id: str, body: TeamIn, request: Request, p: Principal = Depends(require_staff_step_up)):
     import secrets
 
     with app_session() as s:
@@ -1228,7 +1228,7 @@ def register_event_participant(
     event_id: str,
     body: ParticipantCreateIn,
     request: Request,
-    p: Principal = Depends(admin_step_up_verified),
+    p: Principal = Depends(require_staff_step_up),
 ):
     """Create a passwordless participant and attach them directly to an event team."""
     user_id = None
@@ -1379,7 +1379,7 @@ def reassign_event_participant(
     user_id: str,
     body: ParticipantTeamIn,
     request: Request,
-    p: Principal = Depends(admin_step_up_verified),
+    p: Principal = Depends(require_staff_step_up),
 ):
     with app_session() as s:
         require_event_in_tenant(s, event_id, p.tenant_id)  # REM-001 tenant scope
@@ -1440,7 +1440,7 @@ def remove_event_participant(
     event_id: str,
     user_id: str,
     request: Request,
-    p: Principal = Depends(admin_step_up_verified),
+    p: Principal = Depends(require_staff_step_up),
 ):
     with app_session() as s:
         require_event_in_tenant(s, event_id, p.tenant_id)  # REM-001 tenant scope
