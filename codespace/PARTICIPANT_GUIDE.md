@@ -1,0 +1,165 @@
+# Optional coding-agent Codespace (Fall Back, Level 3)
+
+- Project: Bug Hunt CTF platform (Fall Back event, Software Development Club, VIT Bhopal University)
+- Status: optional participant path for Level 3 repair work; the default event mode stays manual coding
+- Audience: participants who want to use an AI coding agent with their own account
+
+This guide is for the OPTIONAL coding-agent GitHub Codespace. It is one of two
+ways to work the Level 3 repair tickets; the other is editing the app on your
+own laptop. Using the agent is never required, and the event does not provide,
+issue, store, or see any AI account, token, or key. You bring your own free
+ChatGPT account and sign in yourself.
+
+## What this Codespace gives you
+
+- A ready-to-use browser VS Code workspace with the Marina challenge app and its
+  dependencies already installed.
+- The OpenAI Codex CLI (`codex`) installed globally. Its first-run flow is
+  "Sign in with ChatGPT".
+- The app ready to start on a forwarded port (4173 Option A, 8081 Option B)
+  with its dependencies already installed, so you can reproduce a failure,
+  apply a fix with the agent, and verify it, all in the same workspace.
+
+Nothing secret is baked into the Codespace. Your ChatGPT credentials are created
+inside your Codespace at sign-in time, stored under `$CODEX_HOME` (not in the
+repository), and are never part of any file you submit. The event never issues,
+stores, or sees them; they belong to your own ChatGPT account.
+
+## Before you start
+
+1. A GitHub account. A free account is enough to open a Codespace within the
+   monthly free core-hour allowance. Check your remaining allowance at
+   https://github.com/settings/billing before the event; if it is exhausted,
+   use the local VS Code fallback in "If you cannot use a Codespace".
+2. A free ChatGPT account at https://chatgpt.com. Sign-in is OAuth against your
+   own account; no token is provided by the event. Whether Codex usage is
+   available on a free plan, and its limits, are set by OpenAI and can change
+   (see OpenAI's current Codex documentation); a paid plan only raises limits.
+   If Codex is not available on your account on the day, use the local fallback.
+3. The repository for your team's locked option (A or B), opened in Codespaces
+   from the "Code" menu on the repository page, or from the launch link your
+   organizers share.
+
+## Open the Codespace
+
+1. Open your team's challenge repository on GitHub.
+2. Choose Code, then the Codespaces tab, then Create codespace. The first build
+   takes a few minutes while the image installs the app dependencies and the
+   Codex CLI.
+3. When the browser VS Code opens, the post-create step has already installed
+   dependencies and printed the next steps. The forwarded ports 4173 (Option A)
+   and 8081 (Option B) appear in the Ports panel.
+
+## Sign in with your own ChatGPT account
+
+The Codex CLI needs to be authenticated once per Codespace. In a Codespace the
+device-code flow is the reliable path because it does not depend on a localhost
+redirect.
+
+1. Open a terminal in the Codespace (Terminal, New Terminal).
+2. Run:
+
+   ```bash
+   codex login --device-auth
+   ```
+
+3. A URL and a short code appear in the terminal. Open the URL in your browser,
+   sign in with your own ChatGPT account, and enter the code.
+4. Confirm with:
+
+   ```bash
+   codex login status
+   ```
+
+This is OAuth: you authorize the Codex CLI against your own ChatGPT account; the
+CLI stores the resulting credential locally under `$CODEX_HOME`, never in this
+repository. Device-code sign-in must be enabled in your ChatGPT security settings
+(or, for a workspace account, your admin's workspace permissions); if it is not
+available, use the browser-redirect flow below or the local fallback.
+
+If you prefer the browser-redirect flow, run `codex login`, forward port 1455 in
+the Ports panel, and complete the sign-in in the forwarded browser tab. The
+device-code flow above avoids that extra step. To sign out and remove the stored
+credential, run `codex logout`.
+
+The event never receives your token. Do not paste your token, password, or
+recovery codes anywhere in the repository, a report, or a message to organizers,
+and do not commit anything under `$CODEX_HOME`.
+
+## Run the agent on the challenge
+
+1. Start from the Level 3 prompt template so every team's first move is the
+   same (the template is in the Level 3 workspace brief your team receives when
+   it enters the Level 3 workspace).
+2. Run the agent from the repository root:
+
+   ```bash
+   codex
+   ```
+
+3. Paste the ticket text under the template, keep the constraints verbatim, and
+   let the agent reproduce the failure before it changes anything.
+4. Review every change yourself. The agent's output is a draft; you own your
+   submission.
+
+## Reproduce and verify
+
+Run the app and its checks in the same Codespace:
+
+- Option A (Node/Express):
+
+  ```bash
+  npm start          # http://localhost:4173
+  npm test           # the shipped suite
+  ```
+
+- Option B (FastAPI + SQLite):
+
+  ```bash
+  .venv/bin/python main.py   # http://localhost:8081
+  .venv/bin/pytest           # the shipped suite
+  ```
+
+Use the forwarded port URL in the Ports panel to open the app in your browser.
+
+## Rules for agent use (Level 3 only)
+
+These mirror the app's agent rules. Breaking any of them is a competition
+violation.
+
+1. Scope: the agent works only inside this repository folder. No new
+   dependencies beyond what the app already lists.
+2. Scope of knowledge: never point the agent at platform storage, other teams'
+   work, or anything outside this workspace.
+3. Logging: keep the session in the workspace log (`AGENT_LOG.txt`).
+   Organizers may ask to see it.
+4. Human verification: the agent's output is a draft. A human reviews every
+   change before it is accepted.
+5. Reproduce first: a fix is accepted only with the failing check it turns
+   green.
+6. No new defects: after each accepted change the suite must have no fewer
+   failures than before, and the fixed flow must work end to end.
+
+Levels 1 and 2 stay no-AI. The Codespace is an optional Level 3 path only.
+
+## If you cannot use a Codespace
+
+Use the local fallback: clone the repository, install Node 22.13 or newer (and
+Python 3.12 plus nginx for Option B), and run the app on your own machine with
+the same commands above. The challenge and the rules are identical; only the
+editor differs. A participant without an unused Codespace allowance, or on an
+unsupported browser, is not disadvantaged in score.
+
+## Known limits and honest caveats
+
+- Free ChatGPT usage limits vary by plan and can change; if you hit a limit the
+  agent pauses until it resets. Plan the session so the agent is not on the
+  critical path for every ticket.
+- Codespaces free core-hours are limited per month. Stop the Codespace when you
+  are not using it to conserve hours.
+- The Codespace is a convenience, not a monitored exam terminal. The event's
+  fairness controls (network isolation on the day, the honor clause, and human
+  review) still apply. Do not use the Codespace to reach outside the challenge.
+- The image and the sign-in flow are verified structurally; the exact Codex CLI
+  version and the ChatGPT plan limits are set by OpenAI and can change. Check
+  `codex --version` and the OpenAI help page for your plan on the day.

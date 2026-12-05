@@ -1,0 +1,22 @@
+# Dependency and runtime artifacts created inside the Codespace.
+node_modules/
+.venv/
+venv/
+data/
+logs/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.sqlite
+*.db
+
+# Agent session logs are workspace-local, never part of a submission.
+AGENT_LOG.txt
+agent/AGENT_LOG.txt
+
+# Coding-agent credentials live under $CODEX_HOME, never in this repository.
+.codex/
+.openai/
+.env
+*.pem
+*.key

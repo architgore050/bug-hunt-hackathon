@@ -1,0 +1,31 @@
+Fall Back - Marina coding-agent workspace
+==========================================
+
+This Codespace is READY. The challenge app and its dependencies are installed,
+and the OpenAI Codex CLI is available as `codex`. Nothing secret is baked in.
+
+Sign in with your OWN free ChatGPT account (the event never sees your token):
+
+    codex login --device-auth
+
+  A URL and a short code appear. Open the URL in your browser, sign in with your
+  ChatGPT account, and type the code. In a Codespace this device-code flow is
+  the reliable path. If you prefer the browser-redirect flow, run `codex login`
+  and forward port 1455 first (see the participant guide).
+
+Then run the agent against the challenge repository:
+
+    codex
+
+  Start from the Level 3 prompt template and work ticket by ticket. Every change
+  is a draft until a human on your team reviews and accepts it.
+
+Run the app to reproduce and verify fixes:
+
+    Option A (Node):  npm start            -> http://localhost:4173
+    Option B (FastAPI): .venv/bin/python main.py  -> http://localhost:8081
+
+Full instructions: CODESPACE.md in this repository root.
+
+Rules reminder: repository scope only, no new dependencies, reproduce every fix,
+and log the session. The agent's output is a draft; you own your submission.

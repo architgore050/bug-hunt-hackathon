@@ -1,0 +1,53 @@
+# Devcontainer image for the optional Fall Back coding-agent workspace.
+#
+# Base: Microsoft's Node 22 devcontainer image (Node 22, npm, git, and a
+# non-root `node` user with passwordless sudo). It is public and free.
+#
+# On top we add:
+#   - Python 3 + pip + nginx, so the same image runs BOTH challenge options
+#     (Option A is Node/Express on :4173, Option B is FastAPI + nginx on :8081).
+#     A standalone CPython 3.12 (python3.12, via uv) satisfies Option B's
+#     "Python 3.12 or newer" requirement; system python3 (3.11) stays for any
+#     incidental tooling.
+#   - The OpenAI Codex CLI (@openai/codex), the coding agent whose first-run
+#     flow is "Sign in with ChatGPT". The student signs in with their OWN
+#     ChatGPT account; no token, key, or credential is baked into this image.
+#
+# No secret is added in any layer. The student's Codex credentials are created
+# at sign-in time under $CODEX_HOME (/home/node/.codex) and never committed.
+FROM mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm
+
+USER root
+
+# Python 3, pip, and nginx cover the Option B (FastAPI + SQLite + nginx) tree.
+# build-essential and libpq-dev are not needed; both options use SQLite only.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        python3 \
+        python3-pip \
+        python3-venv \
+        nginx \
+        ca-certificates \
+        curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# uv installs a standalone CPython 3.12 so Option B ("Python 3.12 or newer")
+# works regardless of the Debian base's system python3 version. World-readable
+# so the non-root `node` user can build venvs from it. No secret involved.
+RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python
+RUN uv python install 3.12 \
+    && ln -sf "$(uv python find 3.12)" /usr/local/bin/python3.12 \
+    && chmod -R a+rX /opt/uv-python
+
+# Install the OpenAI Codex CLI globally for every user. The npm package is the
+# canonical distribution published by OpenAI; do not substitute look-alike
+# third-party packages. This installs the harness only, not any credential.
+RUN npm install -g @openai/codex
+
+# Pre-create the Codex home so `codex login` works on first use; the student's
+# own sign-in writes credentials here, never into the repository.
+RUN mkdir -p /home/node/.codex && chown node:node /home/node/.codex
+
+# Restore the non-root default user the base image defines.
+USER node
