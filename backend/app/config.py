@@ -232,7 +232,8 @@ class Settings(BaseSettings):
     max_concurrent_requests_per_user: int = 20
     # Per-team member cap enforced on every roster add/reassign. The separate
     # event-wide participant cap is stored on the events row.
-    max_team_members: int = 6
+    # Event setting (Fall Back 2026): raised from 6 to 10 by the organizer.
+    max_team_members: int = 10
     # Artifact uploads (Levels 3-4): spec default 5 MB; the transport cap adds
     # headroom for multipart encoding. Configurable per deployment.
     max_upload_bytes: int = 6 * 1024 * 1024
