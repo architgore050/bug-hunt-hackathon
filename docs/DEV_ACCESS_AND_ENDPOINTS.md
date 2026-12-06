@@ -1,45 +1,74 @@
-Status: dev reference as of 2026-12-05 (live Docker stack + Cloudflare tunnel). Dev-only; rotate all credentials before any real/public event.
+Status: dev reference as of 2026-12-06 (two coexisting Docker stacks on one laptop plus Cloudflare quick tunnels and Cloudflare Pages). Dev-only accounts and credentials; rotate everything before any real/public event. Deployment topology: `docs/EVENT_DEPLOYMENT_LAPTOP_TUNNEL.md`.
 
 # Developer Access and Endpoint Map
 
-This document maps the running Bug Hunt CTF deployment (frontend + backend + tunnel), the key API endpoints, and the dev/event accounts created for developer work.
+This document maps the running Bug Hunt CTF deployments (event stack, development stack, public frontends), the key API endpoints, and the dev/event accounts created for developer work.
 
-## 1. Live URLs
+## 1. URLs and ports
+
+No domain is owned, so public backend URLs are **ephemeral Cloudflare quick
+tunnel** URLs. Read the current URL from the running `cloudflared` process; it
+changes on every restart. Never record a quick tunnel URL here as permanent.
 
 | Surface | URL | Notes |
 | --- | --- | --- |
-| Participant frontend (primary) | https://app.echoflow.in | Cloudflare named tunnel -> local frontend nginx (`127.0.0.1:5173`); can be switched to `https://fallback-sdc.pages.dev` once Pages project is deployed |
-| Participant frontend (tunnel, alt) | https://www.echoflow.in | Same tunnel/frontend |
-| Participant frontend (Pages) | https://fallback-sdc.pages.dev | Cloudflare Pages project `fallback-sdc` (auto-deploy workflow on `main`) |
-| Participant frontend (Pages, previous) | https://echoflow-app.pages.dev | Earlier Pages project (still deployed earlier) |
-| Backend API (tunnel) | https://api.echoflow.in | Cloudflare named tunnel -> local API (`127.0.0.1:8100`) |
-| Participant API (local) | http://127.0.0.1:8100 | Docker `api` service |
-| Staff/admin API (local, internal) | http://127.0.0.1:8101 (container) | Docker `staff-api` service (not publicly published; internal compose network) |
-| Participant frontend (local) | http://127.0.0.1:5173 | Docker nginx serving `dist/participant`, proxies `/v1,/health` to `api:8100` |
-| Staff frontend (local) | http://127.0.0.1:5174 | Docker nginx serving `dist/staff`, proxies to `staff-api:8101` |
+| Participant frontend (Pages, current) | `https://fallback-sdc-6v0.pages.dev` | Cloudflare Pages project `fallback-sdc`; plain `fallback-sdc.pages.dev` is not assigned |
+| Participant frontend (event nginx) | `http://127.0.0.1:15173` | Docker nginx serving `dist/participant` |
+| Staff frontend (event nginx) | `http://127.0.0.1:15174` | Docker nginx serving `dist/staff` |
+| Participant API (event, local) | `http://127.0.0.1:18100` | Docker `api` service, host port 18100 -> container 8100 |
+| Staff API (event, internal) | compose network only | Docker `staff-api` service; no published host port |
+| Participant API (dev, local) | `http://127.0.0.1:8100` | Development stack |
+| Staff API (dev, local) | `http://127.0.0.1:8101` | Development stack, loopback only |
+| Participant frontend (dev) | `http://127.0.0.1:5173` | Vite dev server |
+| Staff frontend (dev) | `http://127.0.0.1:5174` | Vite dev server |
+| Public API origin | `https://<random>.trycloudflare.com` | Quick tunnel -> 18100; ephemeral, read from the process output |
+| Public participant SPA | `https://<random>.trycloudflare.com` | Quick tunnel -> 15173 |
+| Public staff SPA | `https://<random>.trycloudflare.com` | Quick tunnel -> 15174; organizer-only, keep private |
 
 Health checks:
-- `GET https://api.echoflow.in/health` (backend)
-- `GET https://app.echoflow.in/health` (frontend nginx -> backend proxy)
-- `GET http://127.0.0.1:8100/health` (local backend)
+- `GET http://127.0.0.1:18100/health` (event backend)
+- `GET http://127.0.0.1:15173/health` (event participant nginx -> backend proxy)
+- `GET http://127.0.0.1:15174/health` (event staff nginx)
+- `GET http://127.0.0.1:8100/health` (dev backend)
+- `GET https://<api-origin>/health` (public backend, current tunnel URL)
+- `GET https://fallback-sdc-6v0.pages.dev/health` (Pages Function -> `BACKEND_ORIGIN`)
 
 ## 2. Docker / runtime (local)
 
-Started via `docker compose` from repo root (`docker-compose.yml`).
+Two Compose projects can run at once: the event stack (`bughunt-event`, project
+name explicit) and the development stack (default project name derived from the
+directory).
+
+### Event stack
 
 | Service | Role | Port / note |
 | --- | --- | --- |
-| `postgres` | PostgreSQL 17.6 (pgdata volume) | internal 5432 |
+| `postgres` | PostgreSQL 17.6 (event volume) | internal 5432 only |
+| `db-init` | bootstrap roles/grants + migrations (one-shot) | exits 0 on success |
+| `api` | participant API (`app.participant_app:app`) | `127.0.0.1:18100` |
+| `staff-api` | staff/admin API (`app.staff_app:app`) | internal only |
+| `worker` | evaluator worker, 6 replicas at 512 MiB | internal only |
+| `frontend` | participant SPA (nginx) | `127.0.0.1:15173` |
+| `staff-frontend` | staff SPA (nginx) | `127.0.0.1:15174` |
+
+### Development stack
+
+| Service | Role | Port / note |
+| --- | --- | --- |
+| `postgres` | PostgreSQL 17.6 (pgdata volume) | `127.0.0.1:5434` |
 | `db-init` | bootstrap roles/grants + migrations (one-shot) | exits 0 on success |
 | `api` | participant API (`app.participant_app:app`) | `127.0.0.1:8100` |
-| `staff-api` | staff/admin API (`app.staff_app:app`) | internal only |
+| `staff-api` | staff/admin API (`app.staff_app:app`) | `127.0.0.1:8101` (dev loopback) |
 | `worker` | evaluator worker | internal only |
 | `frontend` | participant SPA (nginx) | `127.0.0.1:5173` |
 | `staff-frontend` | staff SPA (nginx) | `127.0.0.1:5174` |
 
-Redeploy (dev, with required envs; values shown are dev placeholders, not production secrets):
+Redeploy (dev, with required envs; values shown are dev placeholders, not
+production secrets). Use the real frontend origins in `FRONTEND_ORIGIN`; the
+placeholder below is deliberate:
+
 ```bash
-FRONTEND_ORIGIN="https://echoflow-app.pages.dev,http://localhost:5173,https://www.echoflow.in,https://echoflow.in,https://app.echoflow.in,https://fallback-sdc.pages.dev" \
+FRONTEND_ORIGIN="http://localhost:5173,https://<participant-origin>" \
 STAFF_FRONTEND_ORIGIN="http://localhost:5174" \
 VERIFICATION_SECRET="dev-only-verification-secret-change-me-0123456789" \
 JWT_SECRET_STAFF="dev-only-staff-secret-change-me-0123456789" \
@@ -56,21 +85,35 @@ docker compose up -d --force-recreate db-init api staff-api worker frontend staf
 docker exec -i bug-hunt-hackathon-staff-api-1 python - < scripts/seed_dev_work_data.py
 ```
 
+For the event stack, use `docker compose -p bughunt-event` with the local event
+override (not committed; it carries event secrets).
+
 ## 3. Cloudflare
 
 | Item | Value |
 | --- | --- |
-| Named tunnel | `fallback-sdc` (ID `23617b23-de08-42ee-b6e3-99c055f95b10`) |
-| Tunnel config | `~/.cloudflared/config.yml` (local machine) |
-| Tunnel creds | `~/.cloudflared/5c53dc03-7952-4217-891b-2afb81b4961c.json` (local machine) |
-| Tunnel routes | `api.echoflow.in` -> `http://127.0.0.1:8100`, `app.echoflow.in` -> `http://127.0.0.1:5173` (local frontend), `www.echoflow.in` -> `http://127.0.0.1:5173` |
-| Pages project | `fallback-sdc` (`fallback-sdc.pages.dev`) |
-| Pages auto-deploy | `.github/workflows/deploy-pages.yml` (on push to `main` for `frontend/**` or workflow file; also `workflow_dispatch`) |
+| Domain | None owned; named tunnel not possible yet |
+| Planned named tunnel | `sdchackathon` (once a domain is registered) |
+| Current backend exposure | Quick tunnels (ephemeral `*.trycloudflare.com`), API -> 18100, participant SPA -> 15173, staff SPA -> 15174 |
+| Quick tunnel config | None; run `cloudflared tunnel --url http://127.0.0.1:<port>` |
+| Named tunnel config (future) | `~/.cloudflared/config.yml` on the laptop, credentials under `~/.cloudflared/` (never committed) |
+| Pages project | `fallback-sdc` |
+| Pages URL | `https://fallback-sdc-6v0.pages.dev` (plain `fallback-sdc.pages.dev` is not assigned) |
+| Pages backend origin | Secret `BACKEND_ORIGIN`, currently the API quick tunnel URL |
+| Pages auto-deploy | `.github/workflows/deploy-pages.yml` (on push to `main` for `frontend/**` or the workflow file; also `workflow_dispatch`) |
 | Pages build | `npm run build:participant` in `frontend/`, deploy `frontend/dist/participant` |
 
 Required GitHub Actions repo secrets for Pages auto-deploy:
 - `CLOUDFLARE_API_TOKEN`
 - `CLOUDFLARE_ACCOUNT_ID`
+
+Optional repository/environment variable:
+- `BACKEND_ORIGIN`: when set, the workflow updates the Pages secret after
+  deploy. Leave it unset when the API tunnel URL is stale; the workflow then
+  keeps the existing Pages value.
+
+Tunnel credentials, API tokens and live quick tunnel URLs are never recorded
+in this document.
 
 ## 4. Event / IDs (current dev event)
 
@@ -92,7 +135,10 @@ Repo options (Level 1 lock): `A` = Marina (Node/Express + SQLite), `B` = Marina 
 
 ## 5. Accounts (dev-only)
 
-Created for developer work. Do not use for a real/public event; rotate/change before any real event.
+Created for developer work. **The dev seed is currently loaded into the event
+database for testing, so these demo accounts are valid on the event stack too.
+Remove or rotate them before a real event.** Do not use them for a real/public
+event.
 
 ### Admin / Organizer
 
@@ -128,6 +174,7 @@ Created for developer work. Do not use for a real/public event; rotate/change be
 
 Notes:
 - The original dev-seed demo accounts also exist (e.g. `admin@example.com` / `Dev-only!Passw0rd!`, `organizer@example.com`, Team Lambda/Vector participants) as created by `backend/seed.py`. Treat them as dev-only.
+- These emails are seeded account values, not deployment hostnames. They are unrelated to the `<your-domain>` placeholders in the deployment guides.
 - Do not commit real production secrets (JWT/verification keys, DB passwords, Cloudflare tokens). Rotate dev secrets before any public event.
 
 ## 6. Participant frontend routes (where to look)
@@ -179,7 +226,7 @@ Event/announcements:
 - `GET /v1/events/{eventId}/rules`
 - `GET /v1/team`
 
-Staff/admin endpoints are under `/v1/admin/...` and `/v1/staff/...` on the staff API (internal). See `backend/app/routers/admin.py` and `docs/API_CONTRACTS.md`.
+Staff/admin endpoints are under `/v1/admin/...` and `/v1/staff/...` on the staff API (internal). See `backend/app/routers/admin.py` and `docs/API_REFERENCE.md`.
 
 ## 8. Dev data / workspace checkout scripts
 
@@ -221,8 +268,8 @@ What these do (dev shortcut): accept rules for the participant(s), lock repo, ma
 ## 9. Quick smoke (example)
 
 ```bash
-# login (participant)
-curl -sS -X POST https://api.echoflow.in/v1/auth/login \
+# login (participant). Use the current public API origin, or http://127.0.0.1:18100 locally.
+curl -sS -X POST https://<api-origin>/v1/auth/login \
   -H 'Content-Type: application/json' -H 'X-BHCTF-Client: web' \
   -d '{"email":"falcon1@echoflow.in","password":"z#TGc0787FQa7^%0^p"}'
 
