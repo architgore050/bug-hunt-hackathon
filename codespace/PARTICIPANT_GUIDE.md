@@ -7,15 +7,15 @@
 This guide is for the OPTIONAL coding-agent GitHub Codespace. It is one of two
 ways to work the Level 3 repair tickets; the other is editing the app on your
 own laptop. Using the agent is never required, and the event does not provide,
-issue, store, or see any AI account, token, or key. You bring your own free
-ChatGPT account and sign in yourself.
+issue, store, or see any AI account, token, or key. You bring your own account
+and sign in yourself.
 
-**Network requirement.** A Codespace and the ChatGPT sign-in need internet
-access to GitHub and OpenAI. The event preset is offline with an isolated
-venue network, so this path only works if your organizers have explicitly
-enabled the optional networked agent path for Level 3. If they have not, use
-the local fallback below (prepared before the event, since the venue network
-will not let you install dependencies on the day).
+**Network requirement.** A Codespace and the agent sign-in need internet
+access to GitHub and to OpenAI or Google. The event preset is offline with an
+isolated venue network, so this path only works if your organizers have
+explicitly enabled the optional networked agent path for Level 3. If they have
+not, use the local fallback below (prepared before the event, since the venue
+network will not let you install dependencies on the day).
 
 ## What this Codespace gives you
 
@@ -23,16 +23,19 @@ will not let you install dependencies on the day).
   dependencies already installed. The same workspace can also be provided as a
   local container on the organizer's host; the sign-in and run steps below are
   identical either way.
-- The OpenAI Codex CLI (`codex`) installed globally. Its first-run flow is
-  "Sign in with ChatGPT".
+- Two coding agents installed globally, launched by command: the OpenAI Codex
+  CLI (`codex`, first-run flow "Sign in with ChatGPT") and the open-source
+  Gemini CLI (`gemini`, first-run flow "Sign in with Google"). Aider is not
+  part of this workspace.
 - The app ready to start on a forwarded port (4173 Option A, 8081 Option B)
   with its dependencies already installed, so you can reproduce a failure,
   apply a fix with the agent, and verify it, all in the same workspace.
 
-Nothing secret is baked into the Codespace. Your ChatGPT credentials are created
-inside your Codespace at sign-in time, stored under `$CODEX_HOME` (not in the
-repository), and are never part of any file you submit. The event never issues,
-stores, or sees them; they belong to your own ChatGPT account.
+Nothing secret is baked into the workspace. Your agent credentials are created
+inside it at sign-in time, stored under `$CODEX_HOME` for Codex and `~/.gemini`
+for Gemini CLI (not in the repository), and are never part of any file you
+submit. The event never issues, stores, or sees them; they belong to your own
+ChatGPT or Google account.
 
 ## Before you start
 
@@ -40,11 +43,13 @@ stores, or sees them; they belong to your own ChatGPT account.
    monthly free core-hour allowance. Check your remaining allowance at
    https://github.com/settings/billing before the event; if it is exhausted,
    use the local VS Code fallback in "If you cannot use a Codespace".
-2. A free ChatGPT account at https://chatgpt.com. Sign-in is OAuth against your
-   own account; no token is provided by the event. Whether Codex usage is
-   available on a free plan, and its limits, are set by OpenAI and can change
-   (see OpenAI's current Codex documentation); a paid plan only raises limits.
-   If Codex is not available on your account on the day, use the local fallback.
+2. An account for at least one agent: a ChatGPT account at
+   https://chatgpt.com for Codex, or a Google account at
+   https://accounts.google.com for Gemini CLI. Sign-in is OAuth against your
+   own account; no token is provided by the event. Free-tier availability and
+   limits are set by OpenAI and Google and can change (check their current
+   documentation); a paid plan only raises limits. If neither agent is
+   available on your account on the day, use the local fallback.
 3. The repository for your team's locked option (A or B), opened in Codespaces
    from the "Code" menu on the repository page, or from the launch link your
    organizers share.
@@ -53,8 +58,8 @@ stores, or sees them; they belong to your own ChatGPT account.
 
 1. Open your team's challenge repository on GitHub.
 2. Choose Code, then the Codespaces tab, then Create codespace. The first build
-   takes a few minutes while the image installs the app dependencies and the
-   Codex CLI.
+   takes a few minutes while the image installs the app dependencies and both
+   CLIs.
 3. When the browser VS Code opens, the post-create step has already installed
    dependencies and printed the next steps. The forwarded ports 4173 (Option A)
    and 8081 (Option B) appear in the Ports panel.
@@ -75,13 +80,18 @@ only the access details differ.
   does not stop the agent, and after a container restart it resumes your last
   chat from your own volume without asking you to sign in again.
 
-## Sign in with your own ChatGPT account
+## Sign in with your own account
 
-The Codex CLI needs to be authenticated once per Codespace. In a Codespace the
-device-code flow is the reliable path because it does not depend on a localhost
-redirect.
+Each agent needs to be authenticated once per workspace, with YOUR OWN account.
+Both flows print a URL. Always open it on your own laptop or phone, never on the
+organizer's machine.
 
-1. Open a terminal in the Codespace (Terminal, New Terminal).
+### Codex (ChatGPT account)
+
+In a Codespace the device-code flow is the reliable path because it does not
+depend on a localhost redirect.
+
+1. Open a terminal (Terminal, New Terminal).
 2. Run:
 
    ```bash
@@ -90,11 +100,7 @@ redirect.
 
 3. A URL and a short code appear in the terminal. Open the URL in your browser,
    sign in with your own ChatGPT account, and enter the code.
-4. Confirm with:
-
-   ```bash
-   codex login status
-   ```
+4. Confirm with `codex login status`.
 
 This is OAuth: you authorize the Codex CLI against your own ChatGPT account; the
 CLI stores the resulting credential locally under `$CODEX_HOME`, never in this
@@ -109,19 +115,38 @@ Code Desktop with Codespaces port forwarding; in a browser-only Codespace the
 device-code flow above is the dependable path. This flow is runtime-unverified
 here. To sign out and remove the stored credential, run `codex logout`.
 
+### Gemini CLI (Google account)
+
+1. Run:
+
+   ```bash
+   gemini
+   ```
+
+2. Choose "Sign in with Google" on the first screen (the other choices are a
+   Gemini API key or Vertex AI, which the event does not provide).
+3. The CLI prints a Google OAuth URL and asks for an authorization code. Open
+   the URL on your own device, approve it, and paste the code back.
+4. The credential is stored under `~/.gemini`, never in this repository.
+
+Gemini CLI also needs the workspace folder trusted on first run; choose "Trust
+folder" for this repository only. Free-tier availability and quota are set by
+Google and can change; check Google's current Gemini CLI documentation.
+
 The event never receives your token. Do not paste your token, password, or
 recovery codes anywhere in the repository, a report, or a message to organizers,
-and do not commit anything under `$CODEX_HOME`.
+and do not commit anything under `$CODEX_HOME` or `~/.gemini`.
 
 ## Run the agent on the challenge
 
 1. Start from the Level 3 prompt template so every team's first move is the
    same (the template is in the Level 3 workspace brief your team receives when
    it enters the Level 3 workspace).
-2. Run the agent from the repository root:
+2. Run the agent you signed in with, from the repository root:
 
    ```bash
-   codex
+   codex     # Codex
+   gemini    # Gemini CLI
    ```
 
 3. Paste the ticket text under the template, keep the constraints verbatim, and
@@ -189,14 +214,16 @@ an unsupported browser, is not disadvantaged in score.
 
 ## Known limits and honest caveats
 
-- Free ChatGPT usage limits vary by plan and can change; if you hit a limit the
-  agent pauses until it resets. Plan the session so the agent is not on the
-  critical path for every ticket.
+- Free agent usage limits (ChatGPT for Codex, Google for Gemini CLI) vary by
+  plan and can change; if you hit a limit the agent pauses until it resets.
+  Plan the session so the agent is not on the critical path for every ticket.
 - Codespaces free core-hours are limited per month. Stop the Codespace when you
   are not using it to conserve hours.
 - The Codespace is a convenience, not a monitored exam terminal. The event's
   fairness controls (network isolation on the day, the honor clause, and human
   review) still apply. Do not use the Codespace to reach outside the challenge.
-- The image and the sign-in flow are verified structurally; the exact Codex CLI
-  version and the ChatGPT plan limits are set by OpenAI and can change. Check
-  `codex --version` and the OpenAI help page for your plan on the day.
+- Both CLIs (`codex`, `gemini`) are installed and their sign-in URLs print
+  without opening a browser; a real signed-in session is still unverified here.
+  Gemini CLI is pinned in the image, the Codex CLI version is whatever npm
+  resolves, and both vendors' plan limits can change. Check `codex --version`,
+  `gemini --version` and the vendor help pages for your plan on the day.

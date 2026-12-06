@@ -45,17 +45,17 @@ if [ -f requirements.txt ]; then
   echo
 fi
 
-# Make the Codex config directory early so first-run is clean.
-mkdir -p "${CODEX_HOME:-$HOME/.codex}"
+# Make both agent config directories early so first-run is clean.
+mkdir -p "${CODEX_HOME:-$HOME/.codex}" "$HOME/.gemini"
 
 echo "Next steps:"
 echo "  1. In a local container, attach to the durable session first:"
 echo "       tmux attach -t agent"
-echo "  2. Sign in the coding agent with your OWN ChatGPT account:"
-echo "       codex login --device-auth      # printed URL opens on YOUR device"
-echo "     then open the printed URL in your browser and enter the code."
+echo "  2. Sign in an agent with your OWN account (both print a URL for YOUR device):"
+echo "       codex login --device-auth      # ChatGPT account"
+echo "       gemini                         # Google account, choose Sign in with Google"
 echo "  3. Start a repair session from the Level 3 prompt template:"
-echo "       codex"
+echo "       codex       # or: gemini"
 echo "  4. Read .devcontainer/welcome.txt for the full walkthrough."
 echo
-echo "The event never issues, stores, or sees your ChatGPT token."
+echo "The event never issues, stores, or sees your account token."
