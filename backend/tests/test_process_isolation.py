@@ -616,7 +616,7 @@ _PARTICIPANT_ROUTE_INVENTORY = frozenset(
     }
 )
 
-# Committed STAFF route inventory (REM-002 Wave 4; 114 signatures in
+# Committed STAFF route inventory (REM-002 Wave 4; 121 signatures in
 # development mode — PR #67's reviewer claim-release flow added
 # POST /v1/review/items/{item_id}/release at the #71/#67 merge; PR final R3
 # added the §13.3 official-run-signature moved from the participant
@@ -627,7 +627,10 @@ _PARTICIPANT_ROUTE_INVENTORY = frozenset(
 # (session revocation) and GET /v1/admin/events/{event_id}/ledger (score
 # ledger export) — all under the /v1/admin forbidden prefix on the
 # participant surface — and dual-mounted the GT-free announcements read
-# (GET /v1/announcements) for the staff notification bell/centre).
+# (GET /v1/announcements) for the staff notification bell/centre). The
+# manual scoring backup adds the event scoring-mode pair plus the five
+# manual-scoring console routes (submission browser, entry append, reversal
+# and the readable audit trail).
 # Same contract on the staff side: any change to the staff
 # surface (a new admin/review/GT-authoring route, a moved testing route)
 # must consciously update this set in the same PR.
@@ -655,9 +658,13 @@ _STAFF_ROUTE_INVENTORY = frozenset(
         ("GET", "/v1/admin/events/{event_id}/incidents"),
         ("GET", "/v1/admin/events/{event_id}/ledger"),
         ("GET", "/v1/admin/events/{event_id}/live"),
+        ("GET", "/v1/admin/events/{event_id}/manual-scoring/audit"),
+        ("GET", "/v1/admin/events/{event_id}/manual-scoring/submissions"),
+        ("GET", "/v1/admin/events/{event_id}/manual-scoring/submissions/{submission_id}"),
         ("GET", "/v1/admin/events/{event_id}/participants"),
         ("GET", "/v1/admin/events/{event_id}/progress"),
         ("GET", "/v1/admin/events/{event_id}/readiness"),
+        ("GET", "/v1/admin/events/{event_id}/scoring-mode"),
         ("GET", "/v1/admin/events/{event_id}/sidequest/revisions"),
         ("GET", "/v1/admin/events/{event_id}/sidequest/revisions/{version_no}"),
         ("GET", "/v1/admin/events/{event_id}/sidequest/revisions/{version_no}/preview"),
@@ -708,10 +715,13 @@ _STAFF_ROUTE_INVENTORY = frozenset(
         ("POST", "/v1/admin/events/{event_id}/challenges"),
         ("POST", "/v1/admin/events/{event_id}/config"),
         ("POST", "/v1/admin/events/{event_id}/levels/bootstrap"),
+        ("POST", "/v1/admin/events/{event_id}/manual-scoring/entries"),
+        ("POST", "/v1/admin/events/{event_id}/manual-scoring/entries/{entry_id}/reverse"),
         ("POST", "/v1/admin/events/{event_id}/participants"),
         ("POST", "/v1/admin/events/{event_id}/projector-override"),
         ("POST", "/v1/admin/events/{event_id}/readiness/{key}"),
         ("POST", "/v1/admin/events/{event_id}/repo-options"),
+        ("POST", "/v1/admin/events/{event_id}/scoring-mode"),
         ("POST", "/v1/admin/events/{event_id}/sidequest/import"),
         ("POST", "/v1/admin/events/{event_id}/sidequest/revisions"),
         ("POST", "/v1/admin/events/{event_id}/sidequest/revisions/{version_no}/publish"),
