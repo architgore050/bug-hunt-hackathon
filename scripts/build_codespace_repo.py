@@ -103,10 +103,14 @@ def copy_harness(out: Path) -> None:
     shutil.copy2(guide_src, out / "CODESPACE.md")
     # Ignore dependency, runtime, agent-log and credential artifacts so nothing
     # secret or noisy is committed; credentials live under $CODEX_HOME anyway.
+    # Never silently replace a file that came from the participant tree.
     gitignore_src = CODESPACE / GITIGNORE_FILE
     if not gitignore_src.exists():
         fail(f"codespace gitignore missing: {GITIGNORE_FILE}")
-    shutil.copy2(gitignore_src, out / ".gitignore")
+    gitignore_dst = out / ".gitignore"
+    if gitignore_dst.exists():
+        fail(".gitignore already exists in the assembled tree; refusing to overwrite it")
+    shutil.copy2(gitignore_src, gitignore_dst)
 
 
 def run_leakage_lint(out: Path, manifest_path: Path) -> None:

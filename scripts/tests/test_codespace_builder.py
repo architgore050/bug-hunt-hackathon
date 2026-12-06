@@ -110,6 +110,16 @@ class CodespaceBuilderTest(unittest.TestCase):
                     builder.copy_participant_tree(tree, [bad], out)
             self.assertFalse((out / "outside.txt").exists())
 
+    def test_refuses_to_overwrite_participant_gitignore(self):
+        builder = load_builder()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp)
+            keep = out / ".gitignore"
+            keep.write_text("participant", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                builder.copy_harness(out)
+            self.assertEqual(keep.read_text(encoding="utf-8"), "participant")
+
     def test_leakage_lint_rejects_planted_token(self):
         builder = load_builder()
         manifest = REPO / "organizer" / "injection-manifest.json"
