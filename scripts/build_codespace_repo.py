@@ -47,7 +47,6 @@ DEVCONTAINER_FILES = [
     "post-create.sh",
     "welcome.txt",
     "agent-entrypoint.sh",
-    "agent-run.sh",
 ]
 GUIDE_FILE = "PARTICIPANT_GUIDE.md"
 START_APP_FILE = "start-app.sh"
@@ -107,7 +106,7 @@ def copy_harness(out: Path) -> None:
         shutil.copy2(src, devcontainer / name)
     # The post-create script must be executable.
     (devcontainer / "post-create.sh").chmod(0o755)
-    for name in ("agent-entrypoint.sh", "agent-run.sh"):
+    for name in ("agent-entrypoint.sh",):
         (devcontainer / name).chmod(0o755)
     guide_src = CODESPACE / GUIDE_FILE
     if not guide_src.exists():
