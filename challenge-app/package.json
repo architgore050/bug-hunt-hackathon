@@ -9,7 +9,8 @@
     "start": "node server.js",
     "test": "node --test \"test/unit/**/*.test.js\" \"test/integration/**/*.test.js\"",
     "test:all": "node --test \"test/unit/**/*.test.js\" \"test/integration/**/*.test.js\"",
-    "smoke": "node --test \"test/integration/api/smoke.test.js\""
+    "smoke": "node --test \"test/integration/api/smoke.test.js\"",
+    "tc:l1": "node --test \"test/cases/level1/**/*.test.js\""
   },
   "engines": {
     "node": ">=22.13.0"
