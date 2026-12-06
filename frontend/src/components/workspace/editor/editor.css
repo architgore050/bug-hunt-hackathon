@@ -87,6 +87,13 @@
   display: block;
 }
 
+/* One tracked job's output block (multi-job console): each dispatched job
+   renders its own output + exit lines keyed by job_id, kept as a block so
+   concurrent jobs read as separate runs in the transcript flow. */
+.terminal-job {
+  display: block;
+}
+
 .terminal-line-error {
   color: var(--danger);
 }

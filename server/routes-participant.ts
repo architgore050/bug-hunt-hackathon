@@ -1501,24 +1501,35 @@ export function createParticipantRouter() {
       sendApiError(req, res, 'EXECUTION_DISABLED')
       return
     }
-    const jobId = crypto.randomUUID()
-    const commandKey = String(req.body?.command_key ?? 'test')
+    // Allowlist validation, mirroring practice.queue_practice_command on
+    // the Python backend: the command must be a registered AND enabled row
+    // for this challenge_version_id, else COMMAND_NOT_ALLOWED (422).
+    // The mock must not fabricate a pass for a key the real broker rejects.
+    const commandKey = String(req.body?.command_key ?? '')
     const challengeVersionId = String(req.body?.challenge_version_id ?? '')
-    // Resolve the allowlisted spec so the simulation echoes the exact
-    // command_template the real runner would execute. Unknown keys (the API
-    // layer re-validates membership server-side anyway) fall back to the key
-    // itself, keeping the output deterministic and honest about what ran.
     const spec = (store.challengeCommands.get(challengeVersionId) ?? []).find(
-      (c: { command_key?: string }) => c.command_key === commandKey,
+      (c: { command_key?: string; enabled?: boolean }) => c.command_key === commandKey && c.enabled === true,
     )
-    const template = spec?.command_template ?? commandKey
+    if (!spec) {
+      sendApiError(
+        req,
+        res,
+        'COMMAND_NOT_ALLOWED',
+        {},
+        `Command key "${commandKey}" is not in the approved list for this challenge.`,
+      )
+      return
+    }
+    const jobId = crypto.randomUUID()
+    const template = String(spec.command_template ?? commandKey)
+    // Honest simulation output: echo the resolved template, then clearly
+    // label every line as mock-runner simulation. No fabricated test counts
+    // ("3 passed"/"0 failed") for a demo server that runs no real command;
+    // exit_code stays 0 because the simulated job "completes" instantly.
     const output = [
       `$ ${template}`,
-      '> marina@workspace test',
-      '',
-      `${template} --run`,
-      '3 passed',
-      '0 failed',
+      '[mock runner] simulated execution: the local demo server does not run real commands',
+      `[mock runner] allowlisted command accepted: ${template}`,
       'exit 0',
     ].join('\n')
     store.practiceJobs.set(jobId, {

@@ -107,6 +107,52 @@ test('buildFileNodes handles single root files, deduplicates repeats, and skips 
   })
 })
 
+test('buildFileNodes folds repeated separators into one canonical folder, no empty-named node', async () => {
+  await withExplorerTreeModule(({ buildFileNodes }) => {
+    const tree = buildFileNodes(['db//queries/admin.js', 'db/queries/notes.js'])
+    assert.equal(tree.length, 1, 'one root node: both rows fold under the same db chain')
+    const db = tree[0]
+    assert.equal(db.kind, 'dir', 'db is a directory node')
+    assert.equal(db.name, 'db')
+    assert.equal(db.path, 'db')
+    const queries = db.children[0]
+    assert.equal(queries.kind, 'dir', 'the doubled separator does not materialize an empty db/ node')
+    assert.equal(queries.name, 'queries')
+    assert.equal(queries.path, 'db/queries', 'the folder path is the canonical db/queries spelling')
+    assert.deepEqual(
+      queries.children.map((child) => child.name),
+      ['admin.js', 'notes.js'],
+      'both files nest under the one db/queries folder in manifest order',
+    )
+    assert.equal(queries.children[0].path, 'db//queries/admin.js', 'the file leaf keeps its raw manifest path')
+    // Walk every node: no empty-named (empty segment) dir survives anywhere.
+    const names = []
+    const walk = (node) => {
+      names.push(node.name)
+      if (node.kind === 'dir') node.children.forEach(walk)
+    }
+    tree.forEach(walk)
+    assert.ok(!names.includes(''), 'no node is ever named "" for an empty segment')
+  })
+})
+
+test('buildFileNodes treats a leading slash as no root segment, never an empty root node', async () => {
+  await withExplorerTreeModule(({ buildFileNodes }) => {
+    const tree = buildFileNodes(['/etc/passwd', 'etc/shadow'])
+    assert.equal(tree.length, 1, 'the leading-slash row lands under the same etc chain as the plain row')
+    const etc = tree[0]
+    assert.equal(etc.kind, 'dir', 'etc is a directory node, not an empty-named root dir')
+    assert.equal(etc.name, 'etc')
+    assert.equal(etc.path, 'etc')
+    assert.deepEqual(
+      etc.children.map((child) => child.name),
+      ['passwd', 'shadow'],
+      'both rows nest under one etc folder in manifest order',
+    )
+    assert.equal(etc.children[0].path, '/etc/passwd', 'the file leaf keeps its raw manifest path')
+  })
+})
+
 test('ancestorsOfPath lists every parent folder of the active file, excluding the file itself', async () => {
   await withExplorerTreeModule(({ ancestorsOfPath }) => {
     assert.deepEqual(
@@ -118,6 +164,21 @@ test('ancestorsOfPath lists every parent folder of the active file, excluding th
     assert.deepEqual(ancestorsOfPath(null), [], 'no active file expands nothing')
     assert.deepEqual(ancestorsOfPath(''), [], 'an empty active path expands nothing')
     assert.deepEqual(ancestorsOfPath('top/leaf.js'), ['top'], 'a one-dir file expands only that dir')
+  })
+})
+
+test('ancestorsOfPath normalizes away empty segments the same way buildFileNodes does', async () => {
+  await withExplorerTreeModule(({ ancestorsOfPath }) => {
+    assert.deepEqual(
+      ancestorsOfPath('db//queries/admin.js'),
+      ['db', 'db/queries'],
+      'the doubled separator collapses: ancestors are the canonical prefixes with no empty ones',
+    )
+    assert.deepEqual(
+      ancestorsOfPath('/etc/passwd'),
+      ['etc'],
+      'a leading slash contributes no root segment, so only etc expands',
+    )
   })
 })
 

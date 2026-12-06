@@ -1,11 +1,15 @@
 // Terminal input matching + history cycling (v3.6 sections 10.0 / 10.1 / 10.5).
 //
 // The terminal panel is a front-end over the server-allowlisted command flow,
-// not a shell: typed text resolves to at most ONE WorkspaceCommandSpec (exact
-// key / label / template first, then a template prefix), and anything that
-// resolves to nothing is reported honestly as "command not found" instead of
-// being simulated. The helpers here are pure so tests drive them directly,
-// exactly like workspace-sync/command-job.ts.
+// not a shell: typed text resolves to at most ONE WorkspaceCommandSpec, and
+// anything that resolves to nothing is reported honestly as "command not
+// found" instead of being simulated. Resolution is deterministic and
+// ambiguity-free: exact identifiers win outright, and a template PREFIX is
+// accepted only when it narrows to EXACTLY ONE command; a prefix shared by
+// several commands is reported back as ambiguous so the operator can type
+// more characters (or pick from the dropdown) instead of the panel silently
+// guessing which command to run. The helpers here are pure so tests drive
+// them directly, exactly like workspace-sync/command-job.ts.
 
 import type { WorkspaceCommandSpec } from './workspace-api'
 import { commandKeyOf, commandLabelOf, commandPreviewOf } from './workspace-api'
@@ -19,49 +23,83 @@ function normalizeInput(raw: string): string {
 }
 
 /**
+ * The outcome of resolving typed text against the allowlist.
+ *
+ *   kind 'exact'    - exactly one command: the caller may dispatch it.
+ *   kind 'ambiguous'- the text is a prefix of SEVERAL command templates; the
+ *                     caller must print the candidates, never guess one.
+ *   null            - nothing matched: the caller prints the honest
+ *                     "command not found" line.
+ * The ambiguous candidate list is de-duplicated by command key, order
+ * preserved, so the operator sees each runnable command exactly once.
+ */
+export type MatchCommandResult =
+  | { kind: 'exact'; spec: WorkspaceCommandSpec }
+  | { kind: 'ambiguous'; candidates: WorkspaceCommandSpec[] }
+
+/**
  * Resolve typed text against the allowlist. Precedence (first hit wins):
  *   1. exact command_key ("npm-test")
  *   2. exact display name / legacy label ("Run full test suite")
  *   3. exact command_template ("npm test" - "npm test " with a trailing
  *      space normalizes to this too)
- *   4. command_template PREFIX match (typing "npm t" resolves to the
- *      command whose template is "npm test")
- * The prefix pass requires a non-empty normalized input and picks the
- * shortest template among the matching ones (so "npm" prefers the tightest
- * command, never an arbitrary first entry). Returns null when nothing
- * matches: the caller must print an honest error line, never fake output.
+ *   4. command_template PREFIX match: ALL commands whose template starts
+ *      with the typed text are collected. Exactly one unique match is
+ *      accepted; more than one is returned as {kind:'ambiguous'} so the
+ *      caller can name the candidates. No ordering tie-break exists because
+ *      no arbitrary choice is ever made.
+ * The prefix pass requires a non-empty normalized input. Returns null when
+ * nothing matches: the caller must print an honest error line, never fake
+ * output.
  */
 export function matchCommand(
   input: string,
   commands: readonly WorkspaceCommandSpec[] | null | undefined,
-): WorkspaceCommandSpec | null {
+): MatchCommandResult | null {
   const typed = normalizeInput(input)
   if (!typed || !commands || commands.length === 0) return null
 
   for (const command of commands) {
-    if (commandKeyOf(command) === typed) return command
+    if (commandKeyOf(command) === typed) return { kind: 'exact', spec: command }
   }
   for (const command of commands) {
     const label = commandLabelOf(command)
-    if (label && label === typed) return command
+    if (label && label === typed) return { kind: 'exact', spec: command }
   }
   for (const command of commands) {
     const preview = commandPreviewOf(command)
-    if (preview && preview === typed) return command
+    if (preview && preview === typed) return { kind: 'exact', spec: command }
   }
 
-  let best: WorkspaceCommandSpec | null = null
-  let bestLength = Number.POSITIVE_INFINITY
+  // Prefix pass: every command whose template starts with the typed text.
+  // Unique by command key so the same command listed twice is not reported
+  // as two candidates; a single unique command resolves exactly.
+  const seen = new Set<string>()
+  const matches: WorkspaceCommandSpec[] = []
   for (const command of commands) {
     const preview = commandPreviewOf(command)
-    if (preview && preview.startsWith(typed) && preview !== typed) {
-      if (preview.length < bestLength) {
-        best = command
-        bestLength = preview.length
-      }
-    }
+    if (!preview || !preview.startsWith(typed)) continue
+    const key = commandKeyOf(command)
+    if (seen.has(key)) continue
+    seen.add(key)
+    matches.push(command)
   }
-  return best
+  if (matches.length === 1) return { kind: 'exact', spec: matches[0] as WorkspaceCommandSpec }
+  if (matches.length > 1) return { kind: 'ambiguous', candidates: matches }
+  return null
+}
+
+/**
+ * The single honest line printed for ambiguous input, e.g.
+ *   ambiguous input "npm run": matches "npm run lint", "npm run test"
+ *     (type more characters or pick from the dropdown)
+ * The wording names the constraint instead of silently picking a command;
+ * the list is the allowlist's own preview strings, quoted, comma-separated.
+ */
+export function ambiguousMatchLine(input: string, candidates: readonly WorkspaceCommandSpec[]): string {
+  const typed = input.trim()
+  const names = candidates.map((c) => `"${commandPreviewOf(c)}"`).join(', ')
+  return `ambiguous input "${typed}": matches ${names} (type more characters or pick from the dropdown)`
 }
 
 /**

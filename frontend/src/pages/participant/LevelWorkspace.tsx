@@ -86,6 +86,7 @@ import {
 import type { DraftAutosaveStatus } from '../../lib/workspace-sync/legacy-draft'
 import { BuildPanel } from '../../components/workspace/BuildPanel'
 import { TerminalPanel } from '../../components/workspace/editor/TerminalPanel'
+import { useTerminalConsole } from '../../lib/terminal-jobs'
 import { ArtifactsPanel } from '../../components/workspace/ArtifactsPanel'
 import { UploadDialog } from '../../components/workspace/UploadDialog'
 import type { StagedArtifact } from '../../components/workspace/UploadDialog'
@@ -144,7 +145,10 @@ export default function LevelWorkspace() {
     queryKey: ['config'],
     queryFn: async () => {
       try {
-        return await api<{ runner_enabled: boolean }>('/v1/config')
+        // execution_enabled is a NEW /v1/config field (the practice-command
+        // runner gate); runner_enabled is the legacy flag other pages read.
+        // Optional here because the API adds it in parallel.
+        return await api<{ runner_enabled: boolean; execution_enabled?: boolean }>('/v1/config')
       } catch {
         return null
       }
@@ -658,6 +662,23 @@ export default function LevelWorkspace() {
       }
     : wsLease
 
+  /* ---------- multi-job terminal console (page scope, v3.6 section 10) ----------
+   * Instantiated OUTSIDE the bottom-tab conditional on purpose: the build
+   * tab body unmounts on every tab switch, and the console must survive
+   * those switches so dispatched jobs keep polling and their output keeps
+   * accumulating. The /v1/config execution_enabled gate feeds it: the
+   * allowlist load and dispatches stay dormant while the config query is
+   * unresolved (null) or reports the runner disabled. */
+  const executionEnabled = configQ.data?.execution_enabled ?? null
+  const terminalConsole = useTerminalConsole({
+    workspaceId: syncWorkspaceId,
+    levelNo: ws?.level_no ?? n,
+    challengeVersionId: ws?.challenge_id ?? null,
+    disabled: !editable,
+    executionEnabled,
+    allowedCommands: ws?.allowed_commands ?? null,
+  })
+
   // "Take server" adoption: the server document becomes the base; files that
   // match the (new) base stop counting as local edits.
   const adoptServerFiles = useCallback(
@@ -1103,23 +1124,21 @@ export default function LevelWorkspace() {
               /* v3.6 component 3: the bottom "Build and run" tab is the
                  terminal panel - a terminal-style front-end over the SAME
                  shipped execution flow CommandPanel drives (session ->
-                 lease -> practice dispatch 202 -> 2 s poller). The runner
-                 availability notice from /v1/config renders as the first
-                 terminal banner lines when the runner is disabled; when the
-                 runner is enabled BuildPanel's idle copy would claim a Run
-                 button that no longer exists here, so the panel is only
-                 mounted for the disabled notice fallback. */
-              configQ.data && !configQ.data.runner_enabled ? (
-                <BuildPanel runnerEnabled={false} />
+                 lease -> practice dispatch 202 -> 2 s poller). The console
+                 state is owned at PAGE scope (useTerminalConsole above), so
+                 switching bottom tabs never stops the pollers. Gating: the
+                 panel mounts only when /v1/config reports
+                 execution_enabled === true; the legacy runner_enabled flag
+                 is NOT a substitute (it covers the editor-side command
+                 surface, not the practice runner). While the config query is
+                 unresolved the terminal renders its
+                 "Checking command runner availability..." banner; when the
+                 execution runner is off the BuildPanel disabled notice
+                 renders, exactly as before. */
+              configQ.data?.execution_enabled === true ? (
+                <TerminalPanel console={terminalConsole} disabled={!editable} />
               ) : (
-                <TerminalPanel
-                  workspaceId={syncWorkspaceId}
-                  levelNo={ws.level_no}
-                  challengeVersionId={ws.challenge_id}
-                  allowedCommands={ws.allowed_commands ?? null}
-                  disabled={!editable}
-                  runnerEnabled={configQ.data ? configQ.data.runner_enabled : null}
-                />
+                <BuildPanel runnerEnabled={false} />
               )
             )}
             {editable && bottomTab === 'artifacts' && (

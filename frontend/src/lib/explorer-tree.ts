@@ -30,25 +30,33 @@ export type ExplorerNode = ExplorerDirNode | ExplorerFileNode
  * the server's manifest order IS the display order, so nothing is sorted
  * here. A directory appears at the position where its first descendant is
  * first encountered; within a directory, entries keep the relative order of
- * their first appearance in the manifest. Paths are slash-separated with no
- * leading slash and no empty segments; entries are deduplicated by full path
- * (a manifest never repeats a path, but a defensive skip keeps the tree
- * consistent if one does). Paths always end in files, so an empty directory
- * cannot occur.
+ * their first appearance in the manifest. Paths are slash-separated, and
+ * every split drops empty segments: 'db//queries/admin.js' nests under
+ * db/queries (repeated separators collapse) and '/etc/passwd' nests under
+ * etc (a leading slash contributes no root segment), so all raw spellings of
+ * one location fold into the same canonical folders and no node is ever
+ * named ''. Entries are deduplicated by full RAW path (a manifest never
+ * repeats a path, but a defensive skip keeps the tree consistent if one
+ * does), so two different raw spellings of one canonical location stay
+ * distinct manifest rows whose tree placement agrees, and the file leaves
+ * keep their raw manifest paths. Paths always end in files, so an empty
+ * directory cannot occur.
  */
 export function buildFileNodes(paths: string[]): ExplorerNode[] {
   const root: ExplorerDirNode = { kind: 'dir', name: '', path: '', children: [] }
-  // Keyed by full dir path ("" for root); values hold insertion-ordered children.
+  // Keyed by canonical dir path ("" for root); values hold insertion-ordered children.
   const dirs = new Map<string, ExplorerDirNode>([['', root]])
   // Full paths already placed, so a repeated manifest row cannot duplicate a row.
   const placed = new Set<string>()
 
   const dirFor = (dirPath: string): ExplorerDirNode => {
-    let dir = dirs.get(dirPath)
-    if (dir) return dir
+    const existing = dirs.get(dirPath)
+    if (existing) return existing
     // Materialize every missing ancestor on the way down to keep the map and
-    // the children arrays in lockstep.
-    const segments = dirPath === '' ? [] : dirPath.split('/')
+    // the children arrays in lockstep. Segment splits drop empty segments, so
+    // 'db//queries' and '/etc' both walk their canonical segment chain and
+    // no node is ever named ''.
+    const segments = dirPath === '' ? [] : dirPath.split('/').filter((segment) => segment !== '')
     let prefix = ''
     let parent = root
     for (const segment of segments) {
@@ -63,17 +71,23 @@ export function buildFileNodes(paths: string[]): ExplorerNode[] {
         parent = created
       }
     }
-    dir = dirs.get(dirPath)
-    if (!dir) throw new Error(`buildFileNodes: could not materialize ${dirPath}`)
-    return dir
+    // The walk above followed the canonical segment chain, so the resolved
+    // node is `parent` (root when every segment was empty, e.g. '//' as a
+    // dir path); a raw-path re-lookup would miss non-canonical spellings.
+    return parent
   }
 
   for (const path of paths) {
     if (path === '' || placed.has(path)) continue
+    // Dedup keys on the RAW path: two spellings of one canonical location
+    // are distinct manifest rows, they just fold to the same tree spot.
     placed.add(path)
-    const idx = path.lastIndexOf('/')
-    const name = idx === -1 ? path : path.slice(idx + 1)
-    const dirPath = idx === -1 ? '' : path.slice(0, idx)
+    // Split once, drop empty segments ('db//queries/admin.js' yields
+    // db, queries, admin.js; '/etc/passwd' yields etc, passwd), then the
+    // last segment is the file name and the rest is the canonical dir path.
+    const segments = path.split('/').filter((segment) => segment !== '')
+    const name = segments.length === 0 ? path : segments[segments.length - 1]
+    const dirPath = segments.length <= 1 ? '' : segments.slice(0, -1).join('/')
     const parent = dirFor(dirPath)
     parent.children.push({ kind: 'file', name, path })
   }
@@ -85,14 +99,17 @@ export function buildFileNodes(paths: string[]): ExplorerNode[] {
  * The set of folder paths that must be expanded for `activePath` to be
  * visible: every ancestor directory of the file, excluding the file itself.
  * "" (root) is never in the set because the root level is always rendered.
- * A null/unknown active path expands nothing.
+ * A null/unknown active path expands nothing. Ancestors follow the same
+ * normalization as buildFileNodes: empty segments are dropped, so
+ * 'db//queries/admin.js' expands db and db/queries (no empty prefixes) and
+ * '/etc/passwd' expands etc.
  */
 export function ancestorsOfPath(activePath: string | null): string[] {
   if (!activePath) return []
   const idx = activePath.lastIndexOf('/')
   if (idx <= 0) return []
   const dir = activePath.slice(0, idx)
-  const segments = dir.split('/')
+  const segments = dir.split('/').filter((segment) => segment !== '')
   const out: string[] = []
   let prefix = ''
   for (const segment of segments) {

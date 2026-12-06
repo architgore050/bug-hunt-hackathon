@@ -1,29 +1,19 @@
-// Unit tests for the terminal panel's pure modules: src/lib/terminal-matching.ts
-// (allowlist matching + history cycling) and the TerminalPanel component's
-// honest "command not found" contract (10.0/10.1/10.5). Matching and history
-// are pure functions, so the bulk of the suite drives them directly through
-// the Vite SSR pipeline exactly like workspace_command_job.test.mjs; the
-// component contract (unmatched input prints the honest error line and never
-// dispatches) is covered through the client render harness.
+// Unit + client-render tests for the multi-job terminal console
+// (src/lib/terminal-jobs.ts) and its presentational panel
+// (src/components/workspace/editor/TerminalPanel.tsx). The PURE console
+// transitions (appendLine bound, appendPollError dedupe, upsertJob multi-job
+// tracking + JOBS_MAX, activeJobIds, cancelTarget) are driven directly
+// through the Vite SSR pipeline exactly like workspace_command_job.test.mjs;
+// the panel + hook contracts (second dispatch keeps BOTH jobs, cancel acts
+// on the newest non-terminal job, ambiguous input prints the honest line,
+// allowlist error vs empty states) run through the client render harness.
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { createElement } from 'react'
 import { createServer } from 'vite'
 
-async function withTerminalModule(run) {
-  const server = await createServer({
-    configFile: './vite.config.ts',
-    server: { middlewareMode: true, ws: false },
-    appType: 'custom',
-    logLevel: 'error',
-  })
-  try {
-    const mod = await server.ssrLoadModule('/src/lib/terminal-matching.ts')
-    return await run(mod)
-  } finally {
-    await server.close()
-  }
-}
+/* ---------- fixtures ---------- */
 
 /** The shipped Option A allowlist shape (store.ts challengeCommands for cvA). */
 function optionACommands() {
@@ -49,159 +39,161 @@ function optionACommands() {
   ]
 }
 
-/* ---------- matchCommand ---------- */
+function jobView(jobId, status, output = '') {
+  return {
+    job_id: jobId,
+    status,
+    queue_position: null,
+    output,
+    truncated: false,
+    exit_code: status === 'completed' ? 0 : null,
+    error: null,
+  }
+}
 
-test('exact command_key match resolves the spec', async () => {
-  await withTerminalModule((mod) => {
-    const spec = mod.matchCommand('npm-test', optionACommands())
-    assert.equal(spec.command_key, 'npm-test')
-    assert.equal(spec.command_template, 'npm test')
+function emptyState() {
+  return { lines: [], jobs: [] }
+}
+
+/* ---------- pure console transitions (SSR tier) ---------- */
+
+async function withTerminalJobsModule(run) {
+  const server = await createServer({
+    configFile: './vite.config.ts',
+    server: { middlewareMode: true, ws: false },
+    appType: 'custom',
+    logLevel: 'error',
+  })
+  try {
+    const mod = await server.ssrLoadModule('/src/lib/terminal-jobs.ts')
+    return await run(mod)
+  } finally {
+    await server.close()
+  }
+}
+
+test('appendLine keeps the transcript at TRANSCRIPT_MAX_LINES with ONE trim marker', async () => {
+  await withTerminalJobsModule((mod) => {
+    assert.equal(mod.TRANSCRIPT_MAX_LINES, 400)
+    let state = emptyState()
+    for (let i = 1; i <= 405; i++) state = mod.appendLine(state, `line-${i}`, 'output')
+    assert.equal(state.lines.length, 400, 'the cap holds at 400 including the marker')
+    assert.equal(state.lines[0].text, '(older output trimmed)', 'the single marker sits at the head')
+    assert.equal(state.lines[1].text, 'line-7', 'the oldest lines dropped off the head')
+    assert.equal(state.lines[399].text, 'line-405', 'the newest line stays')
+    const markers = state.lines.filter((l) => l.text === '(older output trimmed)')
+    assert.equal(markers.length, 1, 'the marker never duplicates')
+    // One MORE append past the cap: the marker replaces itself, not stacks.
+    state = mod.appendLine(state, 'line-406', 'output')
+    assert.equal(state.lines.length, 400)
+    assert.equal(state.lines.filter((l) => l.text === '(older output trimmed)').length, 1)
+    assert.equal(state.lines[399].text, 'line-406')
   })
 })
 
-test('exact display_name match resolves the spec', async () => {
-  await withTerminalModule((mod) => {
-    const spec = mod.matchCommand('Run full test suite', optionACommands())
-    assert.equal(spec.command_key, 'npm-test')
-  })
-})
-
-test('exact command_template match resolves the spec', async () => {
-  await withTerminalModule((mod) => {
-    const spec = mod.matchCommand('npm test', optionACommands())
-    assert.equal(spec.command_key, 'npm-test')
-    const l1 = mod.matchCommand('npm run tc:l1', optionACommands())
-    assert.equal(l1.command_key, 'tc-l1')
-  })
-})
-
-test('trailing and duplicated spaces normalize before matching', async () => {
-  await withTerminalModule((mod) => {
-    const spec = mod.matchCommand('npm test ', optionACommands())
-    assert.equal(spec.command_key, 'npm-test')
-    const doubled = mod.matchCommand('  npm   test  ', optionACommands())
-    assert.equal(doubled.command_key, 'npm-test')
-  })
-})
-
-test('template prefix match resolves to the tightest command', async () => {
-  await withTerminalModule((mod) => {
-    // "npm t" is a prefix of "npm test" only, not of "npm run tc:l1".
-    const spec = mod.matchCommand('npm t', optionACommands())
-    assert.equal(spec.command_key, 'npm-test')
-    // "npm" prefixes both templates; the shortest template wins so the
-    // resolution is deterministic, never an arbitrary first entry.
-    const both = mod.matchCommand('npm', optionACommands())
-    assert.equal(both.command_key, 'npm-test')
-  })
-})
-
-test('unknown command text returns null', async () => {
-  await withTerminalModule((mod) => {
-    assert.equal(mod.matchCommand('ls', optionACommands()), null)
-    assert.equal(mod.matchCommand('rm -rf /', optionACommands()), null)
-    assert.equal(mod.matchCommand('npm run tc:l2', optionACommands()), null)
-    assert.equal(mod.matchCommand('', optionACommands()), null)
-    assert.equal(mod.matchCommand('npm test', null), null)
-    assert.equal(mod.matchCommand('npm test', []), null)
-  })
-})
-
-test('the honest error line names the input and the constraint', async () => {
-  await withTerminalModule((mod) => {
-    assert.equal(
-      mod.commandNotFoundLine('ls'),
-      'command not found: ls (only server-approved commands can run)',
+test('appendLine under the cap appends without any marker', async () => {
+  await withTerminalJobsModule((mod) => {
+    let state = emptyState()
+    state = mod.appendLine(state, 'first', 'status')
+    state = mod.appendLine(state, 'second', 'output')
+    assert.deepEqual(
+      state.lines.map((l) => l.text),
+      ['first', 'second'],
     )
+    assert.ok(state.lines.every((l) => l.text !== '(older output trimmed)'))
+  })
+})
+
+test('appendPollError collapses consecutive identical errors and appends different ones', async () => {
+  await withTerminalJobsModule((mod) => {
+    let state = emptyState()
+    const text = 'Could not refresh job status; the runner will be asked again on the next tick.'
+    state = mod.appendPollError(state, text)
+    state = mod.appendPollError(state, text)
+    state = mod.appendPollError(state, text)
     assert.equal(
-      mod.commandNotFoundLine('  cat  '),
-      'command not found: cat (only server-approved commands can run)',
+      state.lines.filter((l) => l.text === text).length,
+      1,
+      'a dead backend polled every 2 s does not grow the transcript',
     )
+    const other = 'Could not refresh job status; the runner was unreachable.'
+    state = mod.appendPollError(state, other)
+    assert.equal(state.lines.length, 2, 'a DIFFERENT error text appends')
+    // The identical text again AFTER a different line appends again.
+    state = mod.appendPollError(state, text)
+    assert.equal(state.lines.length, 3)
+    assert.equal(state.lines[2].text, text)
   })
 })
 
-/* ---------- history ---------- */
-
-test('history appends every distinct command and dedupes consecutive repeats', async () => {
-  await withTerminalModule((mod) => {
-    let history = []
-    history = mod.pushHistory(history, 'npm test')
-    history = mod.pushHistory(history, 'npm run tc:l1')
-    assert.deepEqual(history, ['npm test', 'npm run tc:l1'])
-    // Classic terminal behaviour: re-running the newest entry does not duplicate it.
-    history = mod.pushHistory(history, 'npm run tc:l1')
-    assert.deepEqual(history, ['npm test', 'npm run tc:l1'])
-    // The same command AGAIN after a different one is a new entry.
-    history = mod.pushHistory(history, 'npm test')
-    assert.deepEqual(history, ['npm test', 'npm run tc:l1', 'npm test'])
+test('upsertJob tracks a SECOND job while the first stays non-terminal', async () => {
+  await withTerminalJobsModule((mod) => {
+    let state = emptyState()
+    state = mod.upsertJob(state, jobView('job-1', 'queued'))
+    state = mod.upsertJob(state, jobView('job-2', 'queued'))
+    assert.deepEqual(
+      state.jobs.map((j) => j.job_id),
+      ['job-1', 'job-2'],
+      'both dispatched jobs are tracked',
+    )
+    // The FIRST job's poll result still updates its own entry.
+    state = mod.upsertJob(state, jobView('job-1', 'running', 'partial output 1'))
+    assert.equal(state.jobs[0].status, 'running')
+    assert.equal(state.jobs[0].output, 'partial output 1')
+    assert.equal(state.jobs[1].status, 'queued', 'the second job is untouched')
+    state = mod.upsertJob(state, jobView('job-1', 'completed', 'partial output 1\nfull output 1'))
+    assert.equal(state.jobs[0].status, 'completed')
+    assert.ok(state.jobs[0].output.includes('full output 1'))
+    assert.equal(state.jobs[1].status, 'queued')
   })
 })
 
-test('history caps itself to the last 50 entries', async () => {
-  await withTerminalModule((mod) => {
-    let history = []
-    for (let i = 1; i <= 60; i++) history = mod.pushHistory(history, `cmd-${i}`)
-    assert.equal(history.length, 50)
-    assert.equal(history[0], 'cmd-11', 'the oldest entries dropped off')
-    assert.equal(history[49], 'cmd-60')
-    assert.equal(mod.TERMINAL_HISTORY_LIMIT, 50)
+test('upsertJob bounds the list to JOBS_MAX dropping only terminal jobs', async () => {
+  await withTerminalJobsModule((mod) => {
+    assert.equal(mod.JOBS_MAX, 12)
+    let state = emptyState()
+    for (let i = 1; i <= 12; i++) state = mod.upsertJob(state, jobView(`job-${i}`, 'completed'))
+    state = mod.upsertJob(state, jobView('job-13', 'completed'))
+    assert.equal(state.jobs.length, 12, 'the oldest terminal job dropped past the cap')
+    assert.equal(state.jobs[0].job_id, 'job-2')
+    assert.equal(state.jobs[11].job_id, 'job-13')
+    // A non-terminal job is NEVER dropped, even past the bound.
+    state = mod.upsertJob(state, jobView('job-14', 'running'))
+    assert.equal(state.jobs.length, 13, 'the live job is kept past the bound')
+    assert.ok(state.jobs.some((j) => j.job_id === 'job-14'))
+    assert.equal(mod.activeJobIds(state.jobs).includes('job-14'), true)
   })
 })
 
-test('empty submissions never enter history', async () => {
-  await withTerminalModule((mod) => {
-    let history = []
-    history = mod.pushHistory(history, '   ')
-    assert.deepEqual(history, [])
-    history = mod.pushHistory(history, 'npm test')
-    history = mod.pushHistory(history, '')
-    assert.deepEqual(history, ['npm test'])
+test('activeJobIds returns the non-terminal set and cancelTarget the newest one', async () => {
+  await withTerminalJobsModule((mod) => {
+    let state = emptyState()
+    state = mod.upsertJob(state, jobView('job-1', 'completed'))
+    state = mod.upsertJob(state, jobView('job-2', 'queued'))
+    state = mod.upsertJob(state, jobView('job-3', 'running'))
+    state = mod.upsertJob(state, jobView('job-4', 'completed'))
+    state = mod.upsertJob(state, jobView('job-5', 'queued'))
+    assert.deepEqual(mod.activeJobIds(state.jobs), ['job-2', 'job-3', 'job-5'])
+    assert.equal(mod.cancelTarget(state.jobs).job_id, 'job-5', 'Ctrl+C acts on the newest live job')
+    // Older live jobs stay tracked after the newest is cancelled.
+    state = mod.upsertJob(state, jobView('job-5', 'cancelled'))
+    assert.equal(mod.cancelTarget(state.jobs).job_id, 'job-3')
+    assert.deepEqual(mod.activeJobIds(state.jobs), ['job-2', 'job-3'])
   })
 })
 
-/* ---------- history cycling ---------- */
-
-test('ArrowUp walks older entries and clamps at the oldest', async () => {
-  await withTerminalModule((mod) => {
-    const history = ['npm test', 'npm run tc:l1', 'ls -la']
-    // Cursor starts below every entry (index = length = the input line).
-    let cursor = { index: history.length, value: '' }
-    cursor = mod.cycleHistory(history, cursor.index, 'up')
-    assert.deepEqual(cursor, { index: 2, value: 'ls -la' })
-    cursor = mod.cycleHistory(history, cursor.index, 'up')
-    assert.deepEqual(cursor, { index: 1, value: 'npm run tc:l1' })
-    cursor = mod.cycleHistory(history, cursor.index, 'up')
-    assert.deepEqual(cursor, { index: 0, value: 'npm test' })
-    cursor = mod.cycleHistory(history, cursor.index, 'up')
-    assert.deepEqual(cursor, { index: 0, value: 'npm test' }, 'up clamps at the oldest entry')
+test('jobExitLine maps every terminal status to the classic exit line', async () => {
+  await withTerminalJobsModule((mod) => {
+    assert.equal(mod.jobExitLine(jobView('j', 'completed')), 'exit code 0')
+    assert.equal(mod.jobExitLine({ ...jobView('j', 'completed'), exit_code: 3 }), 'exit code 3')
+    assert.equal(mod.jobExitLine(jobView('j', 'cancelled')), '^C')
+    assert.equal(mod.jobExitLine(jobView('j', 'failed')), 'exit code 1')
+    assert.equal(mod.jobExitLine({ ...jobView('j', 'failed'), exit_code: 2 }), 'exit code 2')
   })
 })
 
-test('ArrowDown walks newer entries and ends back on the empty input line', async () => {
-  await withTerminalModule((mod) => {
-    const history = ['npm test', 'npm run tc:l1', 'ls -la']
-    let cursor = { index: 0, value: 'npm test' }
-    cursor = mod.cycleHistory(history, cursor.index, 'down')
-    assert.deepEqual(cursor, { index: 1, value: 'npm run tc:l1' })
-    cursor = mod.cycleHistory(history, cursor.index, 'down')
-    assert.deepEqual(cursor, { index: 2, value: 'ls -la' })
-    cursor = mod.cycleHistory(history, cursor.index, 'down')
-    assert.deepEqual(cursor, { index: 3, value: '' }, 'down returns to the fresh input line')
-    cursor = mod.cycleHistory(history, cursor.index, 'down')
-    assert.deepEqual(cursor, { index: 3, value: '' }, 'down clamps at the input line')
-  })
-})
+/* ---------- component + hook contracts (client render tier) ---------- */
 
-test('cycling an empty history is a stable no-op', async () => {
-  await withTerminalModule((mod) => {
-    assert.deepEqual(mod.cycleHistory([], 0, 'up'), { index: 0, value: '' })
-    assert.deepEqual(mod.cycleHistory([], 0, 'down'), { index: 0, value: '' })
-  })
-})
-
-/* ---------- component contract (client render tier) ---------- */
-
-/** Press Enter inside the terminal input through the real onKeyDown path. */
 async function pressEnter(el) {
   const { act, win } = await import('./render/client/setup.mjs')
   await act(async () => {
@@ -217,6 +209,36 @@ async function pumpPollTick() {
   })
 }
 
+/** Mount the console OWNER + panel the way LevelWorkspace does. The stub is
+ * installed HERE (once, from the routes array) and uninstalled by the
+ * caller's finally block; never install a second stub around this call, the
+ * second installFetchStub would override the first and serve only 500s. */
+async function mountConsoleHarness(server, routes, props) {
+  const { useTerminalConsole } = await server.ssrLoadModule('/src/lib/terminal-jobs.ts')
+  const { TerminalPanel } = await server.ssrLoadModule('/src/components/workspace/editor/TerminalPanel.tsx')
+  const { installFetchStub, uninstallFetchStub } = await server.ssrLoadModule('/tests/render/client/setup.mjs')
+  const calls = installFetchStub(routes)
+  const { createElement } = await import('react')
+  const { mountPage } = await import('./render/client/setup.mjs')
+  function Owner() {
+    const consoleApi = useTerminalConsole(props)
+    return createElement(TerminalPanel, { console: consoleApi, disabled: props.disabled })
+  }
+  const page = await mountPage(createElement(Owner))
+  return { page, calls, uninstall: uninstallFetchStub }
+}
+
+function terminalRoutes(jobs) {
+  const routes = [
+    { url: '/v1/execution/sessions', method: 'POST', status: 200, body: { session_id: 'sess-1', admitted: true, level_no: 3 } },
+    { url: '/v1/execution/sessions/lease', method: 'POST', status: 200, body: { lease_token: 'lease-1', ttl_s: 300 } },
+  ]
+  for (const job of jobs) {
+    routes.push({ url: `/v1/execution/practice/${job.job_id}`, method: 'GET', status: 200, body: job })
+  }
+  return routes
+}
+
 test('TerminalPanel prints the honest command-not-found line and never dispatches unmatched input', async () => {
   const server = await createServer({
     configFile: './vite.config.ts',
@@ -224,30 +246,28 @@ test('TerminalPanel prints the honest command-not-found line and never dispatche
     appType: 'custom',
     logLevel: 'error',
   })
+  let harness = null
   try {
-    const { TerminalPanel } = await server.ssrLoadModule('/src/components/workspace/editor/TerminalPanel.tsx')
-    const { installFetchStub, uninstallFetchStub } = await server.ssrLoadModule(
-      '/tests/render/client/setup.mjs',
+    harness = await mountConsoleHarness(
+      server,
+      [
+        { url: '/v1/execution/challenges/cv-a/commands', status: 200, body: { commands: optionACommands() } },
+      ],
+      {
+        workspaceId: 'ws-1',
+        levelNo: 3,
+        challengeVersionId: 'cv-a',
+        disabled: false,
+        executionEnabled: true,
+        allowedCommands: null,
+      },
     )
-    const calls = installFetchStub([
-      { url: '/v1/execution/sessions', method: 'POST', status: 200, body: { session_id: 'sess-1', admitted: true, level_no: 3 } },
-    ])
-    try {
-      const { createElement } = await import('react')
-      const { type, mountPage } = await import('./render/client/setup.mjs')
-      const page = await mountPage(
-        createElement(TerminalPanel, {
-          workspaceId: 'ws-1',
-          levelNo: 3,
-          challengeVersionId: 'cv-a',
-          allowedCommands: optionACommands(),
-          disabled: false,
-          runnerEnabled: true,
-        }),
-      )
+    const { page, calls } = harness
       const input = page.$('#terminal-input')
       assert.ok(input, 'the terminal input line renders with a real <input>')
       assert.ok(page.$('.terminal-log'), 'the scrolling terminal log renders')
+      await pumpPollTickOnce()
+      const { type } = await import('./render/client/setup.mjs')
       await type(input, 'ls')
       await pressEnter(input)
       const text = page.text()
@@ -257,84 +277,294 @@ test('TerminalPanel prints the honest command-not-found line and never dispatche
       )
       assert.equal(
         calls.filter((c) => c.url.includes('/v1/execution/')).length,
-        0,
-        'no execution endpoint is hit for unmatched input',
+        1,
+        'only the allowlist GET fired; no execution endpoint is hit for unmatched input',
       )
       await page.unmount()
-    } finally {
-      uninstallFetchStub()
-    }
   } finally {
+    if (harness) harness.uninstall()
     await server.close()
   }
 })
 
-test('TerminalPanel dispatches a matched typed command through the shipped flow and renders output', async () => {
+async function pumpPollTickOnce() {
+  const { act } = await import('./render/client/setup.mjs')
+  await act(async () => {
+    for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve))
+  })
+}
+
+test('ambiguous input prints the candidates line and dispatches nothing', async () => {
   const server = await createServer({
     configFile: './vite.config.ts',
     server: { middlewareMode: true, ws: false },
     appType: 'custom',
     logLevel: 'error',
   })
+  let harness = null
   try {
-    const { TerminalPanel } = await server.ssrLoadModule('/src/components/workspace/editor/TerminalPanel.tsx')
-    const { installFetchStub, uninstallFetchStub } = await server.ssrLoadModule(
-      '/tests/render/client/setup.mjs',
-    )
-    const calls = installFetchStub([
-      { url: '/v1/execution/sessions', method: 'POST', status: 200, body: { session_id: 'sess-2', admitted: true, level_no: 3 } },
-      { url: '/v1/execution/sessions/lease', method: 'POST', status: 200, body: { lease_token: 'lease-2', ttl_s: 300 } },
-      { url: '/v1/execution/practice', method: 'POST', status: 202, body: { job_id: 'job-2', status: 'queued', command_key: 'npm-test' } },
+    const npmRun = [
+      { command_key: 'npm-lint', display_name: 'Lint the workspace', command_template: 'npm run lint', enabled: true },
+      { command_key: 'npm-test', display_name: 'Test the workspace', command_template: 'npm run test', enabled: true },
+    ]
+    harness = await mountConsoleHarness(
+      server,
+      [{ url: '/v1/execution/challenges/cv-a/commands', status: 200, body: { commands: npmRun } }],
       {
-        url: /\/v1\/execution\/practice\/job-2$/,
-        method: 'GET',
-        status: 200,
-        body: {
-          job_id: 'job-2',
-          status: 'completed',
-          exit_code: 0,
-          output: '$ npm test\n> marina@workspace test\n3 passed\n0 failed\nexit 0\n',
-          output_truncated: false,
-        },
+        workspaceId: 'ws-1',
+        levelNo: 3,
+        challengeVersionId: 'cv-a',
+        disabled: false,
+        executionEnabled: true,
+        allowedCommands: null,
       },
-    ])
-    try {
-      const { createElement } = await import('react')
-      const { type, mountPage } = await import('./render/client/setup.mjs')
-      const page = await mountPage(
-        createElement(TerminalPanel, {
-          workspaceId: 'ws-2',
-          levelNo: 3,
-          challengeVersionId: 'cv-a',
-          allowedCommands: optionACommands(),
-          disabled: false,
-          runnerEnabled: true,
-        }),
-      )
+    )
+    const { page, calls } = harness
       const input = page.$('#terminal-input')
+      await pumpPollTickOnce()
+      const { type } = await import('./render/client/setup.mjs')
+      await type(input, 'npm run')
+      await pressEnter(input)
+      const text = page.text()
+      assert.ok(
+        text.includes('ambiguous input "npm run": matches "npm run lint", "npm run test"'),
+        'the ambiguous line names both candidates',
+      )
+      assert.ok(
+        text.includes('(type more characters or pick from the dropdown)'),
+        'the line tells the operator how to disambiguate',
+      )
+      assert.equal(
+        calls.filter((c) => c.url.includes('/v1/execution/')).length,
+        1,
+        'no session/lease/practice call fired for ambiguous input',
+      )
+      await page.unmount()
+  } finally {
+    if (harness) harness.uninstall()
+    await server.close()
+  }
+})
+
+test('a second dispatch while the first job is non-terminal keeps BOTH jobs updating', async () => {
+  const server = await createServer({
+    configFile: './vite.config.ts',
+    server: { middlewareMode: true, ws: false },
+    appType: 'custom',
+    logLevel: 'error',
+  })
+  let harness = null
+  try {
+    // Two dispatches answer job-1 then job-2 (the practice POST route
+    // matches most-recently-added first, so the SECOND call gets job-2).
+    let practiceCall = 0
+    harness = await mountConsoleHarness(
+      server,
+      [
+        { url: '/v1/execution/challenges/cv-a/commands', status: 200, body: { commands: optionACommands() } },
+        { url: '/v1/execution/sessions', method: 'POST', status: 200, body: { session_id: 'sess-1', admitted: true, level_no: 3 } },
+        { url: '/v1/execution/sessions/lease', method: 'POST', status: 200, body: { lease_token: 'lease-1', ttl_s: 300 } },
+        {
+          url: '/v1/execution/practice',
+          method: 'POST',
+          status: 202,
+          body: () => {
+            practiceCall += 1
+            return { job_id: practiceCall === 1 ? 'job-1' : 'job-2', status: 'queued', command_key: 'npm-test' }
+          },
+        },
+        { url: /\/v1\/execution\/practice\/job-1$/, method: 'GET', status: 200, body: { job_id: 'job-1', status: 'completed', exit_code: 0, output: 'output for job 1\n3 passed', output_truncated: false } },
+        { url: /\/v1\/execution\/practice\/job-2$/, method: 'GET', status: 200, body: { job_id: 'job-2', status: 'running', exit_code: null, output: 'partial output for job 2', output_truncated: false } },
+      ],
+      {
+        workspaceId: 'ws-2',
+        levelNo: 3,
+        challengeVersionId: 'cv-a',
+        disabled: false,
+        executionEnabled: true,
+        allowedCommands: null,
+      },
+    )
+    const { page, calls } = harness
+      const input = page.$('#terminal-input')
+      await pumpPollTickOnce()
+      const { type } = await import('./render/client/setup.mjs')
+      // First dispatch.
       await type(input, 'npm test')
       await pressEnter(input)
+      // Second dispatch while job-1 is still queued/running.
+      await type(input, 'npm run tc:l1')
+      await pressEnter(input)
       await pumpPollTick()
-      assert.ok(
-        calls.some((c) => c.url.endsWith('/v1/execution/sessions') && c.method === 'POST'),
-        'the session admit call fired',
-      )
-      assert.ok(
-        calls.some((c) => c.url.endsWith('/v1/execution/sessions/lease') && c.method === 'POST'),
-        'the session lease call fired',
-      )
-      assert.ok(
-        calls.some((c) => c.url.endsWith('/v1/execution/practice') && c.method === 'POST'),
-        'the practice dispatch fired with 202 handling',
-      )
       const text = page.text()
-      assert.ok(text.includes('$ npm test'), 'the echoed command line renders')
-      assert.ok(text.includes('3 passed'), 'the runner output renders as terminal lines')
+      assert.ok(text.includes('$ npm test'), 'the first echoed command renders')
+      assert.ok(text.includes('$ npm run tc:l1'), 'the second echoed command renders')
+      assert.ok(text.includes('output for job 1'), "the FIRST job's output still renders after the second dispatch")
+      assert.ok(text.includes('3 passed'), 'the first job completed with its output visible')
+      assert.ok(text.includes('partial output for job 2'), 'the SECOND job renders its own output block')
+      assert.ok(text.includes('exit code 0'), 'the first job exit line renders')
+      // The second job stays non-terminal: the cancel target.
+      assert.ok(page.$('button') && text.includes('Cancel'), 'the Cancel control renders while job-2 runs')
+      const jobPolls = calls.filter((c) => c.method === 'GET' && c.url.includes('/practice/job-'))
+      assert.ok(
+        jobPolls.some((c) => c.url.includes('job-1')) && jobPolls.some((c) => c.url.includes('job-2')),
+        'the poller polls BOTH jobs',
+      )
       await page.unmount()
-    } finally {
-      uninstallFetchStub()
-    }
   } finally {
+    if (harness) harness.uninstall()
+    await server.close()
+  }
+})
+
+test('the cancel target after multiple dispatches is the newest non-terminal job', async () => {
+  const server = await createServer({
+    configFile: './vite.config.ts',
+    server: { middlewareMode: true, ws: false },
+    appType: 'custom',
+    logLevel: 'error',
+  })
+  let harness = null
+  try {
+    let practiceCall = 0
+    harness = await mountConsoleHarness(
+      server,
+      [
+        { url: '/v1/execution/challenges/cv-a/commands', status: 200, body: { commands: optionACommands() } },
+        { url: '/v1/execution/sessions', method: 'POST', status: 200, body: { session_id: 'sess-1', admitted: true, level_no: 3 } },
+        { url: '/v1/execution/sessions/lease', method: 'POST', status: 200, body: { lease_token: 'lease-1', ttl_s: 300 } },
+        {
+          url: '/v1/execution/practice',
+          method: 'POST',
+          status: 202,
+          body: () => {
+            practiceCall += 1
+            return { job_id: `job-${practiceCall}`, status: 'queued', command_key: 'npm-test' }
+          },
+        },
+        { url: /\/v1\/execution\/practice\/job-1$/, method: 'GET', status: 200, body: { job_id: 'job-1', status: 'queued', exit_code: null, output: '', output_truncated: false } },
+        { url: /\/v1\/execution\/practice\/job-2$/, method: 'GET', status: 200, body: { job_id: 'job-2', status: 'queued', exit_code: null, output: '', output_truncated: false } },
+        { url: /\/v1\/execution\/practice\/job-2\/cancel/, method: 'POST', status: 200, body: { job_id: 'job-2', cancelled: true } },
+      ],
+      {
+        workspaceId: 'ws-3',
+        levelNo: 3,
+        challengeVersionId: 'cv-a',
+        disabled: false,
+        executionEnabled: true,
+        allowedCommands: null,
+      },
+    )
+    const { page, calls } = harness
+      const input = page.$('#terminal-input')
+      await pumpPollTickOnce()
+      const { type, click } = await import('./render/client/setup.mjs')
+      await type(input, 'npm test')
+      await pressEnter(input)
+      await pumpPollTickOnce()
+      await type(input, 'npm run tc:l1')
+      await pressEnter(input)
+      await pumpPollTickOnce()
+      // Click the Cancel button: it must act on job-2 (the newest), not job-1.
+      const buttons = page.$$('button')
+      const cancel = buttons.find((b) => b.textContent === 'Cancel')
+      assert.ok(cancel, 'the Cancel button renders while jobs are non-terminal')
+      await click(cancel)
+      const cancels = calls.filter((c) => c.method === 'POST' && c.url.endsWith('/cancel'))
+      assert.equal(cancels.length, 1, 'exactly one cancel fired')
+      assert.ok(cancels[0].url.includes('job-2'), 'the cancel targets the NEWEST non-terminal job')
+      await page.unmount()
+  } finally {
+    if (harness) harness.uninstall()
+    await server.close()
+  }
+})
+
+test('the allowlist ERROR state prints the unreachable-runner line with a Retry control (never "empty")', async () => {
+  const server = await createServer({
+    configFile: './vite.config.ts',
+    server: { middlewareMode: true, ws: false },
+    appType: 'custom',
+    logLevel: 'error',
+  })
+  let harness = null
+  try {
+    harness = await mountConsoleHarness(
+      server,
+      [
+        {
+          url: '/v1/execution/challenges/cv-a/commands',
+          status: 500,
+          body: { error: { code: 'RUNNER_UNAVAILABLE', message: 'runner down', request_id: 'r1', details: {} } },
+        },
+      ],
+      {
+        workspaceId: 'ws-4',
+        levelNo: 3,
+        challengeVersionId: 'cv-a',
+        disabled: false,
+        executionEnabled: true,
+        allowedCommands: null,
+      },
+    )
+    const { page, calls } = harness
+    await pumpPollTickOnce()
+    const text = page.text()
+    assert.ok(
+      text.includes('Could not load the approved command list; the runner was unreachable.'),
+      'the error state prints the connectivity line',
+    )
+    assert.ok(!text.includes('This challenge has no approved practice commands yet.'), 'an error is never reported as empty')
+    const buttons = page.$$('button')
+    const retry = buttons.find((b) => b.textContent === 'Retry')
+    assert.ok(retry, 'the Retry affordance renders in the error state')
+    // Retry re-fetches the allowlist.
+    const { click } = await import('./render/client/setup.mjs')
+    await click(retry)
+    assert.equal(
+      calls.filter((c) => c.url.includes('/commands')).length,
+      2,
+      'the Retry control re-fetches the allowlist',
+    )
+    await page.unmount()
+  } finally {
+    if (harness) harness.uninstall()
+    await server.close()
+  }
+})
+
+test('the allowlist EMPTY state keeps the no-approved-commands line (honest empty, not error)', async () => {
+  const server = await createServer({
+    configFile: './vite.config.ts',
+    server: { middlewareMode: true, ws: false },
+    appType: 'custom',
+    logLevel: 'error',
+  })
+  let harness = null
+  try {
+    harness = await mountConsoleHarness(
+      server,
+      [{ url: '/v1/execution/challenges/cv-a/commands', status: 200, body: { commands: [] } }],
+      {
+        workspaceId: 'ws-5',
+        levelNo: 3,
+        challengeVersionId: 'cv-a',
+        disabled: false,
+        executionEnabled: true,
+        allowedCommands: null,
+      },
+    )
+    const { page, calls } = harness
+    await pumpPollTickOnce()
+    const text = page.text()
+    assert.ok(
+      text.includes('This challenge has no approved practice commands yet.'),
+      'the genuine empty state keeps its honest line',
+    )
+    assert.ok(!text.includes('Could not load the approved command list'), 'an empty allowlist is not an error')
+    await page.unmount()
+  } finally {
+    if (harness) harness.uninstall()
     await server.close()
   }
 })
