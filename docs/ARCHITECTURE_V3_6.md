@@ -193,7 +193,15 @@ can never exceed:
 | `flag_execution_enabled` | `execution_enabled` | `False` | Practice routes raise `EXECUTION_DISABLED`; `scan_materializations` no-ops; `execution_cycle` sweeps/evaluates but never dispatches |
 | `flag_advisory_judging_enabled` | `advisory_judging_enabled` | `False` | `advisory.scan_advisory` and enqueue raise `ADVISORY_DISABLED`; the worker skips the scan entirely |
 | `flag_laptop_tier_enabled` | `laptop_tier_enabled` | `False` | `_laptop_capacity` returns 0.0: laptops are absent, `normal` = healthy fallback (§13.1) |
-| `flag_interactive_terminal_enabled` | `interactive_terminal_enabled` | `False` | No terminal surface is mounted anywhere; the flag exists only as the O9 seam |
+| `flag_interactive_terminal_enabled` | `interactive_terminal_enabled` | `False` | O9 (interactive PTY) stays deferred; no interactive terminal surface is mounted anywhere; the flag exists only as the O9 seam and does not gate the Level 3 "Build and run" panel, which is a UI over the bounded §10.0 runner |
+
+One distinction is load-bearing for O9 bookkeeping: the Level 3/4 "Build and
+run" bottom panel is an approved alternative UI over the bounded predefined
+command runner (§10.0 allowlist + practice dispatch, gated by
+`flag_execution_enabled`), not an implementation or partial delivery of O9.
+`flag_interactive_terminal_enabled` remains the O9 seam and stays off: no PTY,
+no free-form stdin, and no interactive terminal surface is mounted; O9
+(interactive PTY) remains deferred.
 
 Two further dev-only gates are plain settings, not flags:
 `allow_fault_injection=False` (fault injection and the `/v1/testing/*`
@@ -242,6 +250,17 @@ filenames, not the header comments (see `docs/BEYOND_SPEC.md`).
   visible `...[output truncated]...` marker, no internal error detail, and no
   hidden-bundle reference. Retained output is written to the §15.3
   `execution_output_index`.
+- Participant-facing command surface (Level 3/4): the "Build and run" bottom
+  panel presents a terminal-styled interface over this bounded runner. Typed
+  input is resolved against the server-published allowlist (an exact
+  key/label/template match or an unambiguous template prefix; ambiguous or
+  unknown input is rejected), and dispatch goes through the practice execution
+  plane (session -> lease -> practice 202 -> poll -> cancel) gated by
+  `flag_execution_enabled`, whose effective state `/v1/config` reports as
+  `execution_enabled`. Output and exit codes come only from the runner, and
+  nothing is simulated client-side. The panel is an alternative UI for the
+  §10.0/§10.1 command surface, not an interactive shell; O9 (interactive PTY)
+  remains deferred with no surface mounted (see the flag catalog above).
 
 ## 8. Advisory dormancy (§12.8-§12.9)
 

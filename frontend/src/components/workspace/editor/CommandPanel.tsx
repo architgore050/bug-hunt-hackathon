@@ -15,10 +15,11 @@
 // The command selector is populated ONLY from the server's per-challenge
 // allowlist; the API validates allowlist membership again server-side. Output
 // renders as PLAIN TEXT nodes inside a <pre>, never as HTML or markdown.
-// There is no terminal emulator here: output arrives through this capped
-// panel. Offline degradation applies only while the network is genuinely
-// absent (navigator.onLine === false); a backend rejection is surfaced,
-// never faked.
+// Output arrives through this capped poller: the terminal UI (TerminalPanel)
+// is a front-end over the same allowlisted command flow, not a shell. The
+// selector here stays the dropdown-first affordance for the editor surface;
+// offline degradation applies only while the network is genuinely absent
+// (navigator.onLine === false); a backend rejection is surfaced, never faked.
 
 import { useCallback, useEffect, useState } from 'react'
 import type { JSX } from 'react'

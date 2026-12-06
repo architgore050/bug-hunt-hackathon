@@ -328,6 +328,9 @@ def test_participant_config_returns_only_operational_allowlists(client):
         "grace_seconds": 17,
         # REM-036: the runner flag is event config AND the runtime ceiling
         "runner_enabled": False,
+        # Gate parity: the execution plane defaults to fail-closed at boot
+        # (settings.execution_enabled), so no overlay row can lift it here.
+        "execution_enabled": False,
         "ai_assessment_enabled": True,
         "scoring_weights": weights,
         "ctf_bonus_cap_points": 175,
@@ -339,6 +342,7 @@ def test_participant_config_returns_only_operational_allowlists(client):
         "stage_id",
         "grace_seconds",
         "runner_enabled",
+        "execution_enabled",
         "ai_assessment_enabled",
         "scoring_weights",
         "ctf_bonus_cap_points",
@@ -488,6 +492,7 @@ def test_state_and_config_select_the_current_level_stage_on_a_level_only_event(c
         "stage_id": level_ids[1],
         "grace_seconds": 3,
         "runner_enabled": False,
+        "execution_enabled": False,
         "ai_assessment_enabled": False,
         "scoring_weights": {"functional_test": 0.5, "code_review": 0.3, "evidence_report": 0.2},
         "ctf_bonus_cap_points": 100,
@@ -496,6 +501,62 @@ def test_state_and_config_select_the_current_level_stage_on_a_level_only_event(c
         "schedule": [],
     }
     assert "PRIVATE-LEVEL-GATE-SENTINEL" not in config.text
+
+
+def test_config_execution_enabled_tracks_the_runtime_flag(client, monkeypatch, staff_identity_app_session):
+    """Gate parity (PR #169 review): the /v1/execution/* practice endpoints
+    gate on flag_execution_enabled, a SEPARATE capability from the event
+    config's runner_enabled. /v1/config must therefore report the effective
+    execution-plane state (monkeypatched settings.execution_enabled acts as
+    the fail-closed env ceiling, the same knob test_execution_practice.py's
+    practice_env fixture turns for the dispatch tests), so the terminal panel
+    binds to the flag that actually governs dispatch instead of the legacy
+    runner gate.
+
+    staff_identity_app_session: writing the runtime overlay row for the flip
+    is an admin-plane write (app.feature_flags) the narrowed app_api role
+    must not perform - the same fixture pattern test_feature_flags.py uses
+    for its flip tests.
+    """
+    from app.config import settings
+    from app.db import app_session
+
+    pc = participant_client(client, "p1.team1@example.com")
+
+    # Boot ceiling closed (the dev default): the field must report False
+    # even with an overlay row flipped on, because is_enabled() is the AND.
+    with app_session() as s:
+        s.execute(
+            text(
+                "INSERT INTO app.feature_flags (name, enabled, reason) "
+                "VALUES ('flag_execution_enabled', true, 'test: ceiling still denies the execution plane') "
+                "ON CONFLICT (name) DO UPDATE SET enabled = true"
+            )
+        )
+    import app.feature_flags as feature_flags
+
+    feature_flags.invalidate_cache()
+    try:
+        assert pc.get("/v1/config").json()["execution_enabled"] is False
+
+        # Ceiling open: the same overlay row now makes the effective flag (and
+        # the reported field) True; runner_enabled is untouched by it.
+        monkeypatch.setattr(settings, "execution_enabled", True)
+        flipped = pc.get("/v1/config").json()
+        assert flipped["execution_enabled"] is True
+        assert flipped["runner_enabled"] is False  # separate capability, still gated
+
+        # Overlay flipped off again with the ceiling open: fails closed.
+        with app_session() as s:
+            s.execute(text("UPDATE app.feature_flags SET enabled = false WHERE name = 'flag_execution_enabled'"))
+        feature_flags.invalidate_cache()
+        assert pc.get("/v1/config").json()["execution_enabled"] is False
+    finally:
+        # restore the shared seeded DB for the rest of the session (the
+        # monkeypatched ceiling reverts with the function-scoped fixture)
+        with app_session() as s:
+            s.execute(text("DELETE FROM app.feature_flags WHERE name = 'flag_execution_enabled'"))
+        feature_flags.invalidate_cache()
 
 
 def test_level_fallback_prefers_the_lowest_in_play_level_then_the_latest_finished_one(client):

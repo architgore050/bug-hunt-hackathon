@@ -67,3 +67,32 @@ a.line-no:focus-visible {
   color: var(--muted);
   white-space: nowrap;
 }
+
+/* Folder rows reuse the .filetree-row base (app.css) but never show the
+   active-file rail: folders are containers, not selection targets, so the
+   explorer keeps nothing highlighted on a folder row. */
+.filetree-dir-row {
+  color: var(--paper);
+}
+
+.filetree-dir-row:hover,
+.filetree-dir-row.active {
+  color: var(--paper);
+  border-left-color: transparent;
+}
+
+/* Disclosure chevron sits in the icon slot before the folder icon: rotated
+   90deg (points right) while collapsed, upright when expanded. The rotation
+   rides the token transition speed so the toggle reads as the same motion
+   vocabulary as the rest of the console. */
+.filetree-chevron {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  transform: rotate(-90deg);
+  transition: transform var(--speed) ease;
+}
+
+.filetree-chevron-open {
+  transform: rotate(0deg);
+}

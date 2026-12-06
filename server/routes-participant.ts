@@ -1501,15 +1501,44 @@ export function createParticipantRouter() {
       sendApiError(req, res, 'EXECUTION_DISABLED')
       return
     }
+    // Allowlist validation, mirroring practice.queue_practice_command on
+    // the Python backend: the command must be a registered AND enabled row
+    // for this challenge_version_id, else COMMAND_NOT_ALLOWED (422).
+    // The mock must not fabricate a pass for a key the real broker rejects.
+    const commandKey = String(req.body?.command_key ?? '')
+    const challengeVersionId = String(req.body?.challenge_version_id ?? '')
+    const spec = (store.challengeCommands.get(challengeVersionId) ?? []).find(
+      (c: { command_key?: string; enabled?: boolean }) => c.command_key === commandKey && c.enabled === true,
+    )
+    if (!spec) {
+      sendApiError(
+        req,
+        res,
+        'COMMAND_NOT_ALLOWED',
+        {},
+        `Command key "${commandKey}" is not in the approved list for this challenge.`,
+      )
+      return
+    }
     const jobId = crypto.randomUUID()
-    const commandKey = String(req.body?.command_key ?? 'test')
+    const template = String(spec.command_template ?? commandKey)
+    // Honest simulation output: echo the resolved template, then clearly
+    // label every line as mock-runner simulation. No fabricated test counts
+    // ("3 passed"/"0 failed") for a demo server that runs no real command;
+    // exit_code stays 0 because the simulated job "completes" instantly.
+    const output = [
+      `$ ${template}`,
+      '[mock runner] simulated execution: the local demo server does not run real commands',
+      `[mock runner] allowlisted command accepted: ${template}`,
+      'exit 0',
+    ].join('\n')
     store.practiceJobs.set(jobId, {
       jobId,
       sessionId: String(req.body?.session_id ?? ''),
       commandKey,
       status: 'completed',
       exitCode: 0,
-      output: `[runner] Executed ${commandKey} (in-memory sandbox simulation completed).\n`,
+      output: `${output}\n`,
       createdAt: Date.now(),
     })
     res.status(202).json({ job_id: jobId, status: 'queued', command_key: commandKey })

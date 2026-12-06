@@ -169,6 +169,7 @@ jobs:
             tests: >-
               tests/test_participant_challenges.py
               tests/test_participant_surface.py
+              tests/test_participant_team_name.py
               tests/test_participant_leaderboard_results.py
               tests/test_participant_public_state.py
               tests/test_participant_review_announcements.py
@@ -188,6 +189,7 @@ jobs:
               tests/test_storage_sessions.py
               tests/test_rules_version_bump.py
               tests/test_staff_readiness.py
+              tests/test_registration_import.py
           - group: flow-and-workers
             tests: >-
               tests/test_copy_paste_optin.py

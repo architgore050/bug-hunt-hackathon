@@ -28,7 +28,7 @@ Traced from every SQL statement reachable in the worker process: the job handler
 **INSERT only (append-only, 12):**
 `score_ledger_entries, award_claims, submission_flag_results, leaderboard_snapshots, artifact_objects, artifact_materializations, execution_results, execution_provenance, execution_job_events, execution_output_index, judging_passes, judging_verdicts`
 
-**UPDATE only (no worker INSERT path; `stages`/`teams` need UPDATE for the `SELECT … FOR UPDATE` row locks in the flag/claim paths; `execution_sessions` is row-locked + UPDATEd by `destroy_sessions_for_workspace` in the leader cycle — execution/practice.py:225/234 — while its INSERT stays denied because sessions are admitted via the HTTP route only, 7):**
+**UPDATE only (no worker INSERT path; `stages`/`teams` need UPDATE for the `SELECT … FOR UPDATE` row locks in the flag/claim paths, and `teams` UPDATE also backs the team leader's one-time provisional-name confirmation (`PATCH /v1/team`, audited, leader-only); `execution_sessions` is row-locked + UPDATEd by `destroy_sessions_for_workspace` in the leader cycle — execution/practice.py:225/234 — while its INSERT stays denied because sessions are admitted via the HTTP route only, 7):**
 `workspace_state, stages, teams, advisory_jobs, advisory_budget, execution_sessions`
 
 **DELETE only (exactly one traced statement — the REM-011 award-claim release on review rejection, evaluator.py):**
