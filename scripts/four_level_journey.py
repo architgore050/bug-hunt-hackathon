@@ -916,7 +916,36 @@ def main():
         "event -> live",
     )
 
+    # Event shape: this journey exercises Levels 1-4, while the shipped event
+    # default runs Levels 1-2 only (level_settings). Freeze the revision so it
+    # applies: the submit advances the pointer to the next ACTIVE level, so a
+    # two-level event parks it at Level 2 done and the L3/L4 phases cannot run.
+    cfg = call(
+        "GET",
+        f"/v1/admin/events/{event_id}/config/revisions",
+        atok,
+        None,
+        200,
+        "event config revisions",
+    )["current_config"]
+    cfg["levels"] = {"enabled": {"1": True, "2": True, "3": True, "4": True}}
+    cfg.setdefault("execution", {}).update({"practice_enabled": True, "min_level": 2})
+    call(
+        "POST",
+        f"/v1/admin/events/{event_id}/config",
+        atok,
+        {"config": cfg, "reason": "journey rehearsal: four-level event shape", "freeze": True},
+        200,
+        "event shape: four levels enabled",
+    )
     call("POST", "/v1/me/acceptances", tok, {}, 200, "rules accept (lead)")
+
+    # The config freeze above bumped the rules version, so the catalog is only
+    # readable after the acceptance: pin the four-level shape here.
+    catalog = call("GET", "/v1/levels", tok, None, 200, "four-level catalog", record=False)
+    if sorted(int(e["level_no"]) for e in catalog.get("levels") or []) != [1, 2, 3, 4]:
+        print(f"FAIL: four-level journey needs Levels 1-4 enabled, got {catalog.get('levels')!r}")
+        sys.exit(1)
 
     # levels list + repo-lock (Idempotency-Key header required)
     levels = call("GET", "/v1/levels", tok, None, 200, "levels list")
