@@ -79,6 +79,14 @@ class RunArgsIsolationTest(unittest.TestCase):
         self.assertIn("--cpus", args)
         self.assertEqual(args[args.index("--network") + 1], "fallback-agent-net-03")
 
+    def test_no_browser_and_app_bind_env(self):
+        args = self.run_args(4)
+        self.assertIn("BROWSER=/bin/false", args)
+        self.assertIn("MARINA_HOST=0.0.0.0", args)
+        self.assertNotIn("DISPLAY", " ".join(args))
+        self.assertNotIn("WAYLAND_DISPLAY", " ".join(args))
+        self.assertEqual(args[-1], "/usr/local/bin/agent-entrypoint.sh")
+
     def test_no_two_students_share_a_volume_or_network(self):
         runner = load_runner()
         volumes = []
@@ -91,19 +99,51 @@ class RunArgsIsolationTest(unittest.TestCase):
         self.assertEqual(len(set(volumes)), 70, "every student must have distinct codex and workspace volumes")
         self.assertEqual(len(set(networks)), 35)
 
-    def test_port_mapping_is_per_student_and_loopback_by_default(self):
+    def test_port_mapping_is_unique_per_student_and_dual(self):
         runner = load_runner()
-        first = runner.build_run_args(1, "img", "640m", "1", 512, port_base=4200)
-        second = runner.build_run_args(2, "img", "640m", "1", 512, port_base=4200)
-        self.assertIn("127.0.0.1:4200:4173", first)
-        self.assertIn("127.0.0.1:4201:4173", second)
-        self.assertNotIn("-p", runner.build_run_args(1, "img", "640m", "1", 512))
+        first = runner.build_run_args(1, "img", "640m", "1", 512)
+        last = runner.build_run_args(35, "img", "640m", "1", 512)
+        self.assertIn("0.0.0.0:4200:4173", first)
+        self.assertIn("0.0.0.0:8200:8081", first)
+        self.assertIn("0.0.0.0:4234:4173", last)
+        self.assertIn("0.0.0.0:8234:8081", last)
+        host_ports = []
+        for index in range(1, 36):
+            args = runner.build_run_args(index, "img", "640m", "1", 512)
+            host_ports += [args[i + 1].split(":")[1] for i, arg in enumerate(args) if arg == "-p"]
+        self.assertEqual(len(host_ports), 70)
+        self.assertEqual(len(set(host_ports)), 70, "every student and option needs a unique host port")
+
+    def test_ports_can_be_disabled_and_customised(self):
+        runner = load_runner()
+        self.assertNotIn("-p", runner.build_run_args(1, "img", "640m", "1", 512, None, None))
+        custom = runner.build_run_args(2, "img", "640m", "1", 512, 5000, 6000, "127.0.0.1")
+        self.assertIn("127.0.0.1:5001:4173", custom)
+        self.assertIn("127.0.0.1:6001:8081", custom)
+
+    def test_overlapping_port_ranges_rejected(self):
+        runner = load_runner()
+        with self.assertRaises(ValueError):
+            runner.validate_port_bases(35, 4200, 4234)
+        with self.assertRaises(ValueError):
+            runner.validate_port_bases(35, 65510, 8200)
+        runner.validate_port_bases(35, 4200, 8200)
 
     def test_network_disables_inter_container_communication(self):
         runner = load_runner()
         args = runner.build_network_create_args(5)
         self.assertIn("com.docker.network.bridge.enable_icc=false", args)
         self.assertIn("fallback-agent-net-05", args)
+
+    def test_workspace_seed_chowns_to_the_student_user(self):
+        runner = load_runner()
+        args = runner.build_seed_args(6, "img", pathlib.Path("/tmp/ws"))
+        self.assertEqual(args[:4], ["run", "--rm", "--user", "root"])
+        mounts = [args[i + 1] for i, arg in enumerate(args) if arg == "-v"]
+        self.assertEqual(mounts[0], "fallback-agent-06-workspace:/workspaces/marina")
+        self.assertEqual(mounts[1], "/tmp/ws:/src:ro")
+        self.assertIn("chown -R node:node", args[-1])
+        self.assertNotIn("fallback-agent-06-codex", " ".join(args))
 
 
 class MemoryTest(unittest.TestCase):
@@ -152,6 +192,9 @@ class CliDryRunTest(unittest.TestCase):
             self.assertEqual(result.stdout.count(" run -d "), 2)
             self.assertIn("fallback-agent-01-codex:/home/node/.codex", result.stdout)
             self.assertIn("fallback-agent-02-codex:/home/node/.codex", result.stdout)
+            self.assertIn("-p 0.0.0.0:4200:4173", result.stdout)
+            self.assertIn("-p 0.0.0.0:8200:8081", result.stdout)
+            self.assertIn("/usr/local/bin/agent-entrypoint.sh", result.stdout)
             self.assertNotIn("/var/run/docker.sock", result.stdout)
             self.assertNotIn("/home/archit", result.stdout)
             self.assertEqual(result.stdout.count("network create"), 2)

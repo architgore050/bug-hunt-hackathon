@@ -27,10 +27,14 @@ Usage:
     python3 scripts/run_agent_containers.py stop --students 35 --purge  # deletes them
     python3 scripts/run_agent_containers.py budget --students 35 --memory 640m
 
-Access: this script provisions the containers; how a student reaches one
-(docker exec for organizer-supervised use, or a terminal/SSH service the
-organizer provides) is an organizer decision documented in
-docs/LOCAL_AGENT_HOSTING.md. The script publishes no host ports by default.
+Access: every student gets unique host ports for both challenge options
+(Option A 4173 and Option B 8081, bases 4200 and 8200 by default), bound to all
+interfaces so a student can open the app from their own laptop over the LAN.
+`--no-ports` disables the mapping. The agent itself runs in a durable tmux
+session, so any terminal transport the organizer provides can attach and
+re-attach. Nothing in the container may open a browser on the organizer host:
+URLs are printed for the student to open on their own device. See
+docs/LOCAL_AGENT_HOSTING.md.
 """
 
 from __future__ import annotations
@@ -44,8 +48,12 @@ from pathlib import Path
 PREFIX = "fallback-agent"
 CODEX_HOME = "/home/node/.codex"
 WORKSPACE = "/workspaces/marina"
+APP_A_PORT = 4173
+APP_B_PORT = 8081
+DEFAULT_PORT_A_BASE = 4200
+DEFAULT_PORT_B_BASE = 8200
 MAX_STUDENTS = 64
-MAX_PORT_INDEX = 40000
+MAX_PORT = 65535
 DEFAULT_HOST_TOTAL = "32g"
 DEFAULT_HOST_RESERVE = "6g"
 
@@ -97,6 +105,23 @@ def memory_bytes(spec: str) -> int:
     return int(value * units.get(unit, 1))
 
 
+def host_port(base: int, index: int) -> int:
+    return base + index - 1
+
+
+def validate_port_bases(students: int, port_a_base: int, port_b_base: int) -> None:
+    """Every student needs a unique host port for both app ports."""
+    for name, base in (("A", port_a_base), ("B", port_b_base)):
+        if base < 1:
+            raise ValueError(f"port {name} base must be positive")
+        if host_port(base, students) > MAX_PORT:
+            raise ValueError(f"port {name} range exceeds {MAX_PORT} for {students} students")
+    a_ports = {host_port(port_a_base, i) for i in range(1, students + 1)}
+    b_ports = {host_port(port_b_base, i) for i in range(1, students + 1)}
+    if a_ports & b_ports:
+        raise ValueError("the Option A and Option B host port ranges overlap")
+
+
 def build_network_create_args(index: int) -> list[str]:
     # One bridge network per student, with inter-container communication off:
     # even a second container attached later has no L2/L3 path to another
@@ -118,14 +143,18 @@ def build_run_args(
     memory: str,
     cpus: str,
     pids_limit: int,
-    port_base: int | None = None,
-    bind_address: str = "127.0.0.1",
+    port_a_base: int | None = DEFAULT_PORT_A_BASE,
+    port_b_base: int | None = DEFAULT_PORT_B_BASE,
+    bind_address: str = "0.0.0.0",
 ) -> list[str]:
     """Docker arguments for one student container.
 
-    The isolation invariants are asserted by scripts/tests/test_agent_containers.py:
-    only the two per-student named volumes are mounted, and there is no host
-    home, no Docker socket, no host network and no shared IPC/PID namespace.
+    Each student gets unique host ports for both challenge options
+    (Option A 4173, Option B 8081), so many students can run the app at the
+    same time on the same host IP. The isolation invariants are asserted by
+    scripts/tests/test_agent_containers.py: only the two per-student named
+    volumes are mounted, and there is no host home, no Docker socket, no host
+    network and no shared IPC/PID namespace.
     """
     args = [
         "run",
@@ -154,6 +183,12 @@ def build_run_args(
         f"CODEX_HOME={CODEX_HOME}",
         "-e",
         f"AGENT_STUDENT={student_slug(index)}",
+        # The app must listen on every interface for the port mapping, and
+        # nothing may open a browser on the organizer's host.
+        "-e",
+        "MARINA_HOST=0.0.0.0",
+        "-e",
+        "BROWSER=/bin/false",
         "-v",
         f"{codex_volume(index)}:{CODEX_HOME}",
         "-v",
@@ -161,11 +196,11 @@ def build_run_args(
         "-w",
         WORKSPACE,
     ]
-    if port_base is not None:
-        if port_base + index - 1 > MAX_PORT_INDEX:
-            raise ValueError(f"port for student {index} exceeds {MAX_PORT_INDEX}")
-        args += ["-p", f"{bind_address}:{port_base + index - 1}:4173"]
-    args += [image, "sleep", "infinity"]
+    if port_a_base is not None:
+        args += ["-p", f"{bind_address}:{host_port(port_a_base, index)}:{APP_A_PORT}"]
+    if port_b_base is not None:
+        args += ["-p", f"{bind_address}:{host_port(port_b_base, index)}:{APP_B_PORT}"]
+    args += [image, "/usr/local/bin/agent-entrypoint.sh"]
     return args
 
 
@@ -207,6 +242,30 @@ def _exists(cmd: list[str]) -> bool:
     return subprocess.run(_docker(cmd), check=False, capture_output=True).returncode == 0
 
 
+def build_seed_args(index: int, image: str, repo: Path) -> list[str]:
+    """One-shot helper that seeds the workspace volume as the student user.
+
+    docker cp would leave the files owned by root, and the student container
+    runs without CAP_CHOWN, so npm/pip could not write. The helper is a
+    separate container: the student container still mounts only its own
+    volumes.
+    """
+    return [
+        "run",
+        "--rm",
+        "--user",
+        "root",
+        "-v",
+        f"{workspace_volume(index)}:{WORKSPACE}",
+        "-v",
+        f"{repo}:/src:ro",
+        image,
+        "bash",
+        "-lc",
+        f"cp -a /src/. {WORKSPACE}/ && chown -R node:node {WORKSPACE}",
+    ]
+
+
 def _volume_is_empty(index: int, image: str) -> bool:
     probe = [
         "run",
@@ -226,6 +285,14 @@ def start(args: argparse.Namespace) -> int:
     if not (repo / ".devcontainer" / "post-create.sh").is_file():
         print(f"error: {repo} is not an assembled workspace (no .devcontainer/post-create.sh)", file=sys.stderr)
         return 2
+    port_a_base = None if args.no_ports else args.port_a_base
+    port_b_base = None if args.no_ports else args.port_b_base
+    if port_a_base is not None and port_b_base is not None:
+        try:
+            validate_port_bases(args.students, port_a_base, port_b_base)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
     if not args.dry_run and not _exists(["image", "inspect", args.image]):
         print(f"error: image {args.image!r} not found; run: docker build -t {args.image} codespace/", file=sys.stderr)
         return 2
@@ -237,18 +304,20 @@ def start(args: argparse.Namespace) -> int:
             args.memory,
             args.cpus,
             args.pids_limit,
-            args.port_base,
+            port_a_base,
+            port_b_base,
             args.bind_address,
         )
         if args.dry_run:
             _run(["volume", "create", codex_volume(index)], True)
             _run(["volume", "create", workspace_volume(index)], True)
             _run(build_network_create_args(index), True)
+            _run(build_seed_args(index, args.image, repo), True)
             _run(run_args, True)
-            _run(["cp", f"{repo}/.", f"{name}:{WORKSPACE}"], True)
             if args.bootstrap:
                 _run(["exec", name, "bash", "-lc", f"cd {WORKSPACE} && bash .devcontainer/post-create.sh"], True)
             print(f"{name}: ready (dry run)")
+            _print_ports(index, port_a_base, port_b_base)
             continue
         if _exists(["container", "inspect", name]):
             print(f"{name}: already exists, left untouched")
@@ -257,16 +326,16 @@ def start(args: argparse.Namespace) -> int:
             _run(["volume", "create", codex_volume(index)])
         if not _exists(["volume", "inspect", workspace_volume(index)]):
             _run(["volume", "create", workspace_volume(index)])
+        if _volume_is_empty(index, args.image):
+            seed_status = _run(build_seed_args(index, args.image, repo))
+            if seed_status != 0:
+                print(f"{name}: workspace seed failed", file=sys.stderr)
+                return 1
         if not _exists(["network", "inspect", network_name(index)]):
             _run(build_network_create_args(index))
         if _run(run_args) != 0:
             print(f"{name}: docker run failed", file=sys.stderr)
             return 1
-        if _volume_is_empty(index, args.image):
-            copy_status = _run(["cp", f"{repo}/.", f"{name}:{WORKSPACE}"])
-            if copy_status != 0:
-                print(f"{name}: workspace copy failed", file=sys.stderr)
-                return 1
         if args.bootstrap:
             bootstrap_status = _run(
                 ["exec", name, "bash", "-lc", f"cd {WORKSPACE} && bash .devcontainer/post-create.sh"]
@@ -275,7 +344,15 @@ def start(args: argparse.Namespace) -> int:
                 print(f"{name}: post-create failed; run it manually in the container", file=sys.stderr)
                 return 1
         print(f"{name}: ready")
+        _print_ports(index, port_a_base, port_b_base)
     return 0
+
+
+def _print_ports(index: int, port_a_base: int | None, port_b_base: int | None) -> None:
+    if port_a_base is not None:
+        print(f"  app A: http://<organizer-lan-ip>:{host_port(port_a_base, index)}/  (container {APP_A_PORT})")
+    if port_b_base is not None:
+        print(f"  app B: http://<organizer-lan-ip>:{host_port(port_b_base, index)}/  (container {APP_B_PORT})")
 
 
 def stop(args: argparse.Namespace) -> int:
@@ -310,7 +387,7 @@ def status(args: argparse.Namespace) -> int:
             "--filter",
             "label=fallback.agent.student",
             "--format",
-            "table {{.Names}}\t{{.Status}}\t{{.Image}}",
+            "table {{.Names}}\t{{.Status}}\t{{.Ports}}",
         ],
         check=False,
     ).returncode
@@ -342,12 +419,23 @@ def main(argv: list[str] | None = None) -> int:
     start_p.add_argument("--cpus", default="1", help="per-container CPU quota")
     start_p.add_argument("--pids-limit", type=int, default=512)
     start_p.add_argument(
-        "--port-base",
+        "--port-a-base",
         type=int,
-        default=None,
-        help="optional host port for the app of student 1 (student N gets base+N-1)",
+        default=DEFAULT_PORT_A_BASE,
+        help=f"host port of student 1 for Option A (container {APP_A_PORT}); student N gets base+N-1",
     )
-    start_p.add_argument("--bind-address", default="127.0.0.1")
+    start_p.add_argument(
+        "--port-b-base",
+        type=int,
+        default=DEFAULT_PORT_B_BASE,
+        help=f"host port of student 1 for Option B (container {APP_B_PORT}); student N gets base+N-1",
+    )
+    start_p.add_argument("--no-ports", action="store_true", help="do not publish the app ports")
+    start_p.add_argument(
+        "--bind-address",
+        default="0.0.0.0",
+        help="host address the app ports bind to (default: all interfaces for LAN access)",
+    )
     start_p.add_argument("--bootstrap", action="store_true", help="run .devcontainer/post-create.sh in each container")
     start_p.add_argument("--dry-run", action="store_true", help="print docker commands without running them")
     start_p.set_defaults(func=start)
