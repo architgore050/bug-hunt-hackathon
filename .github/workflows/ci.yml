@@ -418,6 +418,12 @@ jobs:
     env:
       CI_DB: bughunt
       PGPORT: 5433
+      # The seed's "auto" level-window mode selects the real event-day
+      # schedule on 6 December (Level 1 ends 16:45 IST). CI runs at any hour,
+      # and an expired level window is auto-submitted by the worker before the
+      # journey can extend it, so the rehearsal stack seeds the synthetic dev
+      # windows. The event-day schedule itself stays the product default.
+      SEED_EVENT_SCHEDULE: synthetic
       # Seed/operator defaults. The three runtime processes below each get
       # their OWN role DSN inline (app_api / admin_api+gt_author /
       # evaluator_app+gt_reader); DATABASE_URL_GT is deliberately NOT set at
