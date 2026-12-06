@@ -607,7 +607,13 @@ def _target_db_name(app_url: str | None = None) -> str:
 
 def _is_dev_db_name(name: str) -> bool:
     """Heuristic: does the database name look like a dev/test database?"""
-    return name in ("bughunt", "bughunt_test") or name.endswith(("_test", "_dev")) or "scratch" in name
+    return (
+        name in ("bughunt", "bughunt_test")
+        # any test database in the bughunt_test* family (e.g. bughunt_test_regimport)
+        or name.startswith("bughunt_test_")
+        or name.endswith(("_test", "_dev"))
+        or "scratch" in name
+    )
 
 
 def _is_dev_environment() -> bool:

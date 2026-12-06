@@ -79,6 +79,7 @@ export default function AdminSetup() {
   const [stepUpUntil, setStepUpUntil] = useState<number | null>(null)
   const [newTeamJoinCode, setNewTeamJoinCode] = useState<string | null>(null)
   const [showTeamJoinCode, setShowTeamJoinCode] = useState(false)
+  const [onlyInvited, setOnlyInvited] = useState(false)
   const { nowMs, elevated } = useStepUpWindow(stepUpUntil)
 
   const liveQ = useQuery({
@@ -127,6 +128,10 @@ export default function AdminSetup() {
   const stages = liveQ.data?.stages ?? EMPTY_STAGES
   const teams = teamsQ.data?.teams ?? EMPTY_TEAMS
   const participants = participantsQ.data?.participants ?? EMPTY_PARTICIPANTS
+  // password_set is the server's password_hash IS NOT NULL: invited means the
+  // participant has not completed the first sign-in that sets their password.
+  const invitedCount = participants.filter((participant) => !participant.password_set).length
+  const participantOptions = onlyInvited ? participants.filter((participant) => !participant.password_set) : participants
 
   const [stageForm, setStageForm] = useState({ name: '', kind: 'main', grace: '3' })
   const [teamName, setTeamName] = useState('')
@@ -504,9 +509,30 @@ export default function AdminSetup() {
                 <Field label="Participant (optional)" htmlFor="time-participant">
                   <select id="time-participant" className="select" value={timeForm.user_id} onChange={(e) => setTimeForm({ ...timeForm, user_id: e.target.value })}>
                     <option value="">Whole stage</option>
-                    {participants.map((participant) => <option key={participant.id} value={participant.id}>{participant.email}</option>)}
+                    {participantOptions.map((participant) => (
+                      <option key={participant.id} value={participant.id}>
+                        {participant.email} - {participant.password_set ? 'active' : 'invited (no password)'}
+                      </option>
+                    ))}
                   </select>
                 </Field>
+              </div>
+              <div className="stack" style={{ gap: 6 }}>
+                <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <input
+                    type="checkbox"
+                    checked={onlyInvited}
+                    onChange={(e) => {
+                      setOnlyInvited(e.target.checked)
+                      setTimeForm((form) => ({ ...form, user_id: '' }))
+                    }}
+                  />
+                  Show only invited participants ({invitedCount} of {participants.length} loaded have no password yet)
+                </label>
+                <p className="muted small" role="note">
+                  {invitedCount} invited (no password yet), {participants.length - invitedCount} active (password set) among the loaded roster.
+                  A participant becomes active by completing the first sign-in that sets their password.
+                </p>
               </div>
               {participantsQ.data?.truncated && (
                 <p className="muted small" role="note">
