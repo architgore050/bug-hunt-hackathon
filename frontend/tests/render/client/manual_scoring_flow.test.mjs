@@ -134,7 +134,7 @@ function reversalResponse() {
   }
 }
 
-function baseRoutes({ mode = 'automated', submissions = [submission()], audit = [auditEntry()], submissionsStatus = 200 } = {}) {
+function baseRoutes({ mode = 'automated', submissions = [submission()], audit = [auditEntry()], submissionsStatus = 200, detailBody = detail() } = {}) {
   const submissionsBody =
     submissionsStatus === 200
       ? { submissions, total: submissions.length }
@@ -152,7 +152,7 @@ function baseRoutes({ mode = 'automated', submissions = [submission()], audit = 
       body: submissionsBody,
       status: submissionsStatus,
     },
-    { url: `/v1/admin/events/${EVENT_ID}/manual-scoring/submissions/${SUBMISSION_ID}`, method: 'GET', body: detail() },
+    { url: `/v1/admin/events/${EVENT_ID}/manual-scoring/submissions/${SUBMISSION_ID}`, method: 'GET', body: detailBody },
     { url: `/v1/admin/events/${EVENT_ID}/manual-scoring/entries`, method: 'POST', body: entryResponse() },
     {
       url: `/v1/admin/events/${EVENT_ID}/manual-scoring/entries/${ENTRY_ID}/reverse`,
@@ -261,7 +261,9 @@ test('manual mode renders the suspension banner while empty submissions and audi
   try {
     const { page } = await mountConsole(load, { mode: 'manual', submissions: [], audit: [] })
     try {
-      await waitFor(page, '[role="status"]')
+      // LoadingShell also carries role="status", so wait for the mode form,
+      // which only renders once the scoring-mode query has data.
+      await waitFor(page, '#scoring-mode')
       const text = page.text()
       assert.ok(text.includes('MANUAL SCORING ACTIVE'), 'the manual mode chip renders')
       assert.ok(text.includes('Automated report scoring is suspended'), 'the suspension banner renders')
@@ -354,6 +356,50 @@ test('the append and reversal flows step up once and POST the documented ledger 
       assert.deepEqual(JSON.parse(reversalPosts[0].body), { reason: 'Wrong repair ticket recorded' })
       const reversalNotice = page.$$('[role="status"]').find((el) => el.textContent.includes('Reversal'))
       assert.ok(reversalNotice, 'the reversal notice renders')
+    } finally {
+      await page.unmount()
+    }
+  } finally {
+    uninstallFetchStub()
+    clearExposedSelectedEventContext()
+    await stop()
+  }
+})
+
+test('the append flow carries the typed unit when the stage exposes no frozen award units', async () => {
+  const { load, stop } = await startHarness({ exposeSelectedEventContext: true })
+  try {
+    const { page, calls } = await mountConsole(load, { mode: 'manual', detailBody: detail({ award_units: [] }) })
+    try {
+      await waitFor(page, 'table')
+      await click(page.$$('button').find((b) => b.textContent === 'Inspect and score'))
+      await waitFor(page, '#manual-unit')
+
+      // No frozen units: the field is free text, so the operator types the unit.
+      assert.equal(page.$('#manual-unit').tagName, 'INPUT', 'the free-unit field renders as an input')
+      await type(page.$('#manual-unit'), 'free-unit-7')
+
+      // EntrySection owns the second step-up panel on the page.
+      await type(last(page, '#stepup-pw'), PASSWORD)
+      await submit(last(page, 'form[aria-label="Step-up confirmation"]'))
+      assert.ok(page.text().includes('Identity confirmed'), 'the entry section elevation banner renders')
+
+      await type(page.$('#manual-points'), '5')
+      await type(page.$('#manual-reason'), REASON)
+      await click(page.$$('button').find((b) => b.textContent === 'Append entry'))
+      await click(page.$$('button').find((b) => b.textContent === 'Confirm ledger entry'))
+
+      const entryPosts = calls.filter((c) => c.url === `/v1/admin/events/${EVENT_ID}/manual-scoring/entries`)
+      assert.equal(entryPosts.length, 1, 'exactly one ledger POST left the browser')
+      assert.deepEqual(JSON.parse(entryPosts[0].body), {
+        submission_id: SUBMISSION_ID,
+        award_unit_id: 'free-unit-7',
+        component: 'functional_test',
+        kind: 'award',
+        points: 5,
+        reason: REASON,
+        override: false,
+      })
     } finally {
       await page.unmount()
     }

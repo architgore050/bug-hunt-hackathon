@@ -339,7 +339,10 @@ function EntrySection({ eventId, submissionId }: { eventId: string; submissionId
 
   const detail = detailQ.data
   const units = detail?.award_units ?? []
-  const effectiveUnit = units.some((u) => u.award_unit_id === awardUnit) ? awardUnit : (units[0]?.award_unit_id ?? '')
+  // Frozen stage units drive the select; a stage without them takes the
+  // operator's typed unit id.
+  const frozenUnit = units.some((u) => u.award_unit_id === awardUnit) ? awardUnit : units[0]?.award_unit_id
+  const effectiveUnit = frozenUnit ?? awardUnit
   const pointsOk = pointsInputValid(points, { min: -10000, max: 10000, requireNonZero: true })
   const reasonOk = reason.trim().length >= 5 && reason.trim().length <= 500
   const reversalReasonOk = reversalReason.trim().length >= 5 && reversalReason.trim().length <= 500
