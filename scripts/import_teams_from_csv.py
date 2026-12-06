@@ -73,6 +73,22 @@ def _email_for(registration_no: str, name: str, fallback_index: int) -> str:
     return f"{base}@{EMAIL_DOMAIN}"
 
 
+def format_team_roster(team_name: str, planned: list[tuple[MemberRow, str]]) -> str:
+    """One dry-run roster line for ``team_name``, built from that team's members.
+
+    Each planned entry is paired with its own member row; never read a loop
+    variable left over from an earlier loop.
+    """
+    parts = []
+    for member, email in planned:
+        if member.team_name != team_name:
+            continue
+        tag = "LEAD " if member.is_lead else ""
+        reg = member.registration_no or "-"
+        parts.append(f"{tag}{member.name} ({reg}, {email})")
+    return "; ".join(parts)
+
+
 def parse_csv(path: Path) -> list[MemberRow]:
     rows: list[MemberRow] = []
     with path.open(newline="", encoding="utf-8-sig") as fh:
@@ -222,14 +238,7 @@ def main() -> None:
     print(f"CSV: {csv_path}")
     print(f"Teams: {len(team_order)}  Participants: {len(planned)}")
     for tname in team_order:
-        parts = []
-        for _m, email in planned:
-            if m.team_name != tname:
-                continue
-            tag = "LEAD " if m.is_lead else ""
-            reg = m.registration_no or "-"
-            parts.append(f"{tag}{m.name} ({reg}, {email})")
-        print(f"  - {tname}: " + "; ".join(parts))
+        print(f"  - {tname}: {format_team_roster(tname, planned)}")
 
     if args.dry_run:
         print("dry-run: no changes written")
@@ -334,7 +343,7 @@ def main() -> None:
                 created_teams += 1
                 print(f"team created: {tname} ({team_id}, join_code={join_code})")
 
-        for _m, email in planned:
+        for m, email in planned:
             team_id = team_ids[m.team_name]
             user_row = (
                 s.execute(
@@ -351,8 +360,8 @@ def main() -> None:
                 user_id = str(uuid7())
                 s.execute(
                     text(
-                        "INSERT INTO app.users (id, tenant_id, email, name, role, password_hash, status, registration_id) "
-                        "VALUES (CAST(:i AS uuid), CAST(:t AS uuid), :e, :n, 'participant', :p, 'active', :reg)"
+                        "INSERT INTO app.users (id, tenant_id, email, name, role, password_hash, registration_id) "
+                        "VALUES (CAST(:i AS uuid), CAST(:t AS uuid), :e, :n, 'participant', :p, :reg)"
                     ),
                     {
                         "i": user_id,
