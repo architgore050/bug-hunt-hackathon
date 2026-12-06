@@ -238,6 +238,7 @@ def test_round_state_applies_global_and_only_the_callers_time_adjustments(client
         "announcements_version",
         "leaderboard_version",
         "leaderboard_visibility",
+        "levels_enabled",
     }
     assert set(body["round"]) == ROUND_KEYS
     assert body["round"] == {
@@ -337,6 +338,10 @@ def test_participant_config_returns_only_operational_allowlists(client):
         "copy_paste_penalty_percent": 25.0,
         "limits": safe_limits,
         "schedule": schedule,
+        "levels_enabled": {"1": True, "2": True, "3": True, "4": True},
+        "execution_min_level": 2,
+        "execution_practice_enabled": True,
+        "execution_free_form": True,
     }
     assert set(body) == {
         "stage_id",
@@ -349,6 +354,10 @@ def test_participant_config_returns_only_operational_allowlists(client):
         "copy_paste_penalty_percent",
         "limits",
         "schedule",
+        "levels_enabled",
+        "execution_min_level",
+        "execution_practice_enabled",
+        "execution_free_form",
     }
     for sentinel in (
         "PRIVATE-RULE-SENTINEL",
@@ -465,6 +474,7 @@ def test_state_and_config_select_the_current_level_stage_on_a_level_only_event(c
         "announcements_version",
         "leaderboard_version",
         "leaderboard_visibility",
+        "levels_enabled",
     }
     assert set(body["round"]) == ROUND_KEYS
     round_body = body["round"]
@@ -499,6 +509,10 @@ def test_state_and_config_select_the_current_level_stage_on_a_level_only_event(c
         "copy_paste_penalty_percent": 25.0,
         "limits": {"max_span": 25, "feedback_mode": "hidden", "leaderboard_mode": "hidden"},
         "schedule": [],
+        "levels_enabled": {"1": True, "2": True, "3": False, "4": False},
+        "execution_min_level": 3,
+        "execution_practice_enabled": False,
+        "execution_free_form": False,
     }
     assert "PRIVATE-LEVEL-GATE-SENTINEL" not in config.text
 
