@@ -51,6 +51,7 @@ import json
 import sys
 import time
 import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -338,11 +339,47 @@ def enter_workspace(pc: httpx.Client, level_no: int) -> httpx.Response:
     return pc.get(f"{BASE}/v1/levels/{level_no}/workspace")
 
 
-def ensure_level_active(oc: httpx.Client, level_no: int) -> bool:
+def ensure_level_window(oc: httpx.Client, event_id: str, level_no: int, *, minutes: int = 90) -> bool:
+    """Keep a level's execution window open regardless of the seed schedule.
+
+    ``SEED_EVENT_SCHEDULE`` defaults to "auto", which on 6 December selects the
+    real event windows (Level 1 ends 16:45 IST). CI can run after that, so an
+    ACTIVE or PAUSED stage whose deadline already passed is extended through
+    the supported admin control action (at most 3600 s per call). Armed/draft
+    stages need no extension: ``ensure_level_active`` starts them with a fresh
+    window. An ENDED stage cannot be revived through any supported route (no
+    admin action clears ended_at), so the journey relies on a fresh seed.
+    """
+    ensure_step_up(oc)
+    now = datetime.fromisoformat(oc.get(f"{STAFF_BASE}/v1/time").json()["server_time"])
+    stages = {
+        int(s["ordinal"]): s
+        for s in oc.get(f"{STAFF_BASE}/v1/admin/events/{event_id}/live").json()["stages"]
+        if s["kind"] == "level"
+    }
+    stage = stages.get(level_no)
+    if stage is None or stage["status"] not in ("active", "paused") or stage["ends_at"] is None:
+        return True
+    ends = datetime.fromisoformat(stage["ends_at"])
+    target = now + timedelta(minutes=minutes)
+    while ends < target:
+        seconds = min(3600, int((target - ends).total_seconds()) + 1)
+        r = oc.post(
+            f"{STAFF_BASE}/v1/admin/stages/{stage['id']}/control",
+            json={"action": "extend", "reason": "e2e four-level rehearsal: keep the window open", "seconds": seconds},
+        )
+        if r.status_code != 200:
+            return False
+        ends += timedelta(seconds=seconds)
+    return True
+
+
+def ensure_level_active(oc: httpx.Client, event_id: str, level_no: int) -> bool:
     """Drive a level stage draft -> sealed -> armed -> active (idempotent).
 
     The organizer control route is step-up gated, so confirm identity first;
-    the gate ignores ``starts_at`` once the stage is active.
+    the gate ignores ``starts_at`` once the stage is active. An already-active
+    stage also gets its window extended if the seed schedule has passed.
     """
     oc.post(f"{STAFF_BASE}/v1/auth/step-up", json={"password": STAFF_PW})
     lead = participant(TEAM1[0])
@@ -358,7 +395,9 @@ def ensure_level_active(oc: httpx.Client, level_no: int) -> bool:
             json={"action": action, "reason": "e2e four-level rehearsal"},
         )
         status = level_catalog(lead).get(level_no, {}).get("status")
-    return level_catalog(lead).get(level_no, {}).get("status") == "active"
+    if level_catalog(lead).get(level_no, {}).get("status") != "active":
+        return False
+    return ensure_level_window(oc, event_id, level_no)
 
 
 def four_level_journey(oc: httpx.Client, event_id: str) -> None:
@@ -385,6 +424,15 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
     )
     check("four-level: event shape enables all levels", r.status_code == 200, r.text[:200])
     _clients.clear()
+    # The seed may carry the real event-day schedule (already in the past at CI
+    # time): keep the windows open through the supported admin extend action
+    # instead of weakening the production schedule in the seed.
+    for n in (1, 2):
+        check(
+            f"four-level: level {n} window open",
+            ensure_level_window(oc, event_id, n),
+            str(level_catalog(participant(TEAM1[0])).get(n, {}).get("ends_at")),
+        )
 
     lead = participant(TEAM1[0])
     non_lead = participant(TEAM1[1])
@@ -427,7 +475,11 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
         content.status_code == 200 and bool(content.json().get("explain_markdown")),
         content.text[:150],
     )
-    check("four-level: level 1 active", ensure_level_active(oc, 1), str(level_catalog(participant(TEAM1[0])).get(1)))
+    check(
+        "four-level: level 1 active",
+        ensure_level_active(oc, event_id, 1),
+        str(level_catalog(participant(TEAM1[0])).get(1)),
+    )
 
     # --- level 1 submissions (whole event, so publication is unblocked) ------
     for email in TEAM1 + TEAM2:
@@ -442,7 +494,11 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
     drain_jobs(oc, event_id, label="L1 submissions")
 
     # --- level 2 gate + submissions (team 1) --------------------------------
-    check("four-level: level 2 active", ensure_level_active(oc, 2), str(level_catalog(participant(TEAM1[0])).get(2)))
+    check(
+        "four-level: level 2 active",
+        ensure_level_active(oc, event_id, 2),
+        str(level_catalog(participant(TEAM1[0])).get(2)),
+    )
     gate2 = participant(TEAM1[0]).get(f"{BASE}/v1/levels/2/gate").json()
     check("four-level: level 2 gate open after team finished L1", gate2.get("allowed") is True, str(gate2)[:200])
     for email in TEAM1:
@@ -457,7 +513,11 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
     drain_jobs(oc, event_id, label="L2 submissions")
 
     # --- level 3: artifact upload + submission ------------------------------
-    check("four-level: level 3 active", ensure_level_active(oc, 3), str(level_catalog(participant(TEAM1[0])).get(3)))
+    check(
+        "four-level: level 3 active",
+        ensure_level_active(oc, event_id, 3),
+        str(level_catalog(participant(TEAM1[0])).get(3)),
+    )
     bad = participant(TEAM1[0]).post(
         f"{BASE}/v1/uploads",
         params={"level": 3},
@@ -486,7 +546,11 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
     drain_jobs(oc, event_id, label="L3 submissions")
 
     # --- level 4: artifact upload + submission ------------------------------
-    check("four-level: level 4 active", ensure_level_active(oc, 4), str(level_catalog(participant(TEAM1[0])).get(4)))
+    check(
+        "four-level: level 4 active",
+        ensure_level_active(oc, event_id, 4),
+        str(level_catalog(participant(TEAM1[0])).get(4)),
+    )
     for email in TEAM1:
         pc = participant(email)
         enter_workspace(pc, 4).raise_for_status()
