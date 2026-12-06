@@ -101,14 +101,13 @@ export default function Login() {
               label={firstTime ? 'Choose a password' : 'Password'}
               htmlFor="login-password"
               required
-              hint={firstTime ? 'At least 12 characters. It becomes your account password, stored only as a hash.' : undefined}
+              hint={firstTime ? 'It becomes your account password, stored only as a hash.' : undefined}
             >
               <input
                 id="login-password"
                 className="input mono"
                 type="password"
                 autoComplete={firstTime ? 'new-password' : 'current-password'}
-                minLength={12}
                 maxLength={200}
                 required
                 value={password}
@@ -123,7 +122,6 @@ export default function Login() {
                   className="input mono"
                   type="password"
                   autoComplete="new-password"
-                  minLength={12}
                   maxLength={200}
                   required
                   value={confirmPassword}
@@ -147,7 +145,7 @@ export default function Login() {
             <Button
               type="submit"
               variant="primary"
-              disabled={busy || !email || !password || (firstTime && confirmPassword.length < 12)}
+              disabled={busy || !email || !password}
             >
               {busy ? 'Signing in' : firstTime ? 'Set password and sign in' : 'Sign in'}
             </Button>
