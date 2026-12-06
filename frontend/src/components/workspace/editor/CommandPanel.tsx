@@ -195,13 +195,20 @@ export function CommandPanel(props: {
   }, [workspaceId, selectedKey, challengeVersionId, levelNo, disabled, dispatching])
 
   if (disabled || !canUseRunner) {
+    // Distinguish the transient "lease still being issued" state (level is
+    // editable and the challenge is linked, only the workspace id is pending)
+    // from a genuine "no editable workspace" so the panel never claims the
+    // terminal is gone while it is merely warming up.
+    const pendingLease = !disabled && levelNo >= 3 && challengeVersionId !== null && workspaceId === null
     return (
       <EmptyState
-        title="Commands are unavailable here"
+        title={pendingLease ? 'Preparing the command runner…' : 'Commands are unavailable here'}
         note={
-          workspaceId === null || levelNo < 3
-            ? 'This level has no editable workspace; practice runs open with the editable levels.'
-            : 'The challenge version is not linked yet, so the command allowlist cannot be loaded.'
+          pendingLease
+            ? 'The workspace lease is being issued. The approved-command terminal appears as soon as it is ready.'
+            : workspaceId === null || levelNo < 3
+              ? 'This level has no editable workspace; practice runs open with the editable levels.'
+              : 'The challenge version is not linked yet, so the command allowlist cannot be loaded.'
         }
       />
     )
