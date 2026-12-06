@@ -28,7 +28,8 @@ Usage:
     python3 scripts/run_agent_containers.py budget --students 35 --memory 640m
 
 Access: every student gets unique host ports for both challenge options
-(Option A 4173 and Option B 8081, bases 4200 and 8200 by default), bound to all
+(Option A 4172 and Option B 4174, the listeners start-app.sh starts; bases
+4200 and 8200 by default), bound to all
 interfaces so a student can open the app from their own laptop over the LAN.
 `--no-ports` disables the mapping. Both coding agents (Codex and Gemini CLI)
 are on PATH and run in a durable tmux session, so any terminal transport the
@@ -48,8 +49,8 @@ from pathlib import Path
 PREFIX = "fallback-agent"
 CODEX_HOME = "/home/node/.codex"
 WORKSPACE = "/workspaces/marina"
-APP_A_PORT = 4173
-APP_B_PORT = 8081
+APP_A_PORT = 4172
+APP_B_PORT = 4174
 DEFAULT_PORT_A_BASE = 4200
 DEFAULT_PORT_B_BASE = 8200
 MAX_STUDENTS = 64
@@ -154,11 +155,13 @@ def build_run_args(
     """Docker arguments for one student container.
 
     Each student gets unique host ports for both challenge options
-    (Option A 4173, Option B 8081), so many students can run the app at the
-    same time on the same host IP. The isolation invariants are asserted by
-    scripts/tests/test_agent_containers.py: only the two per-student named
-    volumes are mounted, and there is no host home, no Docker socket, no host
-    network and no shared IPC/PID namespace.
+    (Option A 4172, Option B 4174), so many students can run the app at the
+    same time on the same host IP. These are the ports start-app.sh binds; the
+    optional split frontend server (4173) and nginx front (4175) are
+    loopback-only extras that are not published here. The isolation invariants
+    are asserted by scripts/tests/test_agent_containers.py: only the
+    per-student named volumes are mounted, and there is no host home, no
+    Docker socket, no host network and no shared IPC/PID namespace.
     """
     args = [
         "run",

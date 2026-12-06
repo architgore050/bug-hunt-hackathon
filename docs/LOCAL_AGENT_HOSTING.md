@@ -31,7 +31,7 @@ Every student container publishes BOTH challenge app ports on the organizer
 host, each student on a different host port, so all 35 can run the app at the
 same time on the same host IP:
 
-| Student | Option A app (container 4173) | Option B app (container 8081) |
+| Student | Option A app (container 4172) | Option B app (container 4174) |
 | --- | --- | --- |
 | 01 | 4200 | 8200 |
 | 02 | 4201 | 8201 |
@@ -50,8 +50,8 @@ mapping forwards to the container address, not to its loopback. The assembled
 workspace ships `start-app.sh`, which starts either option correctly:
 
 ```bash
-bash start-app.sh     # Option A: MARINA_HOST=0.0.0.0 npm start (4173)
-                      # Option B: python -m uvicorn main:app --host 0.0.0.0 --port 8081
+bash start-app.sh     # Option A: MARINA_HOST=0.0.0.0 npm start (4172)
+                      # Option B: python -m uvicorn main:app --host 0.0.0.0 --port 4174
 ```
 
 The Marina app uses relative URLs only, so every link and asset keeps working
