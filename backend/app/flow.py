@@ -14,7 +14,7 @@ from datetime import timedelta
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from . import walkin
+from . import level_settings, walkin
 from .errors import ApiError
 
 LEVEL_COUNT = 4
@@ -43,15 +43,29 @@ def assert_forward(current: tuple[int, str], new: tuple[int, str]) -> None:
         )
 
 
-def next_position(level_no: int, node: str) -> tuple[int, str] | None:
-    """The position that follows (level_no, node); None when the flow is done."""
+def next_position(level_no: int, node: str, last_level: int = LEVEL_COUNT) -> tuple[int, str] | None:
+    """The position that follows (level_no, node); None when the flow is done.
+
+    ``last_level`` is the last level the event actually runs (per-event level
+    enablement, see level_settings). Submitting it lands the pointer on that
+    level's terminal ``done`` node instead of a level the event does not run.
+    """
     if node == "explain":
         return (int(level_no), "exec")
     if node == "exec":
-        if int(level_no) >= LEVEL_COUNT:
-            return (LEVEL_COUNT, "done")
+        if int(level_no) >= int(last_level):
+            return (int(level_no), "done")
         return (int(level_no) + 1, "explain")
     return None
+
+
+def event_config(session: Session, event_id: str) -> dict:
+    """The event's configuration JSON (empty object when the event has none)."""
+    row = session.execute(
+        text("SELECT config FROM app.events WHERE id = CAST(:e AS uuid)"),
+        {"e": str(event_id)},
+    ).first()
+    return dict(row[0] or {}) if row else {}
 
 
 # --- DB helpers (call inside an app_session transaction) ----------------------
@@ -299,13 +313,34 @@ def _effective_end(session: Session, stage: dict, user_id: str):
     return base + timedelta(seconds=int(adj or 0))
 
 
-def compute_gate(session: Session, event_id: str, user_id: str, team_id: str | None, level_no: int, now) -> dict:
+def compute_gate(
+    session: Session,
+    event_id: str,
+    user_id: str,
+    team_id: str | None,
+    level_no: int,
+    now,
+    event_config_json: dict | None = None,
+) -> dict:
     """Authoritative gate decision for entering level `level_no` (spec 4.3).
 
     Returns {allowed, reason, waiting_on, stage_status}. Never cached; callers
     use it at request time inside their own transaction. The team gate reads
     this event's progress only (event_id scopes every progress join).
+
+    Per-event level enablement (level_settings): a level the event does not run
+    is refused before any schedule or team check, with a stable reason the
+    frontend hides entirely. Levels 3 and 4 default off.
     """
+    cfg = event_config_json if event_config_json is not None else event_config(session, event_id)
+    if not level_settings.level_enabled(cfg, level_no):
+        return {
+            "allowed": False,
+            "reason": "This level is not part of this event.",
+            "waiting_on": [],
+            "stage_status": None,
+            "disabled": True,
+        }
     # MANUAL-REVALIDATION (REM-062): window cutoffs use the caller's clock here;
     # leaderboard/release cutoffs must use DB time.
     stage = level_stage(session, event_id, level_no)
@@ -409,6 +444,8 @@ def compute_gate(session: Session, event_id: str, user_id: str, team_id: str | N
 def require_gate(session: Session, event_id: str, user_id: str, team_id: str | None, level_no: int, now) -> dict:
     gate = compute_gate(session, event_id, user_id, team_id, level_no, now)
     if not gate["allowed"]:
+        if gate.get("disabled"):
+            raise FlowError("LEVEL_DISABLED", message=gate["reason"])
         code = (
             "REPO_NOT_LOCKED"
             if "repo" in gate["reason"].lower() or "team lead" in gate["reason"].lower()

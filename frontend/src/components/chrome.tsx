@@ -21,7 +21,7 @@ import {
 } from '../ui/icons'
 import { isDoneStatus } from '../lib/api-levels'
 import { countdownPhase, fmtCountdown } from '../lib/format'
-import { deriveResume, useLevelsQuery, useProgressQuery, useStateQuery, useServerNow, useTeamQuery } from '../lib/event-session'
+import { deriveResume, levelEnabled, useLevelsQuery, useProgressQuery, useStateQuery, useServerNow, useTeamQuery } from '../lib/event-session'
 
 // REM-002 Wave 4 (WAVE_PLAN §8 amendment 7 / PLAN_REVIEW M4): this shared
 // chrome ships in the PUBLIC participant artifact, so it carries
@@ -306,10 +306,12 @@ function ShellSidebar({
 }) {
   const levelsQ = useLevelsQuery()
   const progressQ = useProgressQuery()
+  const stateQ = useStateQuery()
   const navigate = useNavigate()
   const location = useLocation()
   const resume = deriveResume(progressQ.data, levelsQ.data)
   const pointer = progressQ.data?.pointer ?? null
+  const sidequestsEnabled = levelEnabled(stateQ.data?.levels_enabled, 3)
   const levelActive = location.pathname.startsWith('/level/')
   // One source of truth for the five standing destinations; the special
   // "Current level" entry is spliced after the dashboard, mirroring the
@@ -364,10 +366,11 @@ function ShellSidebar({
           </span>
         )}
         {restItems.map((item) => {
-          // Side Quests unlock only once the server pointer reaches Level 3;
-          // before that the entry stays visible but disabled, mirroring the
-          // "Current level" gating above.
+          // Side Quests are a Level 3 surface: hide the entry entirely when
+          // the event does not run Level 3 (levels 3/4 default off), and keep
+          // it visible but disabled until the server pointer reaches Level 3.
           if (item.to === '/app/sidequests') {
+            if (!sidequestsEnabled) return null
             const unlocked = pointer !== null && pointer.level_no >= 3
             if (!unlocked) {
               return (
