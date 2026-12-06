@@ -50,6 +50,11 @@ from .db import uuid7
 # source of truth, this constant is only a read-fallback when no row exists.
 DEFAULT_PENALTY_PERCENT = 25.0
 
+# The opt-in (and therefore the penalty path) exists only on Levels 3-4.
+# Levels 1-2 are HARD-blocked: no stage config, opt-in row or runtime setting
+# can enable the clipboard there.
+OPT_IN_MIN_LEVEL = 3
+
 # Penalty is a percentage of that level's points.
 MIN_PENALTY_PERCENT = 0.0
 MAX_PENALTY_PERCENT = 100.0
@@ -89,7 +94,17 @@ def is_opted_in(session: Session, *, stage_id: str, team_id: str) -> bool:
 
 
 def score_multiplier(session: Session, *, stage_id: str, team_id: str) -> float:
-    """Points multiplier for (stage, team): 1.0 normally, 1 - penalty/100 when opted in."""
+    """Points multiplier for (stage, team): 1.0 normally, 1 - penalty/100 when opted in.
+
+    Levels 1-2 are hard-blocked: even a stale opt-in row for their stage is
+    ignored, so the penalty can never apply there.
+    """
+    stage = session.execute(
+        text("SELECT kind, ordinal FROM app.stages WHERE id = CAST(:s AS uuid)"),
+        {"s": stage_id},
+    ).first()
+    if stage is not None and str(stage[0]) == "level" and int(stage[1]) < OPT_IN_MIN_LEVEL:
+        return 1.0
     if not is_opted_in(session, stage_id=stage_id, team_id=team_id):
         return 1.0
     return 1.0 - penalty_percent(session) / 100.0
@@ -149,4 +164,20 @@ def optin_status(session: Session, *, stage_id: str, team_id: str) -> dict:
         # When blocked, this is what accepting would cost; when opted in, what
         # is already being applied to this level. Always server-computed.
         "copy_paste_applied_penalty_percent": pct if opted else 0.0,
+    }
+
+
+def hard_blocked_status(session: Session, *, stage_id: str, team_id: str) -> dict:
+    """Copy/paste state for a hard-blocked level (1-2): never opted in.
+
+    The server row is deliberately ignored: Levels 1-2 have no opt-in, so a
+    stale record can neither enable the clipboard nor apply a penalty. The
+    penalty percent is still reported so the disclosure remains honest about
+    the runtime setting, but nothing is applied.
+    """
+    return {
+        "copy_paste_blocked": True,
+        "copy_paste_opted_in": False,
+        "copy_paste_penalty_percent": penalty_percent(session),
+        "copy_paste_applied_penalty_percent": 0.0,
     }
