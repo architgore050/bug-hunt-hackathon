@@ -59,6 +59,14 @@ export interface LevelSummary {
   gate_allowed: boolean
   gate_reason: string
   participant_status: LevelStatus
+  /** Explanation lead time in minutes (server stage config; default 15). */
+  explain_minutes?: number
+  /** When the guaranteed explanation period opens (starts_at minus the lead). */
+  explanation_opens_at?: string | null
+  /** Server-owned: the level window can accept work right now. */
+  accepting_work?: boolean
+  /** Server-owned lockout flag: the level has ended and cannot be re-entered. */
+  closed?: boolean
   /** Walk-in head start: Level 1 stays open behind the pointer (server flag). */
   revisitable: boolean
 }
@@ -88,6 +96,11 @@ export interface LevelContentResponse {
   instructions_markdown: string | null
   title: string
   starts_at: string | null
+  /** Explanation period facts (server-owned; execution starts at starts_at). */
+  explanation_opens_at?: string | null
+  explain_minutes?: number
+  accepting_work?: boolean
+  closed?: boolean
   ends_at_effective: string | null
   grace_seconds: number
   repo_option: RepoOptionRef | null

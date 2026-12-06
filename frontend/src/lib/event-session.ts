@@ -27,6 +27,7 @@ import type {
 } from './api-levels'
 import type { Announcement, StateResponse, TimeResponse } from './types'
 import { clockOffset } from './format'
+import { deriveNextStep, levelWindowClosed } from './guards'
 
 /* ---------- server clock ---------- */
 
@@ -205,6 +206,31 @@ export function deriveResume(progress: ProgressResponse | null | undefined, leve
 
   const summary = levels.levels.find((l) => l.level_no === pointer.level_no)
   const levelNo = pointer.level_no
+
+  // A level that has ended is locked out. The primary action follows the
+  // same server-derived next step as the leaderboard instead of pointing at
+  // a page that will only redirect.
+  if (summary && levelWindowClosed(summary)) {
+    const next = deriveNextStep(progress, levels)
+    if (next) {
+      return {
+        kind: next.node === 'exec' ? 'exec' : 'explain',
+        label: next.label,
+        target: next.target,
+        level_no: next.level_no,
+        node: next.node,
+        note: next.note,
+      }
+    }
+    return {
+      kind: 'completed',
+      label: 'Event complete',
+      target: null,
+      level_no: 4,
+      node: null,
+      note: 'Every level is complete or closed. The leaderboard and results stay available.',
+    }
+  }
 
   // Pre-event: the pointer exists but the level window is not armed/active yet.
   const stageNotOpen = summary ? summary.status === 'draft' || summary.status === 'sealed' : false

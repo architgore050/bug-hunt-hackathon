@@ -51,6 +51,8 @@ The competition runs as four levels. Your team advances through them in order, w
 
 Each level has two nodes: an **explain** node (read the brief, then enter) and an **exec** node (the timed work, where you submit). The server owns the pointer that records where you are; route guards in the browser are only for convenience, never a boundary.
 
+Advancement is navigation, never a wait: after you submit you land on the leaderboard, and its next-step button opens the next level's explanation. You do not wait for evaluation, results or publication to move on. Each level opens its explanation 15 minutes before execution starts (organizers may change this), so the brief is always readable before the clock matters. When a level's time runs out it is locked: you cannot return to it, the server submits your saved draft, and the leaderboard offers the next level.
+
 ### 3.1 Level 1: Find the Bugs
 
 The app ships with twelve failing checks and twelve matching hints. Run the checks locally (`npm run tc:l1`), reproduce each failure, find the single line responsible, and file one report per failure. A report needs a file, a line range, a category, and an explanation of why that line causes the failure.

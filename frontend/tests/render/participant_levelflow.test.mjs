@@ -65,6 +65,10 @@ const CONTENT = {
   instructions_markdown: '# Marina ledger README\n\nFiles and structure notes.',
   title: 'Recon: the intake brief',
   starts_at: '2026-12-06T08:00:00Z',
+  explanation_opens_at: '2026-12-06T07:45:00Z',
+  explain_minutes: 15,
+  accepting_work: true,
+  closed: false,
   ends_at_effective: '2026-12-06T08:40:00Z',
   grace_seconds: 60,
   repo_option: { option_key: 'a', title: 'Marina ledger' },
@@ -109,6 +113,9 @@ test('LevelExplain renders the arena page head with the window chips and the bri
     assert.ok(html.includes('Recon: the intake brief'), 'the server title renders')
     assert.ok(hasText(html, 'closes'), 'the window chip renders the effective end prefix')
     assert.ok(hasText(html, 'grace 60s'), 'the grace chip renders from the summary')
+    assert.ok(hasText(html, 'explanation 15m'), 'the explanation period chip renders from the server lead time')
+    assert.ok(text.includes('Explanation period'), 'the explanation period panel renders')
+    assert.ok(text.includes('Advancement is navigation'), 'the no-wait advancement rule is stated')
     assert.ok(text.includes('Read the repository and report the planted defects.'), 'the brief markdown renders as text')
     assert.ok(html.includes('Repository choice'), 'the level 1 repository lock section renders')
   } finally {

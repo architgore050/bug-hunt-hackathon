@@ -1,19 +1,29 @@
 import { useQuery } from '@tanstack/react-query'
+import { useNavigate } from 'react-router-dom'
 import { api, ApiRequestError } from '../../lib/api'
 import type { LeaderboardResponse } from '../../lib/types'
 import { fmtDateTime, fmtPoints } from '../../lib/format'
-import { useStateQuery, useTeamQuery } from '../../lib/event-session'
-import { Chip, EmptyState, ErrorBanner, LoadingShell, PageHeader, Panel, Podium, StatusChip } from '../../ui/components'
+import { deriveNextStep } from '../../lib/guards'
+import { useLevelsQuery, useProgressQuery, useServerNow, useStateQuery, useTeamQuery } from '../../lib/event-session'
+import { Button, Chip, EmptyState, ErrorBanner, LoadingShell, PageHeader, Panel, Podium, StatusChip } from '../../ui/components'
 
 const PENDING_RELEASE = 'Results pending release'
 
 export default function Leaderboard() {
+  const navigate = useNavigate()
   // REM-055: the shared ['state'] subscription (10 s active, 60 s otherwise)
   // lives in event-session.useStateQuery; the shell and this page share one
   // cache entry.
   const stateQ = useStateQuery()
   // Own-team marking for the podium; shared ['team'] cache with the shell.
   const teamQ = useTeamQuery()
+  // The next step button is derived from server progress only: after a
+  // submission (or a deadline auto-submit) the participant lands here and can
+  // always navigate on to the next level's explanation.
+  const progressQ = useProgressQuery()
+  const levelsQ = useLevelsQuery()
+  const nowMs = useServerNow()
+  const nextStep = deriveNextStep(progressQ.data, levelsQ.data, nowMs)
   const myTeamId = teamQ.data?.team_id
   const stageId = stateQ.data?.round?.id ?? null
   const visibility = stateQ.data?.leaderboard_visibility ?? 'hidden'
@@ -66,6 +76,26 @@ export default function Leaderboard() {
           </>
         }
       />
+
+      <Panel exhibit="EX-00" title="Next step">
+        {progressQ.isPending || levelsQ.isPending ? (
+          <LoadingShell label="Reading your next step" />
+        ) : nextStep ? (
+          <div style={{ display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Button variant="primary" onClick={() => navigate(nextStep.target)} ariaLabel={nextStep.label}>
+              {nextStep.label}
+            </Button>
+            <div className="small muted" style={{ flex: 1, minWidth: 220 }}>
+              {nextStep.note ?? 'Advancement is navigation: you never wait for evaluation or results to move on.'}
+            </div>
+          </div>
+        ) : (
+          <EmptyState
+            title="No next step"
+            note="Every level is either complete or closed. Results appear on this page as the organizers release them."
+          />
+        )}
+      </Panel>
 
       {lbQ.isLoading && <LoadingShell label="Loading leaderboard" />}
       {lbQ.isError && !blocked && <ErrorBanner error={lbQ.error} onRetry={() => void lbQ.refetch()} />}
