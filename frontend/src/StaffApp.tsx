@@ -15,6 +15,7 @@ import AdminRegistrationImport from './pages/admin/RegistrationImport'
 import WalkInRegistration from './pages/admin/WalkInRegistration'
 import AdminEvaluations from './pages/admin/Evaluations'
 import AdminScoreboard from './pages/admin/Scoreboard'
+import AdminManualScoring from './pages/admin/ManualScoring'
 import AdminMalpractice from './pages/admin/Malpractice'
 import AdminInfrastructure from './pages/admin/Infrastructure'
 import AdminSetup from './pages/admin/Setup'
@@ -102,6 +103,7 @@ export default function StaffApp() {
         <Route path="registration-import" element={<AdminRegistrationImport />} />
         <Route path="evaluations" element={<AdminEvaluations />} />
         <Route path="scoreboard" element={<AdminScoreboard />} />
+        <Route path="manual-scoring" element={<AdminManualScoring />} />
         <Route path="podium" element={<PodiumControl />} />
         <Route path="malpractice" element={<AdminMalpractice />} />
         <Route path="infrastructure" element={<AdminInfrastructure />} />

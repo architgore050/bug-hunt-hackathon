@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
+import type { ScoringModeState } from '../lib/types'
 import { Wordmark } from '../components/chrome'
 import { Button, Chip } from '../ui/components'
 import { ToastProvider } from './ui'
@@ -29,6 +30,7 @@ const NAV: NavItem[] = [
   { to: '/walkin', label: 'Walk-in registration', icon: PlusIcon },
   { to: '/admin/evaluations', label: 'Evaluations', icon: ClipboardCheckIcon },
   { to: '/admin/scoreboard', label: 'Scoreboard', icon: TrophyIcon },
+  { to: '/admin/manual-scoring', label: 'Manual scoring', icon: SlidersIcon },
   { to: '/admin/podium', label: 'Podium', icon: TrophyIcon },
   { to: '/admin/malpractice', label: 'Malpractice & Activity', icon: IncidentIcon },
   { to: '/admin/infrastructure', label: 'Infrastructure', icon: ServerIcon },
@@ -168,6 +170,16 @@ function ShellInner({ children }: { children: ReactNode }) {
     retry: false,
   })
   const openIncidents = (newIncidentsQ.data?.total ?? 0) + (reviewIncidentsQ.data?.total ?? 0)
+  // Event-day backup state: when the event is in manual scoring mode the
+  // whole console must show it, not only the manual scoring page.
+  const scoringModeQ = useQuery({
+    queryKey: ['event-scoring-mode', eventId],
+    queryFn: () => api<ScoringModeState>(`/v1/admin/events/${eventId}/scoring-mode`),
+    enabled: !!eventId,
+    refetchInterval: 30_000,
+    retry: false,
+  })
+  const manualScoring = scoringModeQ.data?.scoring_mode === 'manual'
 
   const eventTone = event ? EVENT_TONE[event.status] ?? 'muted' : 'muted'
 
@@ -252,13 +264,26 @@ function ShellInner({ children }: { children: ReactNode }) {
             <span className="overline-strong">Bug Hunt CTF {'·'} Admin</span>
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            {manualScoring && <Chip tone="warn" size="lg">MANUAL SCORING</Chip>}
             {event && <Chip tone={eventTone} size="lg">{event.status}</Chip>}
             <ThemeToggle />
             <NotificationsBell />
             <Link to="/admin/event-config" className="btn btn-sm"><GearIcon size={14} /> Setup</Link>
           </span>
         </header>
-        <main className="admin-content" id="main"><SelectedEventErrorBanner />{children}</main>
+        <main className="admin-content" id="main">
+          {manualScoring && (
+            <div className="banner banner-tone-warn" role="status" style={{ marginBottom: 16 }}>
+              <span className="banner-title">Manual scoring is active for this event</span>
+              <div className="small">
+                Report submissions are routed to human review and the automated report scorer is suspended. Use the
+                Manual scoring page to append or reverse scores by hand.
+              </div>
+            </div>
+          )}
+          <SelectedEventErrorBanner />
+          {children}
+        </main>
       </div>
     </div>
   )

@@ -847,6 +847,10 @@ def main(
                 "ALTER SEQUENCE audit.entries_seq RESTART WITH 1",
                 # The explicit ledger truncation keeps the intent visible even
                 # though the CASCADE above usually already includes it.
+                # 0039: manual scoring idempotency rows reference the ledger
+                # bookkeeping and users/events; clear them before the ledger
+                # and the app-role deletes below.
+                "TRUNCATE app.manual_score_actions",
                 "TRUNCATE app.score_ledger_entries RESTART IDENTITY CASCADE",
                 # 0037: copy/paste opt-ins are per-level participant state and
                 # the singleton settings row is runtime-mutable, so a reset

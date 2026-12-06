@@ -160,6 +160,11 @@ class Event(AppBase):
     # frozen at publication; {scoring: {...}, features: {...}, capacity_note: str, schedule: [...]}
     config: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"), nullable=False)
     config_version: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"), nullable=False)
+    # automated | manual (migration 0039): manual routes report submissions to
+    # human review and turns on the organizer manual scoring console.
+    scoring_mode: Mapped[str] = mapped_column(
+        String(20), default="automated", server_default=text("'automated'"), nullable=False
+    )
     created_at: Mapped[datetime] = ts()
 
 
@@ -516,6 +521,29 @@ class ScoreLedgerEntry(AppBase):
     actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app.users.id"))
     reverses_entry_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("app.score_ledger_entries.id"), index=True)
     note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = ts()
+
+
+class ManualScoreAction(AppBase):
+    """Idempotency record for one manual scoring ledger write (migration 0039).
+
+    The score ledger stays append-only; this row only remembers which ledger
+    entry an Idempotency-Key produced. `ledger_entry_id` is linked in the same
+    transaction as the ledger insert, so a committed row always points at its
+    entry and a rolled back request leaves no row behind.
+    """
+
+    __tablename__ = "manual_score_actions"
+    __table_args__ = (UniqueConstraint("event_id", "idempotency_key"), {"schema": "app"})
+
+    id: Mapped[uuid.UUID] = pk()
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("app.tenants.id"), nullable=False)
+    event_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("app.events.id"), nullable=False, index=True)
+    actor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("app.users.id"), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    action: Mapped[str] = mapped_column(String(20), nullable=False)  # award|penalty|adjustment|reversal
+    ledger_entry_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime] = ts()
 
 

@@ -26,6 +26,7 @@ from .audit import audit_write
 from .db import app_session
 from .db_gt import gt_session
 from .errors import ApiError
+from .manual_scoring import manual_scoring_active
 from .matching import GtBugView, GtLocation, decide
 from .review_decisions import REVIEW_DECISION_OUTCOMES, REVIEW_ITEM_DECIDED_STATUS, requeues_second_review
 from .scoring import (
@@ -143,6 +144,36 @@ def evaluate_submission(payload: dict) -> None:
             raise ValueError(f"submission {submission_id} not found")
         if sub["kind"] == "ctf_flag":
             jobs.enqueue(session, "verify_flag", {"submission_id": submission_id})
+            return
+        if manual_scoring_active(session, str(sub["event_id"])):
+            # Manual scoring backup (migration 0039): route the report to a
+            # human instead of auto-accepting, auto-rejecting or running any
+            # model-assisted assessment. CTF flags stay objective and keep
+            # their automated verification above. Redelivery is harmless:
+            # only a still-evaluable, not-yet-scored submission is relabeled,
+            # and create_review_item is idempotent.
+            stage_gate = session.execute(
+                text("SELECT results_published_at FROM app.stages WHERE id = CAST(:s AS uuid) FOR SHARE"),
+                {"s": str(sub["stage_id"])},
+            ).first()
+            if stage_gate is None or stage_gate[0] is not None:
+                # Same publication barrier as every other score-affecting
+                # handler (ADR-021): a stray job after release changes nothing.
+                return
+            parked = session.execute(
+                text(
+                    "UPDATE app.submissions SET status = 'needs_review', evaluation_state = 'NEEDS_REVIEW' "
+                    "WHERE id = CAST(:sid AS uuid) AND evaluation_state <> 'SCORED' "
+                    "AND status = ANY(CAST(:evaluable AS varchar[])) RETURNING id"
+                ),
+                {"sid": submission_id, "evaluable": list(ARTIFACT_EVALUABLE_STATUSES)},
+            ).first()
+            if parked is not None:
+                jobs.enqueue(
+                    session,
+                    "create_review_item",
+                    {"submission_id": submission_id, "reason": "manual_scoring", "priority": 8},
+                )
             return
         weights = (sub["event_config"] or {}).get("scoring", {}).get("weights", DEFAULT_COMPONENT_WEIGHTS)
         stage_cfg = sub["stage_config"] or {}
