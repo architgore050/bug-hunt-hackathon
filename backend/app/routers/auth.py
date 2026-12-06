@@ -111,7 +111,10 @@ def _clear_refresh_cookie(response: Response, portal: str) -> None:
 
 class LoginIn(BaseModel):
     email: EmailStr
-    password: str = Field(min_length=12, max_length=200)
+    # Event hotfix: imported participant passwords are registration numbers
+    # (often under 12 chars), so login accepts any non-empty password. The
+    # 12-char policy still applies where a password is created (RegisterIn).
+    password: str = Field(min_length=1, max_length=200)
     # DB-4 Wave 3 (Q2 recorded answer, AUTH_EMAIL_BRIEF.md §3/§5): optional stable
     # tenant SLUG, resolved server-side against app.tenants.slug (unique,
     # 0001_init.sql:56-59). Additive and backward-compatible: omitting it keeps
