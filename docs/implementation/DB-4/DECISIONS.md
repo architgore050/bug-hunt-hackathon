@@ -316,3 +316,30 @@ because it changes shipped Wave-3 surface rather than only code comments:
   fill. When a second tenant becomes real, re-introduce a disambiguation surface
   (field or selector) on the sign-in pages; the backend contract for it is already in
   place, and the deployment runbook's single-tenant note points here.
+- **Review follow-up (2026-12-05, follow-up pass over this PR).** A
+  three-reviewer pass over the merged PR found one implementation defect in
+  the Field leg above: a `Field` with several children (the Challenges upload
+  form's `input` + `datalist` pair) hands the scaffold an ARRAY, which
+  `describeControl`'s `isValidElement` guard silently returned unchanged — the
+  control got no aria-describedby while its orphan hint id still rendered.
+  Fixed: array children are now mapped (and merged describedby tokens are
+  deduped), pinned by a two-child regression test in
+  `frontend/tests/render/field_hint_linkage.test.mjs`. The same follow-up
+  synced this decision's remnants: the `auth.py` count-probe comment still
+  describing the removed field, the staff sign-in page's signed-in note
+  comment, the API_REFERENCE login Body column now showing the optional
+  API-level `tenant` key, and the dangling
+  `aria-describedby="roster-filter-note"` on the roster email filter
+  (pre-existing; the referenced id never rendered anywhere).
+- **Review follow-up (2026-12-06, second pass over the follow-up branch).**
+  The first follow-up's key synthesis was conditional on a description
+  existing: the control's key appeared with the error and vanished with it,
+  so React remounted the control across the invalid-to-valid transition
+  (FlagPanel's Category select loses focus the moment its error clears).
+  Fixed: the matched control is now cloned with the same stable key whether
+  or not a description is attached, with the merged describedby applied only
+  when there is one; the control's own tokens pass through untouched
+  otherwise. Pinned by identity regression tests for both the select-wrap and
+  the keyless sibling-pair shapes; the two-child test now asserts against
+  the datalist's own opening tag and exercises the production keyless
+  children.
