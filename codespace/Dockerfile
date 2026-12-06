@@ -19,7 +19,8 @@ FROM mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm
 
 USER root
 
-# Python 3, pip, and nginx cover the Option B (FastAPI + SQLite + nginx) tree.
+# Python 3, pip, nginx and tmux cover the Option B (FastAPI + SQLite + nginx)
+# tree and the durable per-student terminal session used by the local runner.
 # build-essential and libpq-dev are not needed; both options use SQLite only.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -27,6 +28,7 @@ RUN apt-get update \
         python3-pip \
         python3-venv \
         nginx \
+        tmux \
         ca-certificates \
         curl \
     && rm -rf /var/lib/apt/lists/*
@@ -48,6 +50,23 @@ RUN npm install -g @openai/codex
 # Pre-create the Codex home so `codex login` works on first use; the student's
 # own sign-in writes credentials here, never into the repository.
 RUN mkdir -p /home/node/.codex && chown node:node /home/node/.codex
+
+# Durable-session entrypoint and agent launcher for the local per-student
+# containers (see docs/LOCAL_AGENT_HOSTING.md). tmux keeps the agent alive when
+# a terminal disconnects, and the launcher resumes the last chat from
+# $CODEX_HOME instead of asking for a new login.
+COPY agent-entrypoint.sh agent-run.sh /usr/local/bin/
+RUN chmod 0755 /usr/local/bin/agent-entrypoint.sh /usr/local/bin/agent-run.sh
+
+# Never let an agent open a browser inside the container: there is no display,
+# and any URL is printed for the student to open on their own laptop. The
+# wrappers shadow xdg-open and sensible-browser, which the base image ships.
+RUN printf '%s\n' \
+        '#!/bin/sh' \
+        'echo "No browser in this container. Open this URL on your own laptop:" "$@" >&2' \
+        'exit 0' > /usr/local/bin/xdg-open \
+    && cp /usr/local/bin/xdg-open /usr/local/bin/sensible-browser \
+    && chmod 0755 /usr/local/bin/xdg-open /usr/local/bin/sensible-browser
 
 # Restore the non-root default user the base image defines.
 USER node
