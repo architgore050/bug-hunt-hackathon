@@ -137,7 +137,9 @@ one of them writes an audit entry.
    Last-minute and on-the-day arrivals are added by any staff role (admin,
    organizer, reviewer) from the registration-desk **Walk-in registration**
    page (`/walkin`, also linked in the admin sidebar and the reviewer console
-   navigation); see `docs/WALKIN_REGISTRATION.md`.
+   navigation); see `docs/WALKIN_REGISTRATION.md`. A team whose first member
+   is registered while Level 1 runs is credited the average Level 1 points of
+   the other teams and starts at Level 2, with Level 1 still finishable.
    There are no invite tokens, activation URLs or public activation endpoint. On
    first sign-in, only a registered participant who already belongs to a team
    may choose an initial password. Staff accounts are created through
