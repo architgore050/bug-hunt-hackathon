@@ -8,7 +8,10 @@ At the event you may instead be given a local agent container to connect to
 over SSH. The organizer hands you the host, port and your private key. Once you
 are inside, everything below still applies: the same
 `.devcontainer/setup-aider-key.sh` and `.devcontainer/start-aider.sh` scripts
-are in your workspace.
+are in your workspace. Two container helpers are also on PATH: `agent` opens a
+durable Aider session (it keeps running if your terminal disconnects), and
+`app-start` runs the challenge app in this container and prints the URL to open
+in your own browser. `ports` shows your SSH port and app URL.
 
 > Policy first. Any agent use is bounded by the event rules and the current
 > level brief. As shipped, the Level 3 brief permits agent-assisted repair;

@@ -31,18 +31,77 @@ The orchestration lives in `deploy/local-agents/`:
 docker build -t marina-aider:local challenge-app/.devcontainer
 docker build -t marina-agent-local deploy/local-agents
 
-# start 35 students on ports 2201-2235
+# start 35 students: SSH 2201-2235, app 4201-4235
 deploy/local-agents/launch.sh --students 35
 
 # give student N the private key deploy/local-agents/students/N/id_ed25519
 # and the host IP; they connect with:
 ssh -i id_ed25519 -p 2201 node@<organizer-laptop-ip>
+
+# inside the container:
+agent        # durable Aider session (tmux)
+app-start    # run the challenge app and print its URL
+ports        # this student's ports and app URL
 ```
 
 The workspace defaults to `challenge-app-injected/` when it exists (the
 generated participant tree), otherwise `challenge-app/`. Use `--workspace` to
 choose explicitly. `launch.sh` installs the workspace dependencies once on the
 host so 35 containers do not each hit the registry.
+
+## Port map
+
+Every student gets two unique host ports on the organizer laptop:
+
+| Port | Formula | Default range | Purpose |
+| --- | --- | --- | --- |
+| SSH | `--base-port + n` | 2201-2235 | `ssh -p <port> node@<host>` |
+| App | `--base-app-port + n` | 4201-4235 | `http://<host>:<port>/` in the student's browser |
+
+`launch.sh` prints the full table (`student`, `ssh`, app URL) after it starts,
+and each container knows its own numbers: the `ports` command prints them and
+`app-url` prints just the URL. The app listens on 4173 inside every container;
+only the host side is unique, so 35 students can run it at the same time with
+no collision. The challenge app uses relative URLs throughout, so it works
+unchanged behind any mapped port; `app-start` binds it to `0.0.0.0` (the app's
+own default is `127.0.0.1`, which a host port mapping cannot reach).
+
+The app ports are reachable by anyone on the venue LAN, like the SSH ports.
+The app has its own login; treat that as the boundary and keep the laptop on
+the event network only. `--bind` restricts both mappings to one interface.
+
+## Durable sessions and multiple terminals
+
+- `agent` runs Aider inside a tmux session named `agent` in the container.
+  Closing the terminal or losing the SSH connection does not stop it;
+  re-running `agent` reattaches to the same process (verified by PID).
+- Multiple terminals are fine: every SSH connection is independent, and
+  `tmux new-window` (or `Ctrl-b c`) inside the agent session adds more windows.
+  The app has its own tmux session (`app`), started by `app-start`.
+- If the agent exits, the session ends. Re-running `agent` starts a new one
+  from the cached key in the home volume and, when
+  `/workspaces/.aider.chat.history.md` exists, with `--restore-chat-history`:
+  no re-login, previous context restored.
+- After a container restart the live tmux server is gone, but the entrypoint
+  restores the agent session when a key exists (verified: the aider process
+  comes back with `--restore-chat-history`). Credentials, chat history and
+  workspaces live in the volumes, so a restart never requires a re-login.
+
+## No browser on the organizer host
+
+Students open URLs in their own browser on their own laptop. Nothing in the
+container may launch a browser on the organizer's machine:
+
+- `BROWSER=true` and `NO_BROWSER=1` are set in the image environment and in
+  `/etc/profile.d/00-marina.sh` and `/etc/bash.bashrc` (Docker `ENV` alone does
+  not reach sshd sessions).
+- `xdg-open` and `www-browser` are not installed, and `DISPLAY` is unset.
+- Verified: Python's `webbrowser` resolves to the no-op command `true`
+  (`browser: true ['%s']`), so a URL open attempt executes `true`, never a
+  browser.
+- The only provider authentication path is `setup-aider-key.sh`, which reads
+  an API key from the terminal. For any tool that does use OAuth, use a
+  device-code flow so the authorization page opens on the student's device.
 
 ## Isolation model
 
@@ -170,8 +229,17 @@ Reductions if it does not fit:
 
 - Two containers launched, SSH login with the per-student key works, the
   challenge suite runs inside the student container (66/66 pass).
+- Both containers ran the app at the same time and both host ports answered
+  HTTP 200 (4401 and 4402 in the test), proving the unique port map.
 - Cross-student SSH is rejected (`Permission denied (publickey)`), and
   container-to-container traffic is blocked (`enable_icc=false`).
+- Agent session: survives an SSH disconnect, reattaching keeps the same aider
+  PID, reopening after exit relaunches with `--restore-chat-history`, and a
+  container restart restores the session from the cached key.
+- Multiple terminals: two concurrent SSH sessions and a second tmux window in
+  the same agent session.
+- Browser: `xdg-open` and `www-browser` absent, `DISPLAY` unset, and
+  `webbrowser` resolves to the no-op `true`.
 - `docker stats` protocol at 1/5/10 containers for idle and active workloads
   (table above).
 - `bash -n` on every launcher script.
@@ -182,4 +250,5 @@ Not verified:
   30 GiB with other workloads, so only up to 10 were measured).
 - Provider free-tier limits and anti-abuse behaviour for 35 accounts behind
   one public IP; check with each provider before the event.
-- A real student session over the venue LAN (SSH was tested on localhost).
+- A real student session over the venue LAN (SSH and the app ports were
+  tested on localhost).
