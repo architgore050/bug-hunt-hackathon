@@ -2718,3 +2718,43 @@ html {
     grid-template-columns: 1fr;
   }
 }
+
+/* Colour theme toggle (src/ui/ThemeToggle.tsx). One button, 44px minimum target. */
+.theme-toggle-wrap { display: inline-flex; }
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 var(--space-3);
+  background: var(--panel-2);
+  color: var(--paper);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  font: 500 var(--text-small) / 1 var(--font-mono);
+  cursor: pointer;
+}
+.theme-toggle:hover { border-color: var(--signal); }
+.theme-toggle:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+.theme-swatch {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  width: 22px;
+  height: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.theme-swatch__ink { background: var(--ink); }
+.theme-swatch__signal { background: var(--signal); }
+@media (prefers-reduced-motion: reduce) {
+  .theme-toggle { transition: none; }
+}
+/* Narrow screens (320px): the toggle label wraps instead of forcing overflow. */
+@media (max-width: 480px) {
+  .topbar-inner { flex-wrap: wrap; height: auto; padding-top: var(--space-2); padding-bottom: var(--space-2); }
+  .theme-toggle { max-width: 100%; }
+  .theme-toggle__label { white-space: normal; text-align: left; line-height: 1.2; }
+  .theme-toggle-wrap { max-width: 100%; }
+}
