@@ -371,8 +371,10 @@ def parse_free_form_command(command_text: str) -> list[str]:
     if not argv:
         raise ApiError("VALIDATION_ERROR", details={"command_text": "A command is required."})
     for token in argv:
-        if token and all(ch in _SHELL_PUNCTUATION or ch.isdigit() for ch in token) and any(
-            ch in _SHELL_PUNCTUATION for ch in token
+        if (
+            token
+            and all(ch in _SHELL_PUNCTUATION or ch.isdigit() for ch in token)
+            and any(ch in _SHELL_PUNCTUATION for ch in token)
         ):
             raise ApiError(
                 "VALIDATION_ERROR",
@@ -383,7 +385,9 @@ def parse_free_form_command(command_text: str) -> list[str]:
         if "`" in token or "$(" in token:
             raise ApiError(
                 "VALIDATION_ERROR",
-                details={"command_text": "Command substitution is not supported; the terminal runs one argv without a shell."},
+                details={
+                    "command_text": "Command substitution is not supported; the terminal runs one argv without a shell."
+                },
             )
     return argv
 
