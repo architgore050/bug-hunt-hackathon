@@ -14,7 +14,7 @@ import sys
 from functools import lru_cache
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from pydantic import field_validator, model_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 JWT_SECRET_MIN_BYTES = 32
@@ -247,6 +247,92 @@ class Settings(BaseSettings):
     runner_enabled: bool = False  # ADR-010 fallback: disabled unless an isolated runner VM exists
     ai_assessment_enabled: bool = False  # DEC-13 / master prompt: off until an approved provider is verified
     telemetry_enabled: bool = False
+
+    # --- LLM scoring (owner decision: mixed weighted report scoring) --------
+    # An OpenAI-compatible chat-completions endpoint. When enabled AND fully
+    # configured, the evaluator asks the model for a structured decision and
+    # MIXES it with the deterministic matcher (app/matching.py) by weighted
+    # support; any transport error, timeout, malformed response, unknown bug
+    # code or out-of-range value degrades to the pure deterministic decision.
+    # The model never writes scores: it only returns an outcome, a candidate
+    # bug code and a confidence that the existing claim/ledger/review code
+    # applies exactly like a deterministic decision. Disabled by default.
+    llm_scoring_enabled: bool = False
+    llm_scoring_base_url: str = ""  # e.g. https://api.openai.com/v1 (scheme + host required)
+    llm_scoring_model: str = ""
+    # SecretStr keeps the key out of repr/logs; llm_scoring never logs it.
+    llm_scoring_api_key: SecretStr = SecretStr("")
+    llm_scoring_timeout_s: float = 20.0  # strict per-request HTTP timeout
+    llm_scoring_max_attempts: int = 3  # bounded retries on timeout/429/5xx
+    # Mixing weights (normalized at use time; both zero is invalid). The
+    # deterministic side's confidence is its own match strength for
+    # accept_full and a fixed per-outcome confidence otherwise.
+    llm_scoring_deterministic_weight: float = 0.5
+    llm_scoring_llm_weight: float = 0.5
+    # Optional gateway session header (sent as x-opencode-session when set).
+    # Not a secret; leave empty for plain OpenAI-compatible endpoints.
+    llm_scoring_session_id: str = ""
+
+    @field_validator("llm_scoring_timeout_s")
+    @classmethod
+    def _llm_scoring_timeout_positive(cls, v: float) -> float:
+        if v <= 0:
+            raise ValueError("llm_scoring_timeout_s must be > 0")
+        return v
+
+    @field_validator("llm_scoring_max_attempts")
+    @classmethod
+    def _llm_scoring_attempts_bounded(cls, v: int) -> int:
+        # Bounded retries: an unbounded attempt count would let one bad
+        # endpoint stall every evaluation job for the whole event.
+        if not 1 <= v <= 5:
+            raise ValueError("llm_scoring_max_attempts must be between 1 and 5")
+        return v
+
+    @model_validator(mode="after")
+    def _llm_scoring_weights_are_usable(self) -> Settings:
+        # Weights are normalized by their sum at use time, so any non-negative
+        # pair with a positive sum is valid; a zero sum would make the mixed
+        # score undefined.
+        if self.llm_scoring_deterministic_weight < 0 or self.llm_scoring_llm_weight < 0:
+            raise ValueError("llm scoring weights must be non-negative")
+        if self.llm_scoring_deterministic_weight + self.llm_scoring_llm_weight <= 0:
+            raise ValueError("llm scoring weights must not both be zero")
+        return self
+
+    @field_validator("llm_scoring_base_url")
+    @classmethod
+    def _llm_scoring_base_url_is_safe(cls, v: str) -> str:
+        # The API key travels in an Authorization header, so plaintext HTTP is
+        # only tolerated for a loopback endpoint (local dev model server);
+        # anything remote must be HTTPS.
+        if not v:
+            return v
+        parsed = urlsplit(v)
+        host = (parsed.hostname or "").lower()
+        loopback = host in ("localhost", "127.0.0.1", "::1")
+        if parsed.scheme == "https" and host:
+            return v.rstrip("/")
+        if parsed.scheme == "http" and loopback:
+            return v.rstrip("/")
+        raise ValueError("llm_scoring_base_url must be an https URL (http is accepted only for a loopback host)")
+
+    @model_validator(mode="after")
+    def _llm_scoring_enabled_requires_configuration(self) -> Settings:
+        if not self.llm_scoring_enabled:
+            return self
+        missing = [
+            name
+            for name, value in (
+                ("LLM_SCORING_BASE_URL", self.llm_scoring_base_url),
+                ("LLM_SCORING_MODEL", self.llm_scoring_model),
+                ("LLM_SCORING_API_KEY", self.llm_scoring_api_key.get_secret_value()),
+            )
+            if not value
+        ]
+        if missing:
+            raise ValueError("llm_scoring_enabled requires: " + ", ".join(missing))
+        return self
 
     # --- REM-043: optional hidden-test runner executable --------------------
     # Path to a documented external runner script that executes hidden GT test

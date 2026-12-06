@@ -101,7 +101,20 @@ level. Production values remain an organizer approval item.
 
 ## 3. Decision paths and what they pay
 
-The evaluator's decision paths (deterministic matcher, then evaluator jobs):
+The evaluator's decision paths (deterministic matcher, then evaluator jobs).
+When LLM scoring is enabled and configured (`LLM_SCORING_*`, disabled by
+default; see `docs/DEPLOYMENT_RUNBOOK.md` 6.0.1), an OpenAI-compatible model
+returns a structured outcome, candidate bug code and confidence, and the final
+decision is the weighted mix of both engines (weights normalized; ties stay
+deterministic). The model reads the real source windows around the reported
+and reference ground-truth locations and judges root-cause identity; ground
+truth is context, not an answer key. The model never returns points: the same
+claim, ledger, review-item and publication-barrier code applies either
+decision, so the paths below describe both sources. Any transport error,
+timeout, malformed response, unknown bug code or out-of-range value degrades
+to the deterministic decision unchanged, and every consulted-LLM decision
+records provenance (model, prompt hash, both outcomes and confidences,
+weights, fused decision, latency, fallback reason) in the audit trail.
 
 - accept_full (auto). Location score at least 0.9, category score at least
   0.6, alias evidence at least 0.2. Claims the award unit; writes the
@@ -112,9 +125,9 @@ The evaluator's decision paths (deterministic matcher, then evaluator jobs):
   claim; status needs_review; reviewer item priority 5. If the reviewer
   accepts and the unit was claimed by an earlier deterministic match, the
   code_review component applies; in v1 a reviewer acceptance of a report with
-  no prior claim scores nothing automatically (manual promotion of unplanned
-  or unmatched-but-valid findings is a P2 capability, INT-02; such reports
-  route to the organizers with priority 2 via unplanned_valid).
+  no prior claim scores nothing automatically. An unplanted-but-valid finding
+  is scored through unplanned_valid instead (synthetic unit, reviewer severity);
+  promoting it onto a ground-truth award unit remains a P2 capability (INT-02).
 - reject_invalid (auto). Structural rejections only: span over max_span (25),
   missing file, or no location or alias evidence with a description under 20
   characters. Status rejected_auto; counted as invalid; feeds the penalty at
@@ -124,9 +137,20 @@ The evaluator's decision paths (deterministic matcher, then evaluator jobs):
   invalid reports.
 - needs_review (auto). Plausible but unmatched reports (description of at
   least 20 characters, no candidate in the same file) and borderline matches
-  go to the queue with priority 5. Never auto-penalized (INT-02).
-- duplicate. Award unit already claimed by the team. Status duplicate; no
-  points; not invalid; no penalty.
+  go to the queue with priority 5. A review item is created even when no
+  candidate can be named, so the submission is never stranded (a
+  needs_review submission blocks stage release until a reviewer decides it).
+  Never auto-penalized (INT-02).
+- duplicate. Award unit already claimed by the team AND the report carries
+  credible evidence for it (location score at least 0.5, or alias evidence at
+  least 0.2; multi-location additionally needs half the canonical locations).
+  A report with no evidence that happens to sit in the same file as an
+  awarded unit is NOT a duplicate: it is reviewed as a possible unplanted
+  finding. Status duplicate; no points; not invalid; no penalty.
+- unplanned_valid (reviewer). A valid defect outside the ground-truth
+  catalogue. The reviewer's persisted severity band (low/medium/high/
+  critical, migration 0039) is the base-point band; the participant's claimed
+  severity is never read for points. A missing band defaults to medium.
 - A multi-location full match must cover distinct canonical locations. Repeating
   one correct location cannot stand in for another required location.
 - A submission with multiple claimed award units receives evidence, review, and
@@ -138,6 +162,18 @@ The evaluator's decision paths (deterministic matcher, then evaluator jobs):
   second-review item in the same transaction. The first reviewer cannot claim
   or decide that item; a different reviewer must record a terminal decision
   before the release barrier can pass.
+
+Matching is deliberately not exactness-based. The location score is 1.0 for
+any overlap and for offsets within `location_tolerance_lines` (2 lines by
+default; an organizer may raise it before the stage freezes), then decays over
+a 10-line window; a report is never auto-rejected for pointing a few lines (or
+a different file) away, it routes to review. Secondary GT locations count like
+primary ones, a range that encloses the anchor scores 1.0, and aliases are
+matched after case, punctuation, camelCase and letter/digit normalization.
+True paraphrase with no alias token hit cannot be understood by the
+deterministic matcher: it routes to human review, which is the only semantic
+judge in the shipped pipeline (the optional AI assessment component is
+disabled, DEC-13).
 
 ### 3.1 Level 3/4 artifact submissions (AUD-002)
 

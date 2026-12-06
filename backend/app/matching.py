@@ -54,7 +54,11 @@ class GtLocation:
 
 @dataclass
 class GtBugView:
-    """The evaluator's view of one ground-truth bug (award unit)."""
+    """The evaluator's view of one ground-truth bug (award unit).
+
+    ``title``/``explanation`` are organizer-facing context carried only for
+    the LLM prompt (llm_scoring); the deterministic matcher never reads them.
+    """
 
     bug_id: str
     code: str
@@ -64,6 +68,8 @@ class GtBugView:
     root_cause_group: str
     aliases: list[tuple[str, float]] = field(default_factory=list)
     locations: list[GtLocation] = field(default_factory=list)
+    title: str = ""
+    explanation: str = ""
 
 
 @dataclass
@@ -90,7 +96,19 @@ def rule_set_hash(rule_set: dict) -> str:
 
 
 def _normalize(text: str) -> str:
-    return re.sub(r"[^a-z0-9\s]", " ", (text or "").lower()).strip()
+    """Lowercase, split identifier boundaries, and collapse punctuation.
+
+    Splitting camelCase and letter/digit boundaries makes ``normalizeSubject``
+    and ``normalize_subject`` normalize to the same token stream, and lets
+    ``line2`` match an alias written ``line 2``. Hyphens, dots and underscores
+    already collapse to spaces.
+    """
+    raw = text or ""
+    raw = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", raw)
+    raw = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", raw)
+    raw = re.sub(r"([A-Za-z])([0-9])", r"\1 \2", raw)
+    raw = re.sub(r"([0-9])([A-Za-z])", r"\1 \2", raw)
+    return re.sub(r"[^a-z0-9\s]", " ", raw.lower()).strip()
 
 
 def _location_distance(a: tuple[int, int], b: tuple[int, int]) -> int:
@@ -114,6 +132,18 @@ def location_score(report_range: tuple[int, int], loc: GtLocation, tolerance: in
     if window <= 0:
         return 0.0
     return max(0.0, 1.0 - (dist - tolerance) / window)
+
+
+def _credible(features: MatchFeatures, *, require_coverage: bool = False) -> bool:
+    """Whether a candidate has enough evidence to act on without a human.
+
+    Used to gate the duplicate shortcut: a report in the same file as an
+    already-awarded unit must not be swallowed as a duplicate when it carries
+    no real location or alias evidence (it may be a valid unplanted finding).
+    """
+    if require_coverage and features.location_coverage < 0.5:
+        return False
+    return features.location_score >= 0.5 or features.alias_evidence >= 0.2
 
 
 def _alias_hit(alias_norm: str, text_n: str) -> bool:
@@ -145,8 +175,18 @@ def decide(
     file_path = report.get("file_path") or ""
     ls = int(report.get("line_start") or 0)
     le = int(report.get("line_end") or 0)
+    # Interpretation tolerance: a report that supplies only line_start (or an
+    # inverted range from a legacy payload) is treated as the single line it
+    # names, not as a range ending 10+ lines before it.
+    if ls and le < ls:
+        le = ls
     span = max(0, le - ls + 1)
-    desc = (report.get("description") or "") + " " + (report.get("evidence") or "")
+    # The title is part of the report a participant wrote; matching only the
+    # description dropped the identifier a terse report puts in its title.
+    # Thinness stays measured on description + evidence (the documented
+    # structural rule), so a title cannot rescue a one-word report.
+    desc_body = (report.get("description") or "") + " " + (report.get("evidence") or "")
+    desc = (report.get("title") or "") + " " + desc_body
     cat = report.get("category") or ""
 
     # Structural rejection first: objective conditions only (architecture 11.1)
@@ -196,7 +236,11 @@ def decide(
     scored.sort(key=lambda t: (t[0], t[1], t[2]), reverse=True)
     combined, L, C, bug, feats = scored[0]
 
-    if bug.code in already_awarded_units:
+    # The duplicate shortcut only applies when the report really points at the
+    # awarded unit. With zero evidence it used to swallow an unrelated report
+    # (for example a valid unplanted finding in the same file) as a duplicate,
+    # leaving it without review or credit.
+    if bug.code in already_awarded_units and _credible(feats):
         return MatchDecision("duplicate", bug, feats, f"award unit {bug.code} already claimed")
 
     auto_full = L >= 0.9 and C >= 0.6 and feats.alias_evidence >= 0.2
@@ -208,8 +252,17 @@ def decide(
         return MatchDecision(
             "accept_partial", bug, feats, "location aligned; category unconfirmed, routed for confirmation"
         )
-    if L == 0 and feats.alias_evidence == 0 and len(desc.strip()) < min_desc:
+    if L == 0 and feats.alias_evidence == 0 and len(desc_body.strip()) < min_desc:
         return MatchDecision("reject_invalid", None, feats, "no location or alias evidence and description too short")
+    if not _credible(feats):
+        # No candidate has real evidence. Keep the submission reviewable as a
+        # possible unplanted finding instead of naming an arbitrary bug.
+        return MatchDecision(
+            "needs_review",
+            None,
+            feats,
+            "no credible candidate; possible unplanted finding routed to human review",
+        )
     return MatchDecision("needs_review", bug, feats, "borderline match routed to human review")
 
 
@@ -220,6 +273,8 @@ def decide_multi(
     candidates: list[GtBugView],
     rule_set: dict,
     already_awarded_units: set[str],
+    *,
+    report_title: str = "",
 ) -> MatchDecision:
     """Match one multi-location report (Level 2) against candidate bugs.
 
@@ -238,9 +293,14 @@ def decide_multi(
     if not candidates:
         return MatchDecision("needs_review", None, MatchFeatures(), "no ground-truth candidates available")
 
-    span_violation = any(
-        int(loc.get("line_end", 0)) - int(loc.get("line_start", 0)) + 1 > max_span for loc in locations
-    )
+    def _range(loc: dict) -> tuple[int, int]:
+        ls = int(loc.get("line_start", 0) or 0)
+        le = int(loc.get("line_end", 0) or 0)
+        if ls and le < ls:
+            le = ls
+        return ls, le
+
+    span_violation = any(le - ls + 1 > max_span for ls, le in (_range(loc) for loc in locations))
     if span_violation:
         return MatchDecision("reject_invalid", None, MatchFeatures(), "a location span exceeds max_span")
 
@@ -250,7 +310,7 @@ def decide_multi(
         per_location: list[float] = []
         matched_locations: set[int] = set()
         for loc in locations:
-            ls, le = int(loc.get("line_start", 0)), int(loc.get("line_end", 0))
+            ls, le = _range(loc)
             file_path = str(loc.get("file_path", ""))
             best = 0.0
             best_index = None
@@ -271,7 +331,7 @@ def decide_multi(
             feats.category_score = 1.0
         elif bug.category in fam:
             feats.category_score = 0.6
-        feats.alias_evidence = alias_evidence(report_text, bug.aliases)
+        feats.alias_evidence = alias_evidence(f"{report_title} {report_text}".strip(), bug.aliases)
         combined = feats.location_score * max(
             feats.category_score, feats.alias_evidence * 0.5 + feats.category_score * 0.5
         )
@@ -280,7 +340,7 @@ def decide_multi(
     scored.sort(key=lambda t: (t[0], t[1], t[2]), reverse=True)
     combined, L, C, bug, feats = scored[0]
 
-    if bug.code in already_awarded_units:
+    if bug.code in already_awarded_units and _credible(feats, require_coverage=True):
         return MatchDecision("duplicate", bug, feats, f"award unit {bug.code} already claimed")
 
     auto_full = L >= 0.9 and feats.location_coverage >= 0.9 and C >= 0.6 and feats.alias_evidence >= 0.2
@@ -291,4 +351,11 @@ def decide_multi(
         return MatchDecision("accept_partial", bug, feats, "locations aligned; category unconfirmed")
     if L == 0 and feats.alias_evidence == 0 and len(report_text.strip()) < min_desc:
         return MatchDecision("reject_invalid", None, feats, "no location or alias evidence and description too short")
+    if not _credible(feats):
+        return MatchDecision(
+            "needs_review",
+            None,
+            feats,
+            "no credible candidate; possible unplanted finding routed to human review",
+        )
     return MatchDecision("needs_review", bug, feats, "borderline multi-location match routed to human review")

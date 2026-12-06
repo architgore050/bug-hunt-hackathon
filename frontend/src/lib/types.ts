@@ -598,3 +598,100 @@ export interface ReviewQueueResponse {
   next_cursor: string | null
   total: number
 }
+
+/* ---------- manual scoring backup (event scoring mode + console) ---------- */
+
+export type ScoringMode = 'automated' | 'manual'
+
+/** GET /v1/admin/events/{id}/scoring-mode (organizer read). */
+export interface ScoringModeState {
+  event_id: string
+  scoring_mode: ScoringMode
+  modes: ScoringMode[]
+  manual_entry_count: number
+  last_changed_at: string | null
+  last_changed_by: string | null
+  last_reason: string | null
+}
+
+/** GET /v1/admin/events/{id}/manual-scoring/submissions row. */
+export interface ManualScoringSubmission {
+  id: string
+  stage_id: string
+  stage_name: string
+  kind: string
+  title: string
+  status: string
+  team_id: string | null
+  team_name: string | null
+  author_id: string
+  author_email: string | null
+  received_at: string
+  matched_bug_code: string | null
+  points_visible: number
+  evaluation_state: string
+  payload: Record<string, unknown>
+  file_path: string | null
+  line_start: number | null
+  line_end: number | null
+  category: string | null
+}
+
+export interface ManualScoringLedgerEntry {
+  id: string
+  award_unit_id: string | null
+  component: string
+  kind: string
+  points: number
+  reason_code: string
+  actor_id: string | null
+  reverses_entry_id: string | null
+  note: string | null
+  created_at: string
+}
+
+export interface ManualScoringAwardUnit {
+  award_unit_id: string
+  base_points: number
+}
+
+/** GET /v1/admin/events/{id}/manual-scoring/submissions/{submission_id}. */
+export interface ManualScoringSubmissionDetail {
+  submission: ManualScoringSubmission
+  ledger_entries: ManualScoringLedgerEntry[]
+  award_units: ManualScoringAwardUnit[]
+}
+
+/** POST /v1/admin/events/{id}/manual-scoring/entries response. */
+export interface ManualScoringEntryResponse {
+  ok: boolean
+  replayed: boolean
+  override_applied?: boolean
+  entry: ManualScoringLedgerEntry & {
+    stage_id: string
+    team_id: string
+    submission_id: string | null
+    points: number
+  }
+}
+
+/** POST .../entries/{entry_id}/reverse response. */
+export interface ManualScoringReversalResponse {
+  ok: boolean
+  replayed: boolean
+  already_reversed: boolean
+  snapshot_refresh_queued?: boolean
+  reversal_entry: ManualScoringLedgerEntry
+}
+
+/** GET /v1/admin/events/{id}/manual-scoring/audit row. */
+export interface ManualScoringAuditEntry {
+  seq: number
+  ts: string
+  action: string
+  actor_id: string | null
+  actor_email: string | null
+  entity_type: string
+  entity_id: string | null
+  details: Record<string, unknown>
+}

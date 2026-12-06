@@ -163,6 +163,8 @@ jobs:
             tests: >-
               tests/test_security_dependencies.py tests/test_evaluator_handlers.py tests/test_evaluator_level_selection.py
               tests/test_results_release.py tests/test_evaluator_matching.py tests/test_matching.py
+              tests/test_matching_interpretation_matrix.py
+              tests/test_llm_scoring.py
               tests/test_rate_limit_eviction.py tests/test_release_barrier_and_late_mutations.py
               tests/test_review_decision_mapping.py
           - group: participant
@@ -185,6 +187,7 @@ jobs:
               tests/test_admin_challenge_scoring.py tests/test_admin_levels.py
               tests/test_level_settings.py tests/test_projector.py
               tests/test_admin_scoring_operations.py tests/test_admin_setup_scoring.py
+              tests/test_manual_scoring.py
               tests/test_admin_managed_accounts.py tests/test_storage_adapter.py
               tests/test_sidequest_authoring.py tests/test_sidequest_admin_api.py
               tests/test_storage_sessions.py

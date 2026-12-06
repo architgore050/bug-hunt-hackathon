@@ -18,7 +18,7 @@ import json
 
 from sqlalchemy import text
 
-from . import jobs
+from . import jobs, llm_scoring
 from .audit import audit_write
 
 # REM-002 Wave 1: gt_session lives in app.db_gt (the gt import allowlist in
@@ -26,7 +26,8 @@ from .audit import audit_write
 from .db import app_session
 from .db_gt import gt_session
 from .errors import ApiError
-from .matching import GtBugView, GtLocation, decide
+from .manual_scoring import manual_scoring_active
+from .matching import GtBugView, GtLocation
 from .review_decisions import REVIEW_DECISION_OUTCOMES, REVIEW_ITEM_DECIDED_STATUS, requeues_second_review
 from .scoring import (
     DEFAULT_COMPONENT_WEIGHTS,
@@ -68,6 +69,7 @@ def _candidates_for_version(gt_session_, challenge_version_id: str) -> list[GtBu
         gt_session_.execute(
             text(
                 "SELECT b.id, b.code, b.points, b.category, b.severity, b.root_cause_group, "
+                "b.title, b.explanation, "
                 "coalesce(al.keywords, '{}') AS aliases, coalesce(loc.locations, '{}') AS locations "
                 "FROM gt.gt_bugs b "
                 "LEFT JOIN (SELECT bug_id, json_agg(json_build_object('keyword', keyword, 'weight', weight)) AS keywords "
@@ -101,6 +103,8 @@ def _candidates_for_version(gt_session_, challenge_version_id: str) -> list[GtBu
                 )
                 for loc in (r["locations"] or [])
             ],
+            title=r["title"],
+            explanation=r["explanation"],
         )
         out.append(bug)
     return out
@@ -144,6 +148,36 @@ def evaluate_submission(payload: dict) -> None:
         if sub["kind"] == "ctf_flag":
             jobs.enqueue(session, "verify_flag", {"submission_id": submission_id})
             return
+        if manual_scoring_active(session, str(sub["event_id"])):
+            # Manual scoring backup (migration 0040): route the report to a
+            # human instead of auto-accepting, auto-rejecting or running any
+            # model-assisted assessment. CTF flags stay objective and keep
+            # their automated verification above. Redelivery is harmless:
+            # only a still-evaluable, not-yet-scored submission is relabeled,
+            # and create_review_item is idempotent.
+            stage_gate = session.execute(
+                text("SELECT results_published_at FROM app.stages WHERE id = CAST(:s AS uuid) FOR SHARE"),
+                {"s": str(sub["stage_id"])},
+            ).first()
+            if stage_gate is None or stage_gate[0] is not None:
+                # Same publication barrier as every other score-affecting
+                # handler (ADR-021): a stray job after release changes nothing.
+                return
+            parked = session.execute(
+                text(
+                    "UPDATE app.submissions SET status = 'needs_review', evaluation_state = 'NEEDS_REVIEW' "
+                    "WHERE id = CAST(:sid AS uuid) AND evaluation_state <> 'SCORED' "
+                    "AND status = ANY(CAST(:evaluable AS varchar[])) RETURNING id"
+                ),
+                {"sid": submission_id, "evaluable": list(ARTIFACT_EVALUABLE_STATUSES)},
+            ).first()
+            if parked is not None:
+                jobs.enqueue(
+                    session,
+                    "create_review_item",
+                    {"submission_id": submission_id, "reason": "manual_scoring", "priority": 8},
+                )
+            return
         weights = (sub["event_config"] or {}).get("scoring", {}).get("weights", DEFAULT_COMPONENT_WEIGHTS)
         stage_cfg = sub["stage_config"] or {}
         rule_set = {
@@ -156,7 +190,29 @@ def evaluate_submission(payload: dict) -> None:
     with gt_session() as gts:
         candidates = _candidates_for_version(gts, str(sub["challenge_version_id"]))
     report = sub["payload"] or {}
-    decision = decide(report, candidates, rule_set, awarded)
+    # LLM scoring (owner decision): primary decision path when enabled and
+    # configured. The deterministic matcher is the fallback and its decision
+    # object is returned unchanged on any transport/schema failure, so all
+    # downstream effects below are identical for both sources.
+    sources: dict[str, list[str]] = {}
+    if llm_scoring.is_enabled():
+        with app_session() as source_session:
+            sources = llm_scoring.load_challenge_sources(
+                source_session,
+                str(sub["challenge_version_id"]),
+                llm_scoring.paths_for(report, candidates),
+            )
+    scored = llm_scoring.score_report(
+        report=report,
+        report_text=f"{report.get('description') or ''} {report.get('evidence') or ''}",
+        category=report.get("category") or "",
+        locations=None,
+        candidates=candidates,
+        rule_set=rule_set,
+        already_awarded_units=awarded,
+        sources=sources,
+    )
+    decision = scored.decision
     with app_session() as session:
         sub = _submission(session, submission_id)
         stage_gate = session.execute(
@@ -264,9 +320,21 @@ def evaluate_submission(payload: dict) -> None:
                 text("UPDATE app.submissions SET status='needs_review' WHERE id = CAST(:sid AS uuid)"),
                 {"sid": submission_id},
             )
+            # An unnamed candidate is not a borderline match: it may be a real
+            # unplanted finding, so the queue reason says so for the reviewer.
+            reason = "unmatched" if decision.bug is None else "borderline"
             jobs.enqueue(
-                session, "create_review_item", {"submission_id": submission_id, "reason": "borderline", "priority": 5}
+                session, "create_review_item", {"submission_id": submission_id, "reason": reason, "priority": 5}
             )
+        # Provenance for a decision that actually consulted the LLM (success
+        # or fallback); a disabled feature writes nothing. Same transaction as
+        # the effects above, and never the API key or prompt text.
+        llm_scoring.record_provenance(
+            session,
+            submission_id=submission_id,
+            event_id=str(sub["event_id"]),
+            provenances=[scored.provenance],
+        )
 
 
 @jobs.handler("create_review_item")
@@ -755,7 +823,10 @@ def apply_review_outcome(payload: dict) -> None:
             return
         review = (
             session.execute(
-                text("SELECT submission_id, decision, rubric, quality FROM app.reviews WHERE id = CAST(:r AS uuid)"),
+                text(
+                    "SELECT submission_id, decision, rubric, unplanned_severity, quality "
+                    "FROM app.reviews WHERE id = CAST(:r AS uuid)"
+                ),
                 {"r": review_id},
             )
             .mappings()
@@ -953,8 +1024,10 @@ def apply_review_outcome(payload: dict) -> None:
             # path re-enqueued create_review_item for the same submission forever.
             weights = (sub["event_config"] or {}).get("scoring", {}).get("weights", DEFAULT_COMPONENT_WEIGHTS)
             severity_points = {"low": 10, "medium": 20, "high": 30, "critical": 50}
-            report = sub["payload"] or {}
-            bug_points = float(severity_points.get(str(report.get("claimed_severity") or "medium"), 20))
+            # Server-owned base points: the reviewer's persisted severity band
+            # (migration 0039), never the participant's claimed severity.
+            review_severity = str(review["unplanned_severity"] or "medium")
+            bug_points = float(severity_points.get(review_severity, severity_points["medium"]))
             review_quality = max(_rubric_review_quality(rubric), 0.5)
             evidence_quality = max(float(rubric.get("evidence", 0)), 0.6)
             pts = compute_award_points(
@@ -1029,6 +1102,23 @@ def apply_review_outcome(payload: dict) -> None:
                     "WHERE submission_id = CAST(:sid AS uuid) AND status <> :decided"
                 ),
                 {"sid": submission_id, "decided": REVIEW_ITEM_DECIDED_STATUS},
+            )
+            # The unplanned award is written straight to the ledger, so the
+            # per-member submission_scores row must be refreshed here like
+            # every other award path; without it the participant view and the
+            # best-member aggregation keep the pre-award total.
+            from .scoring import finalize_submission_score
+
+            finalize_submission_score(
+                session,
+                submission_id=submission_id,
+                stage_id=str(sub["stage_id"]),
+                team_id=str(sub["team_id"]),
+                event_id=str(sub["event_id"]),
+                author_id=str(sub["author_id"]),
+                tenant_id=str(sub["tenant_id"]),
+                received_at=sub["received_at"],
+                kind=sub["kind"],
             )
         elif requeues_second_review(decision):
             # REM-012: requeue for the second review instead of dead-ending. The router

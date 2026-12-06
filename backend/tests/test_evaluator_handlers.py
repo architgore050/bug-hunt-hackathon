@@ -7,8 +7,10 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
+import httpx
 import pytest
-from app import evaluator, evaluator_level, security
+from app import evaluator, evaluator_level, llm_scoring, security
+from app.config import Settings
 from app.db import app_session
 from app.db_gt import gt_session
 from app.scoring import add_ledger_entry, claim_award_unit
@@ -273,6 +275,31 @@ def _jobs() -> list[dict]:
     return [dict(row) for row in rows]
 
 
+def _mock_llm(monkeypatch, *, bug_code: str, outcome: str = "accept_full") -> None:
+    """Route llm_scoring to an in-process mock transport (no network)."""
+    settings = Settings(
+        llm_scoring_enabled=True,
+        llm_scoring_base_url="https://llm.example.test/v1",
+        llm_scoring_model="mock-model",
+        llm_scoring_api_key="sk-integration-secret",
+    )
+    content = json.dumps(
+        {
+            "schema_version": llm_scoring.SCHEMA_VERSION,
+            "matched_bug_code": bug_code,
+            "outcome": outcome,
+            "confidence": 0.87,
+            "rationale": "The report names the row-binding defect.",
+            "evidence": ["report narrative", "source window"],
+        }
+    )
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+    )
+    monkeypatch.setattr(llm_scoring, "get_settings", lambda: settings)
+    monkeypatch.setattr(llm_scoring, "_new_client", lambda _settings: httpx.Client(transport=transport))
+
+
 def test_invalid_flag_is_rejected_without_claim_ledger_or_job(evaluation_case):
     submission_id = _insert_submission(
         evaluation_case,
@@ -380,6 +407,78 @@ def test_ctf_evaluation_only_enqueues_verification(evaluation_case):
     assert jobs[0]["status"] == "queued"
 
 
+def test_llm_decision_replaces_deterministic_match_and_records_provenance(evaluation_case, monkeypatch):
+    """The LLM decision drives the existing claim/ledger path.
+
+    The report sits far from the bug's lines and carries no alias, so the
+    deterministic matcher would only route it to review; the mocked model
+    accepts it, and the award/ledger/review-job effects are the ordinary ones.
+    """
+    bug_code = _insert_bug(evaluation_case)
+    submission_id = _insert_submission(
+        evaluation_case,
+        "bug_report",
+        {
+            "file_path": "routes/notes.js",
+            "line_start": 500,
+            "line_end": 502,
+            "description": "An identifier from another record is written back.",
+            "evidence": "The updated row belongs to a different note.",
+            "category": "logic",
+        },
+    )
+    _mock_llm(monkeypatch, bug_code=bug_code)
+
+    evaluator.evaluate_submission({"submission_id": submission_id})
+
+    row = _submission_row(submission_id)
+    assert row["status"] == "matched_auto"
+    assert row["matched_bug_code"] == bug_code
+    entries = _ledger(submission_id)
+    assert len(entries) == 1
+    assert entries[0]["award_unit_id"] == bug_code
+    with app_session() as session:
+        details = session.execute(
+            text("SELECT details FROM audit.entries WHERE action = 'scoring.llm_decision' AND entity_id = :sid"),
+            {"sid": submission_id},
+        ).scalar_one()
+    provenance = details["decisions"][0]
+    assert provenance["source"] == "mixed"
+    assert provenance["winner"] == "llm"
+    assert provenance["llm_outcome"] == "accept_full"
+    assert provenance["model"] == "mock-model"
+    assert len(provenance["prompt_hash"]) == 64
+    assert provenance["latency_ms"] >= 0
+    assert "sk-integration-secret" not in json.dumps(details)
+
+
+def test_level_llm_decision_can_accept_where_deterministic_would_only_route_to_review(level_case, monkeypatch):
+    bug_code = _insert_bug(level_case, category="data_handling")
+    submission_id = _insert_submission(
+        level_case,
+        "level_report",
+        {"level_no": 1, "flags": [_level_flag(category="injection", alias_free=True)]},
+    )
+    _mock_llm(monkeypatch, bug_code=bug_code)
+
+    evaluator_level.evaluate_level_submission({"submission_id": submission_id, "level_no": 1})
+
+    assert _submission_row(submission_id)["status"] == "matched_auto"
+    entries = _ledger(submission_id)
+    assert len(entries) == 1
+    assert entries[0]["award_unit_id"] == bug_code
+    with app_session() as session:
+        details = session.execute(
+            text("SELECT details FROM audit.entries WHERE action = 'scoring.llm_decision' AND entity_id = :sid"),
+            {"sid": submission_id},
+        ).scalar_one()
+    assert details["decisions"][0]["source"] == "mixed"
+    assert details["decisions"][0]["winner"] == "llm"
+    # Location aligned but category outside the family: the deterministic
+    # engine can only route this to reviewer confirmation, never auto-score.
+    assert details["decisions"][0]["deterministic_outcome"] == "accept_partial"
+
+
 @pytest.mark.parametrize(("decision", "expected_points"), [("accept_full", 21.0), ("accept_partial", 10.5)])
 def test_review_outcome_scores_once_across_sequential_delivery(evaluation_case, decision, expected_points):
     bug_code = _insert_bug(evaluation_case)
@@ -423,20 +522,21 @@ def test_review_outcome_scores_once_across_sequential_delivery(evaluation_case, 
     assert entries[0]["award_unit_id"] == bug_code
 
 
-def test_bug_report_unplanned_valid_still_scores_synthetic_unit(evaluation_case):
-    """Legacy bug_report behavior (REM-012) is untouched: unplanned_valid
-    pays code_review + evidence_report once on the synthetic severity-based
+def test_bug_report_unplanned_valid_scores_reviewer_severity_not_payload(evaluation_case):
+    """unplanned_valid pays code_review + evidence_report once on the synthetic
     unit, terminalizes the submission and its review item, and duplicate
-    delivery adds no rows."""
-    submission_id = _insert_submission(evaluation_case, "bug_report", {"claimed_severity": "high"})
+    delivery adds no rows. The base points come from the reviewer's persisted
+    severity band (migration 0039), never from the participant's claimed
+    severity: the payload asks for critical while the reviewer recorded high."""
+    submission_id = _insert_submission(evaluation_case, "bug_report", {"claimed_severity": "critical"})
     evaluator.create_review_item({"submission_id": submission_id, "priority": 5, "reason": "borderline"})
     review_id = uuid.uuid4()
     with app_session() as session:
         session.execute(
             text(
-                "INSERT INTO app.reviews (id, submission_id, reviewer_id, decision, rubric, quality) "
+                "INSERT INTO app.reviews (id, submission_id, reviewer_id, decision, rubric, unplanned_severity, quality) "
                 "VALUES (CAST(:id AS uuid), CAST(:submission AS uuid), CAST(:reviewer AS uuid), "
-                "'unplanned_valid', CAST(:rubric AS jsonb), 0.0)"
+                "'unplanned_valid', CAST(:rubric AS jsonb), 'high', 0.0)"
             ),
             {
                 "id": str(review_id),
@@ -479,8 +579,46 @@ def test_bug_report_unplanned_valid_still_scores_synthetic_unit(evaluation_case)
             .scalars()
             .all()
         )
+        member_total = session.execute(
+            text("SELECT total_points FROM app.submission_scores WHERE submission_id = CAST(:id AS uuid)"),
+            {"id": submission_id},
+        ).scalar_one()
     assert claims == [unit_id]
     assert item_status == ["decided"]
+    # The unplanned award path refreshes the member score row it just ledgered.
+    assert float(member_total) == 11.1
+
+
+def test_unplanned_valid_without_reviewer_severity_defaults_to_medium(evaluation_case):
+    """A review row with no severity band (older row or an API caller that
+    omitted it) falls back to medium; the payload's claimed severity is still
+    ignored, so critical in the report cannot raise the award."""
+    submission_id = _insert_submission(evaluation_case, "bug_report", {"claimed_severity": "critical"})
+    evaluator.create_review_item({"submission_id": submission_id, "priority": 5, "reason": "borderline"})
+    review_id = uuid.uuid4()
+    with app_session() as session:
+        session.execute(
+            text(
+                "INSERT INTO app.reviews (id, submission_id, reviewer_id, decision, rubric, quality) "
+                "VALUES (CAST(:id AS uuid), CAST(:submission AS uuid), CAST(:reviewer AS uuid), "
+                "'unplanned_valid', CAST(:rubric AS jsonb), 0.0)"
+            ),
+            {
+                "id": str(review_id),
+                "submission": submission_id,
+                "reviewer": evaluation_case["reviewer_id"],
+                "rubric": json.dumps({"code_quality": 1.0, "root_cause": 0.5, "evidence": 0.8}),
+            },
+        )
+
+    evaluator.apply_review_outcome(
+        {"submission_id": submission_id, "review_id": str(review_id), "decision": "unplanned_valid"}
+    )
+
+    by_component = {e["component"]: e for e in _ledger(submission_id)}
+    # medium = 20 base points: review_quality 0.7, evidence 0.8
+    assert float(by_component["code_review"]["points"]) == 4.2
+    assert float(by_component["evidence_report"]["points"]) == 3.2
 
 
 def test_persisted_rejection_overrides_queue_payload_and_remains_invalid(evaluation_case):
@@ -642,6 +780,20 @@ def test_level_full_match_persists_one_claim_evidence_entry_and_review_job(level
     assert jobs[0]["payload"]["reason"] == "auto_accept_confirm"
 
 
+def test_llm_provenance_is_not_written_when_the_feature_is_disabled(level_case):
+    _insert_bug(level_case)
+    submission_id = _insert_submission(level_case, "level_report", {"level_no": 1, "flags": [_level_flag()]})
+
+    evaluator_level.evaluate_level_submission({"submission_id": submission_id, "level_no": 1})
+
+    assert _submission_row(submission_id)["status"] == "matched_auto"
+    with app_session() as session:
+        entries = session.execute(
+            text("SELECT count(*) FROM audit.entries WHERE action = 'scoring.llm_decision'")
+        ).scalar_one()
+    assert entries == 0
+
+
 def test_level_duplicate_submission_stays_duplicate_without_another_award(level_case):
     bug_code = _insert_bug(level_case)
     payload = {"level_no": 1, "flags": [_level_flag()]}
@@ -700,6 +852,56 @@ def test_level_same_family_match_routes_to_review_without_scoring(level_case):
     jobs = _jobs()
     assert len(jobs) == 1
     assert jobs[0]["payload"]["reason"] == "level1_needs_review"
+
+
+def test_level_unmatched_flag_opens_review_item_for_unplanned_triage(level_case):
+    """A plausible report with no credible ground-truth candidate may be a real
+    unplanted defect. It must reach the review queue: the submission blocks
+    stage release while it is needs_review, so a missing review item would
+    strand it forever."""
+    _insert_bug(level_case)
+    submission_id = _insert_submission(
+        level_case,
+        "level_report",
+        {
+            "level_no": 1,
+            "flags": [
+                {
+                    "title": "Unlisted crash in comment rendering",
+                    "category": "logic",
+                    "description": (
+                        "Rendering a comment whose author record was removed raises an unhandled "
+                        "exception instead of showing a placeholder."
+                    ),
+                    "evidence": "Reproduced by deleting the author and opening the comment.",
+                    "locations": [{"file_path": "routes/comments.js", "line_start": 10, "line_end": 12}],
+                }
+            ],
+        },
+    )
+
+    evaluator_level.evaluate_level_submission({"submission_id": submission_id, "level_no": 1})
+
+    assert _submission_row(submission_id)["status"] == "needs_review"
+    assert _ledger(submission_id) == []
+    jobs = _jobs()
+    assert len(jobs) == 1
+    assert jobs[0]["kind"] == "create_review_item"
+    assert jobs[0]["payload"]["reason"] == "level1_unmatched"
+    with app_session() as session:
+        flag_row = (
+            session.execute(
+                text(
+                    "SELECT outcome, matched_bug_code FROM app.submission_flag_results "
+                    "WHERE submission_id = CAST(:id AS uuid)"
+                ),
+                {"id": submission_id},
+            )
+            .mappings()
+            .one()
+        )
+    assert flag_row["outcome"] == "needs_review"
+    assert flag_row["matched_bug_code"] is None
 
 
 def test_level2_decoy_site_report_cannot_auto_accept_the_chain(seeded_db):
