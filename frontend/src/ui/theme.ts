@@ -16,14 +16,6 @@ export type ThemeId = (typeof THEMES)[number]['id']
 export const DEFAULT_THEME: ThemeId = 'dark-pink'
 export const STORAGE_KEY = 'bhctf:theme'
 
-const INK: Record<ThemeId, string> = {
-  dark: '#0b0d10',
-  light: '#f3f5f8',
-  'dark-pink': '#08060a',
-  'classic-light': '#f4eee1',
-  'classic-dark': '#0a0c0b',
-}
-
 export function isThemeId(value: unknown): value is ThemeId {
   return THEMES.some((t) => t.id === value)
 }
@@ -56,8 +48,10 @@ function currentFromDom(): ThemeId {
 function applyToDom(id: ThemeId) {
   const root = document.documentElement
   root.setAttribute('data-theme', id)
+  // Read the theme's canvas colour from the token, so no hex lives in code.
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', INK[id])
+  const ink = getComputedStyle(root).getPropertyValue('--ink').trim()
+  if (meta && ink) meta.setAttribute('content', ink)
 }
 
 const listeners = new Set<() => void>()
