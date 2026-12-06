@@ -7,6 +7,8 @@
 
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { createElement } from 'react'
+import { renderToString } from 'react-dom/server'
 import { createServer } from 'vite'
 
 async function withModules(run) {
@@ -104,9 +106,31 @@ test('modal renders exactly two choices; accept disabled until penalty known; no
     logLevel: 'error',
   })
   try {
-    // exercise pure render output via the component module compiling + policy fns
     const modal = await server.ssrLoadModule('/src/components/workspace/editor/ClipboardOptInModal.tsx')
     assert.equal(typeof modal.ClipboardOptInModal, 'function')
+    const html = (props) => renderToString(createElement(modal.ClipboardOptInModal, props))
+
+    // Exactly two choices: accept (with the SERVER percent) or decline.
+    const known = html({ open: true, level: 4, action: 'paste', penaltyPercent: 37.5, onAccept() {}, onDecline() {} })
+    const buttons = known.match(/<button\b[^>]*>/g) ?? []
+    assert.equal(buttons.length, 2, 'exactly two choices')
+    assert.match(known, /Accept 37\.5% penalty and enable copy\/paste/)
+    assert.match(known, /Decline and keep working blocked/)
+    assert.match(known, /Level 4 only/)
+    assert.match(known, /aria-disabled="false"/, 'accept is enabled once the server percent is known')
+
+    // Penalty NOT hardcoded: with no server percent the accept is disabled
+    // while the decline stays possible (the participant is never trapped).
+    const unknown = html({ open: true, level: 4, action: 'copy', penaltyPercent: null, onAccept() {}, onDecline() {} })
+    assert.match(unknown, /Accept penalty and enable copy\/paste[^<]*<\/button>/, 'accept exists')
+    assert.match(unknown, /aria-disabled="true"/)
+    const declineTag = unknown.match(/<button\b[^>]*>Decline and keep working blocked<\/button>/)?.[0] ?? ''
+    assert.ok(declineTag.includes('class="btn"'), 'decline renders')
+    assert.doesNotMatch(declineTag, /\bdisabled\b/, 'decline stays enabled')
+    assert.doesNotMatch(unknown, /\b25%/, 'never invents the default')
+
+    // Closed renders nothing.
+    assert.equal(html({ open: false, level: 4, penaltyPercent: 25, onAccept() {}, onDecline() {} }), '')
   } finally {
     await server.close()
   }

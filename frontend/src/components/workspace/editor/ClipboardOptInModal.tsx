@@ -56,7 +56,9 @@ export function ClipboardOptInModal(props: ClipboardOptInModalProps): JSX.Elemen
       confirmLabel={penaltyKnown ? `Accept ${penaltyLabel} penalty and enable copy/paste` : 'Accept penalty and enable copy/paste'}
       cancelLabel="Decline and keep working blocked"
       confirmVariant="danger"
-      busy={busy || !penaltyKnown}
+      busy={busy}
+      // The server percent gates ONLY the accept: declining must always work.
+      confirmDisabled={!penaltyKnown}
       onConfirm={() => {
         if (submittedRef.current || busy || !penaltyKnown) return
         submittedRef.current = true
