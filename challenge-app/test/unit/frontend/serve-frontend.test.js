@@ -1,5 +1,9 @@
 "use strict";
 
+// The real-backend test below opens the app database; keep it in memory so the
+// suite never touches challenge-app/data/.
+process.env.MARINA_DB = ":memory:";
+
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
@@ -58,6 +62,29 @@ test("the four HTML shells go through the backend so __ASSET_VERSION__ is stampe
     assert.deepEqual(pair.seen, ["/", "/index.html", "/admin", "/admin.html"]);
   } finally {
     await pair.close();
+  }
+});
+
+test("the real backend stamps every shell served through the frontend", async () => {
+  // End to end within the process: the real server.js shell handler replaces
+  // __ASSET_VERSION__ from package.json, and serve-frontend must not shadow it.
+  const { createApp: createBackend } = require("../../../server");
+  const backend = createBackend().listen(0, "127.0.0.1");
+  await once(backend, "listening");
+  const frontend = createApp({ backendPort: backend.address().port }).listen(0, "127.0.0.1");
+  await once(frontend, "listening");
+  const base = `http://127.0.0.1:${frontend.address().port}`;
+  try {
+    for (const shell of ["/", "/index.html", "/admin", "/admin.html"]) {
+      const res = await fetch(base + shell);
+      assert.equal(res.status, 200, shell);
+      const body = await res.text();
+      assert.doesNotMatch(body, /__ASSET_VERSION__/, `${shell} still carries the raw token`);
+      assert.match(body, /v=2\.0\.0/, `${shell} carries the package version`);
+    }
+  } finally {
+    await close(frontend);
+    await close(backend);
   }
 });
 
