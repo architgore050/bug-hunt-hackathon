@@ -148,6 +148,10 @@ def _require_released_stage_content(s, member: dict, p: Principal, level_no: int
     stage = flow.level_stage(s, event_id, int(level_no))
     if stage is None:
         raise ApiError("NOT_FOUND", message="This level is not configured.")
+    if flow.level_closed(s, stage, p.id, db_now(s)):
+        # Lockout: an ended level serves no repository content. The
+        # participant continues from the leaderboard.
+        raise ApiError("ROUND_ENDED", message="This level has ended. Continue from the leaderboard.")
     if stage["status"] != "active":
         # armed/draft/sealed/paused/ended/...: no content bytes before the
         # round is actually active. Armed-but-future-start is the 425 case.
@@ -281,7 +285,7 @@ def list_levels(p: Principal = Depends(get_principal)):
                 now,
                 event_config_json=member["event_config"],
             )
-            eff_end = flow._effective_end(s, dict(r), p.id)
+            window = flow.level_window(s, dict(r), p.id, now)
             levels.append(
                 {
                     "level_no": int(r["ordinal"]),
@@ -290,16 +294,27 @@ def list_levels(p: Principal = Depends(get_principal)):
                     "status": r["status"],
                     "starts_at": r["starts_at"].isoformat() if r["starts_at"] else None,
                     "ends_at": r["ends_at"].isoformat() if r["ends_at"] else None,
-                    "ends_at_effective": eff_end.isoformat() if eff_end else None,
+                    "ends_at_effective": window["ends_at_effective"].isoformat()
+                    if window["ends_at_effective"]
+                    else None,
                     "grace_seconds": r["grace_seconds"],
                     "max_points": _configured_max_points(r["config"]),
                     "gate_allowed": gate["allowed"],
                     "gate_reason": gate["reason"],
                     "participant_status": progress.get(int(r["ordinal"]), "locked"),
+                    # Explanation period and lockout facts (server-owned): the
+                    # explanation opens explain_minutes before starts_at, and a
+                    # closed level cannot be re-entered.
+                    "explain_minutes": window["explain_minutes"],
+                    "explanation_opens_at": window["explanation_opens_at"].isoformat()
+                    if window["explanation_opens_at"]
+                    else None,
+                    "accepting_work": window["accepting_work"],
+                    "closed": window["closed"],
                     # Walk-in head start (DEC-6): Level 1 stays open behind the
-                    # pointer until the member finishes it.
+                    # pointer until the member finishes it or Level 1 closes.
                     "revisitable": flow.level1_revisit_allowed(
-                        s, str(member["event_id"]), p.id, str(member["team_id"]), int(r["ordinal"])
+                        s, str(member["event_id"]), p.id, str(member["team_id"]), int(r["ordinal"]), now
                     ),
                 }
             )
@@ -345,6 +360,12 @@ def level_content(level_no: int, p: Principal = Depends(get_principal)):
         stage = _level_stage_for_event(s, str(member["event_id"]), level_no)
         cfg = stage["config"] or {}
         now = db_now(s)
+        window = flow.level_window(s, stage, p.id, now)
+        if window["closed"]:
+            # Lockout: a level that has ended cannot be re-entered. The
+            # participant lands on the leaderboard, which offers the next
+            # level's explanation instead.
+            raise ApiError("ROUND_ENDED", message="This level has ended. Continue from the leaderboard.")
         gate = flow.compute_gate(s, str(member["event_id"]), p.id, str(member["team_id"]), level_no, now)
         choice = _team_choice(s, str(member["team_id"]))
         challenge_id = _challenge_of_choice(s, choice) if choice else None
@@ -355,7 +376,6 @@ def level_content(level_no: int, p: Principal = Depends(get_principal)):
                 {"c": challenge_id},
             ).first()
             instructions = row[0] if row else None
-        eff_end = flow._effective_end(s, stage, p.id)
         content_md = cfg.get("explain_md") or ""
         ptr = flow.get_pointer(s, str(member["event_id"]), p.id)
         return {
@@ -367,7 +387,13 @@ def level_content(level_no: int, p: Principal = Depends(get_principal)):
             "instructions_markdown": instructions,
             "title": cfg.get("explain_title") or stage["name"],
             "starts_at": stage["starts_at"].isoformat() if stage["starts_at"] else None,
-            "ends_at_effective": eff_end.isoformat() if eff_end else None,
+            "explanation_opens_at": window["explanation_opens_at"].isoformat()
+            if window["explanation_opens_at"]
+            else None,
+            "explain_minutes": window["explain_minutes"],
+            "accepting_work": window["accepting_work"],
+            "closed": window["closed"],
+            "ends_at_effective": window["ends_at_effective"].isoformat() if window["ends_at_effective"] else None,
             "grace_seconds": stage["grace_seconds"],
             "repo_option": {"option_key": choice["option_key"], "title": choice["title"]} if choice else None,
             "pointer": {"level_no": ptr["level_no"], "node": ptr["node"]} if ptr else None,
@@ -431,7 +457,7 @@ def level_workspace(level_no: int, p: Principal = Depends(get_principal)):
         # Walk-in Level 1 revisit (DEC-6): a member of a credited team may
         # still work on Level 1 while the pointer is ahead of it. The pointer
         # never moves backwards; the revisit is marked in progress only.
-        revisit = flow.level1_revisit_allowed(s, str(member["event_id"]), p.id, str(member["team_id"]), level_no)
+        revisit = flow.level1_revisit_allowed(s, str(member["event_id"]), p.id, str(member["team_id"]), level_no, now)
         if int(ptr["level_no"]) != level_no:
             if not revisit:
                 raise ApiError(
@@ -1167,22 +1193,25 @@ def my_progress(p: Principal = Depends(get_principal)):
             )
             for n in active
         }
-    return {
-        "pointer": _display_pointer(
-            {"level_no": ptr["level_no"], "node": ptr["node"]} if ptr else None, member["event_config"]
-        ),
-        "levels": [
+        # The revisit flag is resolved inside the transaction: it reads the
+        # Level 1 stage window against the same server clock as the gates.
+        level_rows = [
             {
                 "level_no": r["level_no"],
                 "status": r["status"],
                 "gate": gates[int(r["level_no"])],
                 "revisitable": flow.level1_revisit_allowed(
-                    s, str(member["event_id"]), p.id, str(member["team_id"]), int(r["level_no"])
+                    s, str(member["event_id"]), p.id, str(member["team_id"]), int(r["level_no"]), now
                 ),
             }
             for r in progress
             if int(r["level_no"]) in active
-        ],
+        ]
+    return {
+        "pointer": _display_pointer(
+            {"level_no": ptr["level_no"], "node": ptr["node"]} if ptr else None, member["event_config"]
+        ),
+        "levels": level_rows,
         "teammates": [
             {
                 "name": t["name"],
@@ -1380,6 +1409,11 @@ def upload_artifact(
         st = flow.get_level_status(s, str(member["event_id"]), p.id, level)
         if st in flow.DONE_STATUSES:
             raise ApiError("LEVEL_ALREADY_SUBMITTED")
+        # Lockout: an ended level accepts no new work, even while the pointer
+        # has not been swept yet. The server clock decides.
+        stage = _level_stage_for_event(s, str(member["event_id"]), level)
+        if not flow.level_accepting_work(s, stage, p.id, db_now(s)):
+            raise ApiError("ROUND_ENDED", message="The level window is closed; uploads are read-only.")
         # REM-045: per-team quota, server-owned. Checked before the bytes are
         # written so a rejected upload leaves no orphaned storage object.
         quota = settings.artifact_team_quota_bytes

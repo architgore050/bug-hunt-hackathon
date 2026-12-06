@@ -181,6 +181,7 @@ jobs:
               tests/test_authorization.py tests/test_malpractice.py
               tests/test_hidden_test_route.py
               tests/test_review_followups.py tests/test_uuid_boundaries.py
+              tests/test_level_settings.py
           - group: admin-core
             tests: >-
               tests/test_admin_event_operations.py tests/test_admin_5_1_p0.py
@@ -192,6 +193,7 @@ jobs:
               tests/test_sidequest_authoring.py tests/test_sidequest_admin_api.py
               tests/test_storage_sessions.py
               tests/test_rules_version_bump.py
+              tests/test_projector.py
               tests/test_staff_readiness.py
               tests/test_registration_import.py
               tests/test_import_teams_csv.py
@@ -200,6 +202,7 @@ jobs:
               tests/test_copy_paste_optin.py
               tests/test_flow_uploads.py tests/test_flow_gates.py
               tests/test_flow_submissions.py tests/test_flow_repo_lock.py
+              tests/test_level_advancement.py
               tests/test_level_submission_flag_contract.py
               tests/test_flow_auto_submit.py tests/test_scoring.py
               tests/test_idempotency.py tests/test_gt_isolation.py
@@ -423,6 +426,12 @@ jobs:
     env:
       CI_DB: bughunt
       PGPORT: 5433
+      # The seed's "auto" level-window mode selects the real event-day
+      # schedule on 6 December (Level 1 ends 16:45 IST). CI runs at any hour,
+      # and an expired level window is auto-submitted by the worker before the
+      # journey can extend it, so the rehearsal stack seeds the synthetic dev
+      # windows. The event-day schedule itself stays the product default.
+      SEED_EVENT_SCHEDULE: synthetic
       # Seed/operator defaults. The three runtime processes below each get
       # their OWN role DSN inline (app_api / admin_api+gt_author /
       # evaluator_app+gt_reader); DATABASE_URL_GT is deliberately NOT set at

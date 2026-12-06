@@ -309,12 +309,14 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
         ptr = flow.get_pointer_for_update(s, event_id, user_id)
         # Walk-in Level 1 revisit (DEC-6): a member ahead of Level 1 may still
         # have open Level 1 work, and it is auto-submitted like anyone else's
-        # without moving the pointer backwards.
+        # without moving the pointer backwards. The PENDING predicate is used
+        # on purpose: the revisit allowance closes when Level 1 ends, and this
+        # scan runs exactly at that moment to finish the open work.
         revisit = (
             level_no == 1
             and ptr is not None
             and int(ptr["level_no"]) > 1
-            and flow.level1_revisit_allowed(s, event_id, user_id, str(member["team_id"]), 1)
+            and flow.level1_revisit_pending(s, event_id, user_id, str(member["team_id"]), 1)
         )
         if ptr is None or (int(ptr["level_no"]) != level_no and not revisit):
             return None  # already advanced elsewhere; idempotent no-op

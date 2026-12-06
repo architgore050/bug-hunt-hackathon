@@ -223,7 +223,14 @@ def world(client):
                 "'DB-4 Isolation Event B', 'configured', 'UTC', 120, 1, CAST(:cfg AS jsonb), "
                 "now() + interval '1 minute')"
             ),
-            {"id": event_b, "t": tenant_id, "slug": slug, "cfg": json.dumps({})},
+            # The isolation contract is independent of the event shape; run all
+            # four levels here (Levels 3/4 are off by default in the product).
+            {
+                "id": event_b,
+                "t": tenant_id,
+                "slug": slug,
+                "cfg": json.dumps({"levels": {"enabled": {"1": True, "2": True, "3": True, "4": True}}}),
+            },
         )
         for ordinal in (1, 2, 3, 4):
             status, window = (

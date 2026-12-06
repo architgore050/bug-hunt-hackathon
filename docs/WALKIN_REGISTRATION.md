@@ -131,12 +131,15 @@ behaviour: no credit, pointer at Level 1.
 - **Pointer.** Members start at Level 2 (`participant_pointers` =
   `(2, explain)`), and Level 1 progress becomes `available`. The Level 2 gate
   skips the "every teammate finished Level 1" part for a credited team.
-- **Level 1 stays open.** Until Level 1 reaches `submitted`,
-  `auto_submitted` or `missed`, the member can still enter the Level 1
-  workspace, save drafts, upload artifacts, run hidden tests and submit. A
-  revisit submit records the submission but never moves the pointer
-  backwards. The deadline auto-submit includes the revisit and also never
-  moves the pointer backwards.
+- **Level 1 stays open while its window is open.** Until Level 1 reaches
+  `submitted`, `auto_submitted` or `missed` AND while Level 1 is not closed
+  (terminal stage status or effective end plus grace), the member can still
+  enter the Level 1 workspace, save drafts, upload artifacts, run hidden tests
+  and submit. A level that has ended is no longer revisitable. A revisit
+  submit records the submission but never moves the pointer backwards. The
+  deadline auto-submit still includes open revisit work at the deadline (it
+  uses the pending predicate, not the entry allowance) and also never moves
+  the pointer backwards.
 - **Audit.** `team.walkin_level1_credit` records the average, counted teams,
   own points, credit and ledger entry id; the registration audit adds
   `walkin_start_level` when the pointer moved.

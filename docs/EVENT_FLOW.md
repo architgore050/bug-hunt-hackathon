@@ -66,11 +66,32 @@ right now".
 Walk-in head start (DEC-6): a team registered at the desk while Level 1 runs
 is credited the average Level 1 points of the other teams (append-only ledger
 adjustment, reason `WALKIN_L1_AVERAGE`, once per team) and its members'
-pointers start at Level 2. Level 1 stays revisitable for them: workspace,
-drafts, uploads, hidden tests and submit accept Level 1 while the pointer is
-ahead, as long as Level 1 is not submitted or auto-submitted. A revisit submit
-records the submission but never moves the pointer backwards. Once Level 1 is
-done the revisit closes. See `docs/WALKIN_REGISTRATION.md`.
+pointers start at Level 2. Level 1 stays revisitable for them while its
+window is open: workspace, drafts, uploads, hidden tests and submit accept
+Level 1 while the pointer is ahead, as long as Level 1 is not submitted or
+auto-submitted. A revisit submit records the submission but never moves the
+pointer backwards. Once Level 1 is done OR its window has ended the revisit
+closes; the deadline auto-submit still finishes open Level 1 work. See
+`docs/WALKIN_REGISTRATION.md`.
+
+## 2.1 Explanation period, lockout and advancement
+
+- Advancement is navigation. The pointer advances in the same transaction as
+  a submission (manual or auto), and moving to the next level never waits for
+  evaluation, results or publication. The team gate still guards the
+  execution workspace, never the explanation page.
+- Each level has an explanation period: the explanation page's guaranteed
+  window opens `explain_minutes` (stage config, default 15, clamped to 240)
+  before `starts_at`. `starts_at` remains the execution start; the explanation
+  period does not shorten the execution window.
+- After a submission the participant lands on the leaderboard. Its next-step
+  button opens the next level's explanation page (or resumes the current
+  workspace while the level is still open).
+- When a level's window ends (effective end plus grace, or a terminal stage
+  status) the level is locked out: it cannot be re-entered. A participant still
+  on it is auto-submitted by the server at the deadline and the client moves
+  to the leaderboard, which offers the next level. A paused level is not
+  closed: its clock is stopped.
 
 ## 3. Gates
 
