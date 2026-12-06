@@ -501,6 +501,62 @@ def test_claimed_decision_persists_mapping_review_job_and_audit(
     assert ledger_count == 0
 
 
+def test_unplanned_valid_decision_persists_reviewer_severity(client):
+    """The reviewer, not the participant payload, owns the severity band that
+    becomes the unplanned award's base points (migration 0039)."""
+    context = _review_context()
+    fixture = _insert_review_item(context)
+    reviewer = _authenticated_client(client, "reviewer1@example.com")
+    assert reviewer.post(f"/v1/review/items/{fixture['item_id']}/claim").status_code == 200
+
+    response = reviewer.post(
+        f"/v1/review/items/{fixture['item_id']}/decision",
+        json={"decision": "unplanned_valid", "rubric": {}, "unplanned_severity": "high"},
+    )
+    assert response.status_code == 200, response.text
+    with app_session() as s:
+        stored = s.execute(
+            text("SELECT unplanned_severity FROM app.reviews WHERE submission_id = CAST(:sub AS uuid)"),
+            {"sub": fixture["submission_id"]},
+        ).scalar_one()
+    assert stored == "high"
+
+
+def test_unplanned_severity_rejects_an_unknown_band(client):
+    context = _review_context()
+    fixture = _insert_review_item(context)
+    reviewer = _authenticated_client(client, "reviewer1@example.com")
+    assert reviewer.post(f"/v1/review/items/{fixture['item_id']}/claim").status_code == 200
+
+    response = reviewer.post(
+        f"/v1/review/items/{fixture['item_id']}/decision",
+        json={"decision": "unplanned_valid", "rubric": {}, "unplanned_severity": "catastrophic"},
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    with app_session() as s:
+        assert s.execute(text("SELECT count(*) FROM app.reviews")).scalar_one() == 0
+
+
+def test_unplanned_severity_is_not_persisted_for_other_decisions(client):
+    context = _review_context()
+    fixture = _insert_review_item(context)
+    reviewer = _authenticated_client(client, "reviewer1@example.com")
+    assert reviewer.post(f"/v1/review/items/{fixture['item_id']}/claim").status_code == 200
+
+    response = reviewer.post(
+        f"/v1/review/items/{fixture['item_id']}/decision",
+        json={"decision": "accept_full", "rubric": {}, "unplanned_severity": "critical"},
+    )
+    assert response.status_code == 200, response.text
+    with app_session() as s:
+        stored = s.execute(
+            text("SELECT unplanned_severity FROM app.reviews WHERE submission_id = CAST(:sub AS uuid)"),
+            {"sub": fixture["submission_id"]},
+        ).scalar_one()
+    assert stored is None
+
+
 def test_claimed_item_cannot_be_decided_by_another_reviewer(client):
     context = _review_context()
     fixture = _insert_review_item(context, status="claimed", claimed_by=str(context["reviewer_id"]))
