@@ -7,8 +7,10 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
+import httpx
 import pytest
-from app import evaluator, evaluator_level, security
+from app import evaluator, evaluator_level, llm_scoring, security
+from app.config import Settings
 from app.db import app_session
 from app.db_gt import gt_session
 from app.scoring import add_ledger_entry, claim_award_unit
@@ -273,6 +275,31 @@ def _jobs() -> list[dict]:
     return [dict(row) for row in rows]
 
 
+def _mock_llm(monkeypatch, *, bug_code: str, outcome: str = "accept_full") -> None:
+    """Route llm_scoring to an in-process mock transport (no network)."""
+    settings = Settings(
+        llm_scoring_enabled=True,
+        llm_scoring_base_url="https://llm.example.test/v1",
+        llm_scoring_model="mock-model",
+        llm_scoring_api_key="sk-integration-secret",
+    )
+    content = json.dumps(
+        {
+            "schema_version": llm_scoring.SCHEMA_VERSION,
+            "matched_bug_code": bug_code,
+            "outcome": outcome,
+            "confidence": 0.87,
+            "rationale": "The report names the row-binding defect.",
+            "evidence": ["report narrative", "source window"],
+        }
+    )
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+    )
+    monkeypatch.setattr(llm_scoring, "get_settings", lambda: settings)
+    monkeypatch.setattr(llm_scoring, "_new_client", lambda _settings: httpx.Client(transport=transport))
+
+
 def test_invalid_flag_is_rejected_without_claim_ledger_or_job(evaluation_case):
     submission_id = _insert_submission(
         evaluation_case,
@@ -378,6 +405,75 @@ def test_ctf_evaluation_only_enqueues_verification(evaluation_case):
     assert jobs[0]["kind"] == "verify_flag"
     assert jobs[0]["payload"] == {"submission_id": submission_id}
     assert jobs[0]["status"] == "queued"
+
+
+def test_llm_decision_replaces_deterministic_match_and_records_provenance(evaluation_case, monkeypatch):
+    """The LLM decision drives the existing claim/ledger path.
+
+    The report sits far from the bug's lines and carries no alias, so the
+    deterministic matcher would only route it to review; the mocked model
+    accepts it, and the award/ledger/review-job effects are the ordinary ones.
+    """
+    bug_code = _insert_bug(evaluation_case)
+    submission_id = _insert_submission(
+        evaluation_case,
+        "bug_report",
+        {
+            "file_path": "routes/notes.js",
+            "line_start": 500,
+            "line_end": 502,
+            "description": "An identifier from another record is written back.",
+            "evidence": "The updated row belongs to a different note.",
+            "category": "logic",
+        },
+    )
+    _mock_llm(monkeypatch, bug_code=bug_code)
+
+    evaluator.evaluate_submission({"submission_id": submission_id})
+
+    row = _submission_row(submission_id)
+    assert row["status"] == "matched_auto"
+    assert row["matched_bug_code"] == bug_code
+    entries = _ledger(submission_id)
+    assert len(entries) == 1
+    assert entries[0]["award_unit_id"] == bug_code
+    with app_session() as session:
+        details = session.execute(
+            text("SELECT details FROM audit.entries WHERE action = 'scoring.llm_decision' AND entity_id = :sid"),
+            {"sid": submission_id},
+        ).scalar_one()
+    provenance = details["decisions"][0]
+    assert provenance["source"] == "llm"
+    assert provenance["model"] == "mock-model"
+    assert len(provenance["prompt_hash"]) == 64
+    assert provenance["latency_ms"] >= 0
+    assert "sk-integration-secret" not in json.dumps(details)
+
+
+def test_level_llm_decision_can_accept_where_deterministic_would_only_route_to_review(level_case, monkeypatch):
+    bug_code = _insert_bug(level_case, category="data_handling")
+    submission_id = _insert_submission(
+        level_case,
+        "level_report",
+        {"level_no": 1, "flags": [_level_flag(category="injection", alias_free=True)]},
+    )
+    _mock_llm(monkeypatch, bug_code=bug_code)
+
+    evaluator_level.evaluate_level_submission({"submission_id": submission_id, "level_no": 1})
+
+    assert _submission_row(submission_id)["status"] == "matched_auto"
+    entries = _ledger(submission_id)
+    assert len(entries) == 1
+    assert entries[0]["award_unit_id"] == bug_code
+    with app_session() as session:
+        details = session.execute(
+            text("SELECT details FROM audit.entries WHERE action = 'scoring.llm_decision' AND entity_id = :sid"),
+            {"sid": submission_id},
+        ).scalar_one()
+    assert details["decisions"][0]["source"] == "llm"
+    # Location aligned but category outside the family: the deterministic
+    # engine can only route this to reviewer confirmation, never auto-score.
+    assert details["decisions"][0]["deterministic_outcome"] == "accept_partial"
 
 
 @pytest.mark.parametrize(("decision", "expected_points"), [("accept_full", 21.0), ("accept_partial", 10.5)])
