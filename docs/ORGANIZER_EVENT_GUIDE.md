@@ -1,4 +1,4 @@
-Status: operator guide as of 2026-12-05. Matches the current staff + participant UI and backend routes. Dev examples use the echoflow deployment.
+Status: operator guide as of 2026-12-05. Matches the current staff + participant UI and backend routes. Dev examples use localhost; deployment examples use neutral origin placeholders (see `docs/EVENT_DEPLOYMENT_LAPTOP_TUNNEL.md` for the current hosting).
 
 # Organizer and Admin Guide (How to Run an Event)
 
@@ -11,7 +11,7 @@ This guide explains how to start and run a Bug Hunt CTF event as an organizer/ad
 | Admin | Staff console | `http://127.0.0.1:5174/admin/login` | staff deployment `/admin/login` (staff frontend) |
 | Organizer | Staff console | `http://127.0.0.1:5174/admin/login` | staff deployment `/admin/login` |
 | Reviewer | Review console | `http://127.0.0.1:5174/admin/login` then `/review` | staff deployment |
-| Participant | Participant app | `http://127.0.0.1:5173/login` | `https://app.echoflow.in/login` |
+| Participant | Participant app | `http://127.0.0.1:5173/login` | `<participant-origin>/login` |
 
 Notes:
 - Staff and participant are separate frontend builds. Participant frontend must not expose staff routes.

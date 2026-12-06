@@ -326,12 +326,16 @@ replays are safe.
 
 ### 7.4 CDN or tunnel down (deployment exposure lost)
 
-Symptoms: the platform is healthy on the VM (health ok from localhost) but
+Symptoms: the platform is healthy on the host (health ok from localhost) but
 unreachable from the hall.
-Response: switch the hall to the fallback path rehearsed in the dry run
-(direct LAN route to the VM). Announce warning with instructions. If time was
-lost, compensate with TIM-11 adjustments. Escalate to a critical announcement
-and pause only if the fallback also fails.
+Response: check the running `cloudflared` processes first. On the current
+laptop event deployment the public backend URL is an ephemeral quick tunnel
+(`docs/EVENT_DEPLOYMENT_LAPTOP_TUNNEL.md`); a restarted tunnel has a new URL
+and the Pages `BACKEND_ORIGIN` secret plus the backend `FRONTEND_ORIGIN` must
+be updated. If the tunnel cannot be restored, switch the hall to the fallback
+path rehearsed in the dry run (direct LAN route to the host). Announce warning
+with instructions. If time was lost, compensate with TIM-11 adjustments.
+Escalate to a critical announcement and pause only if the fallback also fails.
 
 ### 7.5 Cheating or scope-violation report
 
