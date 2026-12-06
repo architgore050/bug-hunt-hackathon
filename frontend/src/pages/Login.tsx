@@ -108,7 +108,6 @@ export default function Login() {
                 className="input mono"
                 type="password"
                 autoComplete={firstTime ? 'new-password' : 'current-password'}
-                maxLength={200}
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -122,7 +121,6 @@ export default function Login() {
                   className="input mono"
                   type="password"
                   autoComplete="new-password"
-                  maxLength={200}
                   required
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
