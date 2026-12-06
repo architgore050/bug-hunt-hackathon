@@ -25,7 +25,7 @@ if [ -f package.json ]; then
   else
     npm install --no-audit --no-fund
   fi
-  echo "Option A ready: run 'npm start' and open the forwarded port 4173."
+  echo "Option A ready: run 'bash start-app.sh' and open your mapped port (or the forwarded port 4173 in a Codespace)."
   echo
 fi
 
@@ -41,7 +41,7 @@ if [ -f requirements.txt ]; then
   fi
   ./.venv/bin/pip install --upgrade pip >/dev/null
   ./.venv/bin/pip install -r requirements.txt
-  echo "Option B ready: run '.venv/bin/python main.py' (port 8081) or serve via nginx."
+  echo "Option B ready: run 'bash start-app.sh' and open your mapped port (or the forwarded port 8081 in a Codespace)."
   echo
 fi
 
@@ -49,11 +49,13 @@ fi
 mkdir -p "${CODEX_HOME:-$HOME/.codex}"
 
 echo "Next steps:"
-echo "  1. Sign in the coding agent with your OWN ChatGPT account:"
-echo "       codex login --device-auth      # recommended in Codespaces (headless)"
+echo "  1. In a local container, attach to the durable session first:"
+echo "       tmux attach -t agent"
+echo "  2. Sign in the coding agent with your OWN ChatGPT account:"
+echo "       codex login --device-auth      # printed URL opens on YOUR device"
 echo "     then open the printed URL in your browser and enter the code."
-echo "  2. Start a repair session from the Level 3 prompt template:"
+echo "  3. Start a repair session from the Level 3 prompt template:"
 echo "       codex"
-echo "  3. Read .devcontainer/welcome.txt for the full walkthrough."
+echo "  4. Read .devcontainer/welcome.txt for the full walkthrough."
 echo
 echo "The event never issues, stores, or sees your ChatGPT token."

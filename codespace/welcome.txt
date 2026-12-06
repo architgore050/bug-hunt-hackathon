@@ -22,8 +22,19 @@ Then run the agent against the challenge repository:
 
 Run the app to reproduce and verify fixes:
 
-    Option A (Node):  npm start            -> http://localhost:4173
-    Option B (FastAPI): .venv/bin/python main.py  -> http://localhost:8081
+    Option A (Node):  bash start-app.sh   -> http://<host>:<your mapped port>
+    Option B (FastAPI): bash start-app.sh -> http://<host>:<your mapped port>
+
+  The app must listen on every interface for the organizer's port mapping;
+  start-app.sh does that for you. Your organizer gives you your own port.
+
+Your agent runs in a durable tmux session:
+
+    tmux attach -t agent      re-attach to the running agent
+    tmux new-window -t agent   one more terminal
+
+  Closing the terminal does not stop the agent, and after a restart it
+  resumes your last chat from your own volume: no new sign-in.
 
 Full instructions: CODESPACE.md in this repository root.
 

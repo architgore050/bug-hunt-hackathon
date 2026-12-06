@@ -59,6 +59,22 @@ stores, or sees them; they belong to your own ChatGPT account.
    dependencies and printed the next steps. The forwarded ports 4173 (Option A)
    and 8081 (Option B) appear in the Ports panel.
 
+## If you are in a local container (organizer-hosted)
+
+Some events host each student's workspace as a container on the organizer's
+laptop instead of a Codespace. The agent and sign-in steps below are the same;
+only the access details differ.
+
+- Your organizer gives you your own app URL, `http://<organizer-lan-ip>:<port>`.
+  The port is yours alone, so several students can run the app at once. Open
+  that URL in YOUR browser.
+- Start the app inside your container with `bash start-app.sh` (it listens on
+  every interface so your mapped port reaches it).
+- The agent runs in a durable session. Re-attach with `tmux attach -t agent`;
+  open another terminal with `tmux new-window -t agent`. Closing your terminal
+  does not stop the agent, and after a container restart it resumes your last
+  chat from your own volume without asking you to sign in again.
+
 ## Sign in with your own ChatGPT account
 
 The Codex CLI needs to be authenticated once per Codespace. In a Codespace the
@@ -132,6 +148,9 @@ Run the app and its checks in the same Codespace:
   ```
 
 Use the forwarded port URL in the Ports panel to open the app in your browser.
+In a local container, use `bash start-app.sh` instead of the raw commands
+below so the app listens on every interface and your mapped host port reaches
+it.
 
 ## Rules for agent use (Level 3 only)
 
