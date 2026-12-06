@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { fmtBytes } from '../../lib/format'
+import { buildFileNodes, ancestorsOfPath } from '../../lib/explorer-tree'
+import type { ExplorerNode } from '../../lib/explorer-tree'
 import { useClipboardPolicyDom } from '../../lib/workspace-sync/useClipboardPolicyDom'
 import { blockedActionLabel, restrictiveClipboardPolicy } from '../../lib/workspace-sync/clipboard-policy'
 import type { ClipboardAction, ClipboardPolicy } from '../../lib/workspace-sync/clipboard-policy'
 import { Button, Chip, EmptyState } from '../../ui/components'
-import { FileIcon, FolderIcon, MagnifierIcon } from '../../ui/icons'
+import { FileIcon, FolderIcon, MagnifierIcon, ChevronDownIcon } from '../../ui/icons'
 import './viewer.css'
 
 /* Shared selection model: 1-based inclusive line range bound to one file. */
@@ -288,39 +290,57 @@ export function CodeViewer(props: {
 
 /* ---------------- FileTree ---------------- */
 
-interface FileTreeFile {
+export interface FileTreeFile {
   path: string
   lang: string
   size_bytes: number
   line_count: number
 }
 
-/* Group paths into root files plus directories, preserving server order. */
-function buildTree(paths: string[]): { dirs: Map<string, string[]>; roots: string[] } {
-  const dirs = new Map<string, string[]>()
-  const roots: string[] = []
-  for (const p of paths) {
-    const idx = p.lastIndexOf('/')
-    if (idx === -1) {
-      roots.push(p)
-    } else {
-      const dir = p.slice(0, idx)
-      const bucket = dirs.get(dir)
-      if (bucket) bucket.push(p)
-      else dirs.set(dir, [p])
-    }
-  }
-  return { dirs, roots }
-}
-
+// v3.6 level 3 explorer: the flat dir blocks are folded into one nested,
+// collapsible tree (src/lib/explorer-tree.ts builds the hierarchy). Expansion
+// state is component-local and never persists beyond the mount, so the tree
+// re-expands from the active path each visit instead of guessing what the
+// participant collapsed before the reload.
 export function FileTree(props: {
   files: FileTreeFile[]
   activePath: string | null
   onSelect: (path: string) => void
 }): JSX.Element {
   const { files, activePath, onSelect } = props
-  const tree = useMemo(() => buildTree(files.map((f) => f.path)), [files])
+  const nodes = useMemo(() => buildFileNodes(files.map((f) => f.path)), [files])
   const byPath = useMemo(() => new Map(files.map((f) => [f.path, f])), [files])
+
+  // Expansion is two signals unioned: the ancestor chain of the active path
+  // (switching the active file re-opens the folder chain down to it, VS Code
+  // behavior) and the folders the participant opened by hand. A manual
+  // collapse only beats the auto-chain while it stands: collapsing and
+  // re-expanding an ancestor folder restores it.
+  const autoExpand = useMemo(() => new Set(ancestorsOfPath(activePath)), [activePath])
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  const [manualOpen, setManualOpen] = useState<Set<string>>(() => new Set())
+  const expanded = useCallback(
+    (dirPath: string): boolean => (autoExpand.has(dirPath) || manualOpen.has(dirPath)) && !collapsed.has(dirPath),
+    [autoExpand, manualOpen, collapsed],
+  )
+  const toggle = useCallback(
+    (dirPath: string) => {
+      const willOpen = !(autoExpand.has(dirPath) || manualOpen.has(dirPath)) || collapsed.has(dirPath)
+      setCollapsed((current) => {
+        const next = new Set(current)
+        if (willOpen) next.delete(dirPath)
+        else next.add(dirPath)
+        return next
+      })
+      setManualOpen((current) => {
+        if (!willOpen) return current
+        const next = new Set(current)
+        next.add(dirPath)
+        return next
+      })
+    },
+    [autoExpand, manualOpen, collapsed],
+  )
 
   if (files.length === 0) {
     return <p className="muted small">No files in this repository.</p>
@@ -328,51 +348,103 @@ export function FileTree(props: {
 
   return (
     <div className="filetree" role="tree" aria-label="Repository files">
-      {tree.roots.length > 0 && (
-        <div role="group" aria-label="(root)">
-          <div className="filetree-dir"><FolderIcon size={13} /> (root)</div>
-          {tree.roots.map((p) => (
-            <TreeRow key={p} path={p} file={byPath.get(p)} active={p === activePath} onSelect={onSelect} />
-          ))}
-        </div>
-      )}
-      {[...tree.dirs.entries()].map(([dir, paths]) => (
-        <div key={dir} role="group" aria-label={`${dir}/`}>
-          <div className="filetree-dir"><FolderIcon size={13} /> {dir}/</div>
-          {paths.map((p) => (
-            <TreeRow key={p} path={p} file={byPath.get(p)} short={p.slice(dir.length + 1)} active={p === activePath} onSelect={onSelect} />
-          ))}
-        </div>
+      {nodes.map((node) => (
+        <TreeNode
+          key={node.path}
+          node={node}
+          depth={0}
+          active={node.path === activePath}
+          activePath={activePath}
+          byPath={byPath}
+          isExpanded={expanded}
+          onToggle={toggle}
+          onSelect={onSelect}
+        />
       ))}
     </div>
   )
 }
 
-function TreeRow({
-  path,
-  file,
-  short,
+/* One row plus (for folders) the nested group below it. Indentation is the
+   depth-scaled left padding; role="group" wraps a folder's children so the
+   ARIA outline mirrors the visual nesting. */
+function TreeNode({
+  node,
+  depth,
   active,
+  activePath,
+  byPath,
+  isExpanded,
+  onToggle,
   onSelect,
 }: {
-  path: string
-  file: FileTreeFile | undefined
-  short?: string
+  node: ExplorerNode
+  depth: number
   active: boolean
-  onSelect: (p: string) => void
+  activePath: string | null
+  byPath: Map<string, FileTreeFile>
+  isExpanded: (dirPath: string) => boolean
+  onToggle: (dirPath: string) => void
+  onSelect: (path: string) => void
 }) {
+  const padding = 10 + depth * 14
+
+  if (node.kind === 'file') {
+    const file = byPath.get(node.path)
+    return (
+      <button
+        type="button"
+        className={`filetree-row${active ? ' active' : ''}`}
+        role="treeitem"
+        aria-current={active ? 'true' : undefined}
+        onClick={() => onSelect(node.path)}
+        title={file ? `${node.path} · ${file.lang} · ${file.line_count} lines · ${fmtBytes(file.size_bytes)}` : node.path}
+        style={{ paddingLeft: padding }}
+      >
+        <FileIcon size={13} />
+        <span className="filetree-name">{node.name}</span>
+        {file && <span className="filetree-size mono">{fmtBytes(file.size_bytes)}</span>}
+      </button>
+    )
+  }
+
+  const open = isExpanded(node.path)
   return (
-    <button
-      type="button"
-      className={`filetree-row${active ? ' active' : ''}`}
-      role="treeitem"
-      aria-current={active ? 'true' : undefined}
-      onClick={() => onSelect(path)}
-      title={file ? `${path} · ${file.lang} · ${file.line_count} lines` : path}
-    >
-      <FileIcon size={13} />
-      <span className="filetree-name">{short ?? path}</span>
-      {file && <span className="filetree-size mono">{fmtBytes(file.size_bytes)}</span>}
-    </button>
+    <div className="filetree-branch" role="treeitem" aria-label={`${node.name}/`}>
+      <button
+        type="button"
+        className="filetree-row filetree-dir-row"
+        aria-expanded={open}
+        onClick={() => onToggle(node.path)}
+        title={`${node.path}/`}
+        style={{ paddingLeft: padding }}
+      >
+        <span
+          className={`filetree-chevron${open ? ' filetree-chevron-open' : ''}`}
+          aria-hidden="true"
+        >
+          <ChevronDownIcon size={12} />
+        </span>
+        <FolderIcon size={13} />
+        <span className="filetree-name">{node.name}</span>
+      </button>
+      {open && (
+        <div role="group" aria-label={`${node.name}/`}>
+          {node.children.map((child) => (
+            <TreeNode
+              key={child.path}
+              node={child}
+              depth={depth + 1}
+              active={child.path === activePath}
+              activePath={activePath}
+              byPath={byPath}
+              isExpanded={isExpanded}
+              onToggle={onToggle}
+              onSelect={onSelect}
+            />
+          ))}
+        </div>
+      )}
+    </div>
   )
 }

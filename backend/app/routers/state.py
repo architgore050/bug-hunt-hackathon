@@ -268,6 +268,14 @@ def participant_config(
         # while the runner endpoints answer RUNNER_UNAVAILABLE.
         "runner_enabled": bool(ev.get("features", {}).get("runner_enabled", False))
         and _flag_enabled("flag_runner_enabled"),
+        # Gate parity: runner_enabled above is the legacy runner UI gate, but
+        # the /v1/execution/* practice endpoints (sessions, lease, dispatch,
+        # cancel in routers/execution.py) gate on flag_execution_enabled via
+        # flag_enabled(), a separate capability. The terminal panel binds to
+        # THIS field so the shown/hidden state matches what actually governs
+        # dispatch (EXECUTION_DISABLED), instead of showing a panel whose
+        # commands the API rejects (or hiding one that works).
+        "execution_enabled": _flag_enabled("flag_execution_enabled"),
         "ai_assessment_enabled": bool(ev.get("features", {}).get("ai_assessment_enabled", False)),
         "scoring_weights": ev.get("scoring", {}).get("weights", {}),
         "ctf_bonus_cap_points": ev.get("scoring", {}).get("ctf_bonus_cap_points"),

@@ -179,11 +179,17 @@ test('LevelWorkspace renders the loaded editable workspace from server data', as
       html.includes('>online<') || html.includes('>offline<'),
       'the connection chip renders its online/offline state',
     )
-    // Repository panel: the file tree from the server payload.
+    // Repository panel: the file tree from the server payload. The nested
+    // explorer (src/lib/explorer-tree.ts) folds the flat manifest into
+    // collapsible folders: with no file open yet the folder rows render
+    // collapsed (aria-expanded="false") and leaf files stay hidden until
+    // expanded, exactly like VS Code's explorer.
     assert.ok(html.includes('Repository files'), 'the repository files panel renders')
-    assert.ok(html.includes('config/default.js'), 'the first server file renders in the tree')
-    assert.ok(html.includes('domain/search.js'), 'the second server file renders in the tree')
-    assert.ok(html.includes('http/routes/notes.js'), 'the third server file renders in the tree')
+    assert.ok(html.includes('>config<'), 'the config folder row renders in the tree')
+    assert.ok(html.includes('>domain<'), 'the domain folder row renders in the tree')
+    assert.ok(html.includes('>http<'), 'the http folder row renders in the tree')
+    assert.ok(html.includes('aria-expanded="false"'), 'the folders render collapsed with no file open')
+    assert.ok(!html.includes('>default.js<'), 'collapsed folders keep their file rows out of the DOM')
     // Editor area with no file open yet (activePath starts null).
     assert.ok(html.includes('No file open'), 'the editor area states no file is open')
     // Bottom panel tab row for the editable level (the panel body stays
