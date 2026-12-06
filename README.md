@@ -24,7 +24,7 @@ honestly.
 | `challenge-app-option-b/` | "Marina", the clean nginx + FastAPI + SQLite source with the same frontend; its `PARTICIPANT_FILES.json` drives seeding and no defects or flags are planted yet |
 | `docs/` | The full documentation set (27+ documents, see below) |
 | `scripts/` | Dev bootstrap, migrations, seed reset, E2E journey, load test |
-| `codespace/` | Optional Level 3 coding-agent Codespace harness (devcontainer, Dockerfile, post-create, participant guide); assembled into a participant repository by `scripts/build_codespace_repo.py`, documented in `docs/CODESPACE_ORGANIZER_WIRING.md` |
+| `codespace/` | Optional Level 3 coding-agent workspace harness (devcontainer, Dockerfile, post-create, participant guide); assembled into a participant repository by `scripts/build_codespace_repo.py` and runnable as local per-student containers via `scripts/run_agent_containers.py`, documented in `docs/CODESPACE_ORGANIZER_WIRING.md` and `docs/LOCAL_AGENT_HOSTING.md` |
 | `.github/workflows/` | CI: required checks (secret scan, backend quality, the backend test matrix guard, eight PostgreSQL-backed test shards + coverage gate, process isolation, backend E2E on the split stack, frontend quality incl. both artifact scans, option-b tests, challenge parity, source hygiene, container smoke) plus an advisory CodeQL scan that is feedback only and never blocks a merge |
 | `.opencode/skills/` | Project-local OpenCode skills: eight-lens code review suite and `be-ambitious` |
 

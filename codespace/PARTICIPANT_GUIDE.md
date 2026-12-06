@@ -20,7 +20,9 @@ will not let you install dependencies on the day).
 ## What this Codespace gives you
 
 - A ready-to-use browser VS Code workspace with the Marina challenge app and its
-  dependencies already installed.
+  dependencies already installed. The same workspace can also be provided as a
+  local container on the organizer's host; the sign-in and run steps below are
+  identical either way.
 - The OpenAI Codex CLI (`codex`) installed globally. Its first-run flow is
   "Sign in with ChatGPT".
 - The app ready to start on a forwarded port (4173 Option A, 8081 Option B)

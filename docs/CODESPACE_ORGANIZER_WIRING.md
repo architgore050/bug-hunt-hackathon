@@ -10,6 +10,11 @@ GitHub Codespace. The participant-facing walkthrough is
 packaging (devcontainer, Dockerfile, post-create, welcome, `.gitignore`)
 lives under `codespace/`.
 
+For the local deployment model (35 student containers on one organizer laptop,
+with the RAM budget and shared-IP sign-in guidance), see
+[`LOCAL_AGENT_HOSTING.md`](LOCAL_AGENT_HOSTING.md); the Codespace below remains
+an alternative.
+
 ## What it is and what it is not
 
 - It IS an optional Level 3 workspace: a ready-to-use browser VS Code Codespace
