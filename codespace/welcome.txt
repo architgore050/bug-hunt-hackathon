@@ -22,13 +22,14 @@ Then run the agent against the challenge repository:
 
 Run the app to reproduce and verify fixes:
 
-    Option A (Node):  bash start-app.sh   -> http://<host>:<your mapped port>
-    Option B (FastAPI): bash start-app.sh -> http://<host>:<your mapped port>
+    bash start-app.sh
 
-  The app must listen on every interface for the organizer's port mapping;
-  start-app.sh does that for you. Your organizer gives you your own port.
+  Option A (Node) and Option B (FastAPI) are both started this way. It binds
+  every interface so a mapped port works. Open the app at the forwarded port
+  shown in your Codespace Ports panel, or at the URL your organizer gives you
+  in a local container.
 
-Your agent runs in a durable tmux session:
+In a local container your agent runs in a durable tmux session:
 
     tmux attach -t agent      re-attach to the running agent
     tmux new-window -t agent   one more terminal
