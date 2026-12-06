@@ -372,6 +372,20 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
     # clock the late blocks re-confirm from (replaces the raw split-origin post).
     confirm_step_up(oc)
 
+    # Event shape: this journey exercises all four levels, while the shipped
+    # default runs Levels 1-2 only (Levels 3/4 off). Freeze the revision so it
+    # applies, then drop the cached participant clients: the rules version
+    # bumped and a cached client would carry a stale acceptance.
+    cfg = oc.get(f"{STAFF_BASE}/v1/admin/events/{event_id}/config/revisions").json()["current_config"]
+    cfg["levels"] = {"enabled": {"1": True, "2": True, "3": True, "4": True}}
+    cfg.setdefault("execution", {}).update({"practice_enabled": True, "min_level": 2})
+    r = oc.post(
+        f"{STAFF_BASE}/v1/admin/events/{event_id}/config",
+        json={"config": cfg, "reason": "e2e rehearsal: four-level journey", "freeze": True},
+    )
+    check("four-level: event shape enables all levels", r.status_code == 200, r.text[:200])
+    _clients.clear()
+
     lead = participant(TEAM1[0])
     non_lead = participant(TEAM1[1])
     catalog = level_catalog(lead)
