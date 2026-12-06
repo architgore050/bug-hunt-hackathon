@@ -304,7 +304,6 @@ def test_free_form_validation_rejects_injection_and_overlong_input(client, pract
     challenge_version_id = _challenge_version_id(ctx["workspace_id"])
     pc = ctx["pc"]
     session_id = _admit(pc, ctx["workspace_id"])
-    _lease_token(pc, session_id)
 
     def submit(command_text: str):
         return pc.post(
