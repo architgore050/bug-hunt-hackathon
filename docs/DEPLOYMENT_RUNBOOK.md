@@ -258,7 +258,7 @@ unknown/foreign events); multipart `file` (.xlsx, <= 4 MiB); optional
 section 6.6); the participant origin does not serve it.
 
 **Deployment integration.** One additive migration
-(`0037_team_name_provisional.sql`, applied by `scripts/migrate.sh`); no new
+(`0038_team_name_provisional.sql`, applied by `scripts/migrate.sh`); no new
 service, process, secret, or network rule, and no new required environment
 variable (the optional transport cap `MAX_REGISTRATION_IMPORT_BODY_BYTES`
 defaults to 4 MiB plus multipart headroom; the endpoint itself enforces

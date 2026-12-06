@@ -1176,7 +1176,7 @@ def commit_registration_import(
             team_id = str(uuid7())
             join_code = secrets.token_hex(4).upper()
             # The template-derived name is provisional: the team leader may
-            # confirm or replace it on first login (migration 0037).
+            # confirm or replace it on first login (migration 0038).
             session.execute(
                 text(
                     "INSERT INTO app.teams (id, event_id, name, join_code, name_provisional) "

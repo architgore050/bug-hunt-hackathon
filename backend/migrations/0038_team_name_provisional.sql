@@ -1,4 +1,4 @@
--- 0037_team_name_provisional.sql: mark team names that are still provisional.
+-- 0038_team_name_provisional.sql: mark team names that are still provisional.
 --
 -- The one-time registration import (app.registration_import) derives a team
 -- name from a template ("Team 01 - <leader>") because the Google Form has no

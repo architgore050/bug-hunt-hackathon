@@ -767,7 +767,7 @@ def set_my_team_name(body: TeamNameIn, request: Request, p: Principal = Depends(
     """Leader-only, one-time confirmation of a provisional imported team name.
 
     The registration import has no team-name column in the Google Form, so it
-    creates template names marked ``name_provisional`` (migration 0037). The
+    creates template names marked ``name_provisional`` (migration 0038). The
     member who submitted the form is the leader (``is_lead``, with the
     flow.is_team_lead fallback for teams that predate the flag) and may confirm
     or replace that name once. The team is resolved from the caller's token
