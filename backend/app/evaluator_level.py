@@ -301,6 +301,7 @@ def evaluate_level_submission(payload: dict) -> None:
                     candidates,
                     rule_set,
                     awarded,
+                    report_title=flag.get("title") or "",
                 )
             else:
                 single = locations[0] if locations else {}
@@ -308,6 +309,7 @@ def evaluate_level_submission(payload: dict) -> None:
                     "file_path": single.get("file_path") or flag.get("file_path") or "",
                     "line_start": single.get("line_start") or 0,
                     "line_end": single.get("line_end") or 0,
+                    "title": flag.get("title") or "",
                     "description": flag.get("description") or "",
                     "evidence": flag.get("evidence") or "",
                     "category": flag.get("category") or "",
@@ -391,11 +393,17 @@ def evaluate_level_submission(payload: dict) -> None:
                     )
                 else:
                     outcome = "duplicate"
-            elif outcome in ("accept_partial", "needs_review") and decision.bug is not None:
+            elif outcome in ("accept_partial", "needs_review"):
+                # A plausible report with no credible candidate may be a real
+                # defect we did not plant. It must still get a review item:
+                # the submission sits in needs_review, which blocks stage
+                # release until a reviewer decides it, so skipping the item
+                # for decision.bug is None would strand it with no queue entry.
+                reason = f"level{level_no}_{outcome}" if decision.bug is not None else f"level{level_no}_unmatched"
                 jobs.enqueue(
                     session,
                     "create_review_item",
-                    {"submission_id": submission_id, "reason": f"level{level_no}_{outcome}", "priority": 5},
+                    {"submission_id": submission_id, "reason": reason, "priority": 5},
                 )
             outcomes.append(outcome)
             session.execute(

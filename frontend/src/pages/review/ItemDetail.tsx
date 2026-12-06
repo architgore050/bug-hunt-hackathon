@@ -44,6 +44,9 @@ export default function ReviewItem() {
     evidence: 0,
   })
   const [notes, setNotes] = useState('')
+  // Reviewer-owned severity band for an unplanned finding (the participant's
+  // claimed severity never sets the award). Only sent with unplanned_valid.
+  const [unplannedSeverity, setUnplannedSeverity] = useState('medium')
   const [busy, setBusy] = useState(false)
   // The banner title depends on which action failed, so the error carries its
   // origin (PDF-MIN-20: the claim-race refusal must not parade as a generic
@@ -138,6 +141,7 @@ export default function ReviewItem() {
             evidence: rubric.evidence,
           },
           notes: notes.trim() || undefined,
+          ...(decision === 'unplanned_valid' ? { unplanned_severity: unplannedSeverity } : {}),
         },
       })
       await queryClient.invalidateQueries({ queryKey: ['review-queue'] })
@@ -392,6 +396,28 @@ export default function ReviewItem() {
                   </select>
                 </div>
               </Field>
+
+              {decision === 'unplanned_valid' ? (
+                <Field
+                  label="Unplanned severity"
+                  htmlFor="rv-unplanned-severity"
+                  hint="Sets the base points for a valid finding outside ground truth. The participant's claimed severity is not used."
+                >
+                  <div className="select-wrap">
+                    <select
+                      id="rv-unplanned-severity"
+                      className="select"
+                      value={unplannedSeverity}
+                      onChange={(e) => setUnplannedSeverity(e.target.value)}
+                    >
+                      <option value="low">Low</option>
+                      <option value="medium">Medium</option>
+                      <option value="high">High</option>
+                      <option value="critical">Critical</option>
+                    </select>
+                  </div>
+                </Field>
+              ) : null}
 
               <fieldset style={{ border: '1px solid var(--line)', borderRadius: 'var(--radius)', padding: '12px 14px', display: 'grid', gap: 8 }}>
                 <legend className="overline">Rubric, 0 to 1 step 0.05</legend>
