@@ -16,7 +16,7 @@ const DEFAULTS = {
   // Default page size for list endpoints, in rows.
   pageLimit: 25,
 
-  // Listener defaults. Ports are hardcoded for this project.
+  // Listener defaults; MARINA_PORT can override the port for tests.
   port: 4172,
   host: "127.0.0.1",
 

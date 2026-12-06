@@ -6,8 +6,8 @@
 const DEFAULTS = require("./default");
 
 const env = {
-  port: DEFAULTS.port,
-  host: DEFAULTS.host,
+  port: positiveInt(process.env.MARINA_PORT, DEFAULTS.port),
+  host: process.env.MARINA_HOST || DEFAULTS.host,
   databaseFile: process.env.MARINA_DB || DEFAULTS.databaseFile,
   pageLimit: pageLimitFrom(process.env.MARINA_PAGE_LIMIT),
   digestIntervalSeconds: positiveInt(process.env.MARINA_DIGEST_S, DEFAULTS.digestIntervalSeconds),

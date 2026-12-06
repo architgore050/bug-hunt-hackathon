@@ -430,7 +430,7 @@ def main() -> None:
     print(f"  teams:       created={created_teams} reused={reused_teams}")
     print(f"  users:       created={created_users} reused={reused_users}")
     print(f"  memberships: added={added_memberships} already_present={skipped_memberships}")
-    print(f"  password:    {args.password}")
+    print("  password:    <not printed>")
     print(f"  login email format: <registration-no>@{EMAIL_DOMAIN} (lowercased, non-alphanum -> '-')")
 
 
