@@ -130,6 +130,17 @@ Each playbook is what you hand a subagent, not something you do.
 - Branch, smallest fix, run the targeted tests, merge to `main` (standing authorization), rebuild the affected service, redeploy, verify health and one end-to-end flow.
 - If a test cannot run in time, record why and what you verified instead.
 
+### Event reset (full)
+- Use only when the organizer wants a clean event: a practice run is over, the data is corrupt, or a dry run must become the real one. It wipes submissions, scores, workspaces and ground-truth rows.
+- Sequence:
+  1. Snapshot: `scripts/event-db.sh --snapshot /tmp/pre-reset.dump`.
+  2. Stop the writers: `docker compose -p bughunt-event --env-file logs/env.event.local stop api staff-api worker` (keep postgres up).
+  3. Reseed with the documented procedure in `logs/EVENT_DEPLOY_RUNBOOK_DRAFT.md` / `references/event-tooling.md` (`seed.py --reset` against the event DB, with the dev-seed override flags).
+  4. Re-apply event settings if the reset changed them (stage windows, session policy).
+  5. Start: `docker compose ... up -d --wait`; verify `/health`, a participant login, an organizer login, and one Level 3 workspace open.
+  6. Record the dump path, the commands, and the verification in the state file.
+- Never `down -v` unless the organizer explicitly wants the database destroyed; a reset after a snapshot is enough.
+
 ## When to pause
 
 You act first and report after. Pause only when:

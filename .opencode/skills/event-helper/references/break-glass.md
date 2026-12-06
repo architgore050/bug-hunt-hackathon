@@ -110,6 +110,32 @@ WHERE event_id = CAST('<event>' AS uuid) AND kind = 'level' ORDER BY ordinal;
 - Never `down -v` (drops the database) unless the organizer explicitly wants a reset, and then only after a snapshot.
 - Quick tunnels: restart the process, update `logs/*.url`, update the Pages `BACKEND_ORIGIN`, verify `/health` from an external network if the laptop's TLS quirk blocks local checks.
 
+## Event reset
+
+Full reset (wipes submissions, scores, workspaces, GT):
+
+```bash
+# 1. snapshot
+.opencode/skills/event-helper/scripts/event-db.sh --snapshot /tmp/pre-reset.dump
+
+# 2. stop writers, keep postgres
+docker compose -p bughunt-event --env-file logs/env.event.local \
+  -f docker-compose.yml -f logs/compose.event.override.yml stop api staff-api worker
+
+# 3. reseed (documented procedure in logs/EVENT_DEPLOY_RUNBOOK_DRAFT.md):
+#    run seed.py --reset against the event DB with ENVIRONMENT=development,
+#    ALLOW_DEV_SEED=1 and ALLOW_DEV_RESET=1, DATABASE_URL_* pointing at postgres.
+
+# 4. start and verify
+docker compose -p bughunt-event --env-file logs/env.event.local \
+  -f docker-compose.yml -f logs/compose.event.override.yml up -d --wait
+curl -fsS http://127.0.0.1:18100/health
+```
+
+Verify after: participant login, organizer login, one Level 3 workspace open, and `/admin/audit/verify` intact.
+
+Never `down -v` unless the organizer explicitly wants the database destroyed.
+
 ## Record it
 
 Add to `logs/event-helper-state.md`:
