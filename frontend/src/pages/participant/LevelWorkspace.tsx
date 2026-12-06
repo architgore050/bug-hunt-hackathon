@@ -50,7 +50,7 @@ import {
   fetchProgress,
 } from '../../lib/api-levels'
 import type { ArtifactSummary, FlagDraft, LevelSubmitBody } from '../../lib/api-levels'
-import { guardRedirect, nodePath } from '../../lib/guards'
+import { guardRedirect, nodePath, revisitLevelNumbers } from '../../lib/guards'
 import { useLevelsQuery, useProgressQuery, useServerNow } from '../../lib/event-session'
 import { ApiRequestError, newIdempotencyKey } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
@@ -188,7 +188,11 @@ export default function LevelWorkspace() {
 
   const ws = workspaceQ.data ?? null
   const pointer = progressQ.data?.pointer ?? null
-  const redirect = useMemo(() => guardRedirect(pointer, n, 'run'), [pointer, n])
+  const revisitLevels = useMemo(() => revisitLevelNumbers(progressQ.data?.levels), [progressQ.data])
+  const redirect = useMemo(
+    () => guardRedirect(pointer, n, 'run', revisitLevels),
+    [pointer, n, revisitLevels],
+  )
 
   const files = ws?.files ?? []
   const limits = ws

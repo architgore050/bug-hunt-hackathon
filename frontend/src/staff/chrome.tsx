@@ -14,7 +14,13 @@ import { Button, Chip } from '../ui/components'
 // The admin console does not use this shell: src/admin/AdminShell.tsx owns
 // the admin sidebar navigation (also staff-only code).
 
-const REVIEW_NAV: { to: string; label: string }[] = [{ to: '/review', label: 'Review queue' }]
+const REVIEW_NAV: { to: string; label: string }[] = [
+  { to: '/review', label: 'Review queue' },
+  // Registration-desk walk-in surface (DEC-6 participant.register): reviewers
+  // are staff too and may register a last-minute participant/team with a fresh
+  // step-up. The page is a top-level staff route, not nested under /review.
+  { to: '/walkin', label: 'Walk-in registration' },
+]
 
 export function ReviewConsoleShell({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
   const { user, logout } = useAuth()

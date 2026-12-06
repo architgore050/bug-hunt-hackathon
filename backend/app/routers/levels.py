@@ -260,6 +260,11 @@ def list_levels(p: Principal = Depends(get_principal)):
                     "gate_allowed": gate["allowed"],
                     "gate_reason": gate["reason"],
                     "participant_status": progress.get(int(r["ordinal"]), "locked"),
+                    # Walk-in head start (DEC-6): Level 1 stays open behind the
+                    # pointer until the member finishes it.
+                    "revisitable": flow.level1_revisit_allowed(
+                        s, str(member["event_id"]), p.id, str(member["team_id"]), int(r["ordinal"])
+                    ),
                 }
             )
     return {
@@ -379,12 +384,18 @@ def level_workspace(level_no: int, p: Principal = Depends(get_principal)):
         stage = _level_stage_for_event(s, str(member["event_id"]), level_no)
         ptr = flow.get_pointer_for_update(s, str(member["event_id"]), p.id)
         assert ptr is not None
+        # Walk-in Level 1 revisit (DEC-6): a member of a credited team may
+        # still work on Level 1 while the pointer is ahead of it. The pointer
+        # never moves backwards; the revisit is marked in progress only.
+        revisit = flow.level1_revisit_allowed(s, str(member["event_id"]), p.id, str(member["team_id"]), level_no)
         if int(ptr["level_no"]) != level_no:
-            raise ApiError(
-                "LEVEL_ALREADY_SUBMITTED" if int(ptr["level_no"]) > level_no else "LEVEL_NOT_OPEN",
-                message="Your current node is another level.",
-            )
-        if str(ptr["node"]) == "explain":
+            if not revisit:
+                raise ApiError(
+                    "LEVEL_ALREADY_SUBMITTED" if int(ptr["level_no"]) > level_no else "LEVEL_NOT_OPEN",
+                    message="Your current node is another level.",
+                )
+            flow.set_level_status(s, str(member["event_id"]), p.id, level_no, "in_progress")
+        elif str(ptr["node"]) == "explain":
             flow.advance_pointer(s, str(member["event_id"]), p.id, level_no, "exec")
             flow.set_level_status(s, str(member["event_id"]), p.id, level_no, "in_progress")
         elif str(ptr["node"]) == "done":
@@ -570,7 +581,8 @@ def put_level_draft(level_no: int, body: DraftIn, p: Principal = Depends(get_pri
     with app_session() as s:
         member = _member(s, p)
         ptr = flow.get_pointer(s, str(member["event_id"]), p.id)
-        if ptr is None or int(ptr["level_no"]) != level_no:
+        revisit = flow.level1_revisit_allowed(s, str(member["event_id"]), p.id, str(member["team_id"]), level_no)
+        if ptr is None or (int(ptr["level_no"]) != level_no and not revisit):
             raise ApiError(
                 "LEVEL_ALREADY_SUBMITTED" if ptr is not None and int(ptr["level_no"]) > level_no else "LEVEL_NOT_OPEN",
                 message="Drafts are only accepted for your current level.",
@@ -1012,6 +1024,9 @@ def my_progress(p: Principal = Depends(get_principal)):
                 "level_no": r["level_no"],
                 "status": r["status"],
                 "gate": gates[int(r["level_no"])],
+                "revisitable": flow.level1_revisit_allowed(
+                    s, str(member["event_id"]), p.id, str(member["team_id"]), int(r["level_no"])
+                ),
             }
             for r in progress
         ],
@@ -1201,7 +1216,8 @@ def upload_artifact(
         member = _member(s, p)
         _require_live_event(member)
         ptr = flow.get_pointer_for_update(s, str(member["event_id"]), p.id)
-        if ptr is None or int(ptr["level_no"]) != level:
+        revisit = flow.level1_revisit_allowed(s, str(member["event_id"]), p.id, str(member["team_id"]), level)
+        if ptr is None or (int(ptr["level_no"]) != level and not revisit):
             raise ApiError(
                 "LEVEL_ALREADY_SUBMITTED" if ptr is not None and int(ptr["level_no"]) > level else "LEVEL_NOT_OPEN"
             )
@@ -1477,7 +1493,12 @@ def submit_level(
         # participant's rows in THIS event only.
         ptr = flow.get_pointer_for_update(s, event_id, p.id)
         assert ptr is not None
-        if int(ptr["level_no"]) > level_no or (int(ptr["level_no"]) == level_no and str(ptr["node"]) == "done"):
+        # Walk-in Level 1 revisit: a member ahead of Level 1 may still submit
+        # it. The pointer is not advanced afterwards (it is already ahead).
+        revisit = flow.level1_revisit_allowed(s, event_id, p.id, team_id, level_no)
+        if not revisit and (
+            int(ptr["level_no"]) > level_no or (int(ptr["level_no"]) == level_no and str(ptr["node"]) == "done")
+        ):
             # REM-053: a concurrent same-key replay can lose the pointer race:
             # the winner inserted the submission and advanced the pointer while
             # this request's pre-check still saw no row. Re-read under the
@@ -1711,12 +1732,15 @@ def submit_level(
         )
 
         # --- advance the pointer (monotonic, same transaction) ---------------
-        nxt = flow.next_position(level_no, "exec")
-        assert nxt is not None
         flow.set_level_status(s, event_id, p.id, level_no, "submitted", submission_id=submission_id, submitted_at=now)
-        flow.advance_pointer(s, event_id, p.id, nxt[0], nxt[1])
-        if nxt[1] == "explain" and nxt[0] <= flow.LEVEL_COUNT:
-            flow.set_level_status(s, event_id, p.id, nxt[0], "locked")
+        if not revisit:
+            # A revisit (walk-in Level 1 behind the pointer) records the
+            # submission but never moves the pointer backwards.
+            nxt = flow.next_position(level_no, "exec")
+            assert nxt is not None
+            flow.advance_pointer(s, event_id, p.id, nxt[0], nxt[1])
+            if nxt[1] == "explain" and nxt[0] <= flow.LEVEL_COUNT:
+                flow.set_level_status(s, event_id, p.id, nxt[0], "locked")
 
     return {
         "submission_id": submission_id,
@@ -1828,7 +1852,8 @@ def run_hidden_tests(level_no: int, request: Request, p: Principal = Depends(get
         flow.init_participant_flow(s, str(member["event_id"]), p.id)
         flow.require_gate(s, str(member["event_id"]), p.id, str(member["team_id"]), level_no, db_now(s))
         ptr = flow.get_pointer(s, str(member["event_id"]), p.id)
-        if ptr is None or int(ptr["level_no"]) != level_no:
+        revisit = flow.level1_revisit_allowed(s, str(member["event_id"]), p.id, str(member["team_id"]), level_no)
+        if ptr is None or (int(ptr["level_no"]) != level_no and not revisit):
             raise ApiError(
                 "LEVEL_ALREADY_SUBMITTED" if ptr is not None and int(ptr["level_no"]) > level_no else "LEVEL_NOT_OPEN",
                 message="Your current node is another level.",
