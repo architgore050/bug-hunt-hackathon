@@ -80,7 +80,7 @@ severity.
 1. Line span: at most 25 lines per report. Point at the defect, not the whole
    file.
 2. One report per finding. Each level states how many findings it expects
-   (Level 1: twelve failing checks; Level 2: ten cross-file defects); file one
+   (Level 1: twelve failing checks; Level 2: thirteen cross-file defects); file one
    report for each. Reports are accepted only while that level is open.
 3. Level 3 and Level 4 submissions are fix artifacts (`.zip`, `.diff`, or
    `.patch`), not bug reports; the platform stores and inspects them and never
