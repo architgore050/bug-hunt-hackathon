@@ -188,6 +188,7 @@ jobs:
               tests/test_storage_sessions.py
               tests/test_rules_version_bump.py
               tests/test_staff_readiness.py
+              tests/test_registration_import.py
           - group: flow-and-workers
             tests: >-
               tests/test_flow_uploads.py tests/test_flow_gates.py
