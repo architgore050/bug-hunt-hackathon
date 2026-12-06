@@ -10,6 +10,13 @@ own laptop. Using the agent is never required, and the event does not provide,
 issue, store, or see any AI account, token, or key. You bring your own free
 ChatGPT account and sign in yourself.
 
+**Network requirement.** A Codespace and the ChatGPT sign-in need internet
+access to GitHub and OpenAI. The event preset is offline with an isolated
+venue network, so this path only works if your organizers have explicitly
+enabled the optional networked agent path for Level 3. If they have not, use
+the local fallback below (prepared before the event, since the venue network
+will not let you install dependencies on the day).
+
 ## What this Codespace gives you
 
 - A ready-to-use browser VS Code workspace with the Marina challenge app and its
@@ -126,15 +133,17 @@ Use the forwarded port URL in the Ports panel to open the app in your browser.
 
 ## Rules for agent use (Level 3 only)
 
-These mirror the app's agent rules. Breaking any of them is a competition
-violation.
+These follow the Level 3 brief's agent rules. Breaking any of them is a
+competition violation.
 
-1. Scope: the agent works only inside this repository folder. No new
-   dependencies beyond what the app already lists.
+1. Scope: the agent works only inside this repository folder. No plugin
+   installs and no new dependencies beyond what the app already lists.
 2. Scope of knowledge: never point the agent at platform storage, other teams'
    work, or anything outside this workspace.
-3. Logging: keep the session in the workspace log (`AGENT_LOG.txt`).
-   Organizers may ask to see it.
+3. Logging: keep every agent command and its output in the workspace log
+   (`AGENT_LOG.txt` in this repository root; the platform brief names
+   `agent/AGENT_LOG.txt`, but this workspace does not ship an `agent/`
+   directory). Organizers may ask to see it.
 4. Human verification: the agent's output is a draft. A human reviews every
    change before it is accepted.
 5. Reproduce first: a fix is accepted only with the failing check it turns
@@ -142,15 +151,20 @@ violation.
 6. No new defects: after each accepted change the suite must have no fewer
    failures than before, and the fixed flow must work end to end.
 
-Levels 1 and 2 stay no-AI. The Codespace is an optional Level 3 path only.
+Network access is the one rule this workspace cannot mirror: the coding agent
+and its sign-in talk to OpenAI, which the Level 3 brief's agent rules otherwise
+forbid. Use this Codespace only when organizers have announced the agent-path
+amendment that permits it; the brief itself says that amendment is an
+organizer decision. Levels 1 and 2 stay no-AI either way.
 
 ## If you cannot use a Codespace
 
 Use the local fallback: clone the repository, install Node 22.13 or newer (and
 Python 3.12 plus nginx for Option B), and run the app on your own machine with
-the same commands above. The challenge and the rules are identical; only the
-editor differs. A participant without an unused Codespace allowance, or on an
-unsupported browser, is not disadvantaged in score.
+the same commands above. If the venue network is isolated, install these
+dependencies before the event. The challenge and the rules are identical; only
+the editor differs. A participant without an unused Codespace allowance, or on
+an unsupported browser, is not disadvantaged in score.
 
 ## Known limits and honest caveats
 

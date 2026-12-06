@@ -44,7 +44,11 @@ platform Level 3 brief, and no credential path is created in the repository.
 1. Create one GitHub repository per option your event uses (A, B, or both). A
    single repository per option is enough for every team on that option; the
    challenge is identical across teams.
-2. Push the assembled tree to that repository:
+2. Give participants read access only. A Codespace clones the repository, and
+   if a team could push to the shared template repository it could alter every
+   other team's workspace. If teams need their own commits, have each team fork
+   or create its own copy instead.
+3. Push the assembled tree to that repository:
 
    ```bash
    cd /tmp/marina-codespace-a
@@ -53,10 +57,10 @@ platform Level 3 brief, and no credential path is created in the repository.
    git push -u origin main
    ```
 
-3. Share the Codespace launch with participants one of two ways:
+4. Share the Codespace launch with participants one of two ways:
    - the repository's Code > Codespaces menu (participants create their own), or
    - a deep link of the form `https://codespaces.new/<owner>/<repo>`.
-4. Optionally set `codespace_url` on the team's assignment so the platform can
+5. Optionally set `codespace_url` on the team's assignment so the platform can
    surface the launch link. The assignment already carries `repo_url` and
    `codespace_url` fields (`app.assignments`); point `codespace_url` at the
    `https://codespaces.new/...` link. This is optional: the Codespace works
@@ -78,6 +82,13 @@ platform Level 3 brief, and no credential path is created in the repository.
 - The Codespace is a convenience, not a monitored exam terminal. The event's
   fairness controls (venue network isolation on the day, the honor clause, and
   human review of every submission) still apply.
+- **Network conflict to resolve before handing this out.** The official preset
+  is offline with an isolated venue network, and the Level 3 brief's agent
+  rules say the agent gets no network access. A ChatGPT-backed agent needs
+  network access to OpenAI, so this Codespace is unusable during an isolated
+  round unless the organizers explicitly announce an agent-path amendment that
+  permits it. Without that amendment, hand out only the local fallback, and
+  tell participants to install its dependencies before the event.
 - Agent use is a Level 3 path only. Levels 1 and 2 stay no-AI.
 - Do not use the Codespace to reach outside the challenge app. The agent works
   only inside the repository, and the participant owns every change.
