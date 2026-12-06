@@ -47,8 +47,8 @@ from pathlib import Path
 
 import httpx
 
-BASE = "http://127.0.0.1:8100"          # participant API (published)
-STAFF = "http://127.0.0.1:5174"         # staff API via staff-frontend proxy
+BASE = "http://127.0.0.1:8100"  # participant API (published)
+STAFF = "http://127.0.0.1:5174"  # staff API via staff-frontend proxy
 PARTICIPANT_UI = "http://127.0.0.1:5173"
 STAFF_UI = "http://127.0.0.1:5174"
 PW = "Dev-only!Passw0rd!"
@@ -84,6 +84,7 @@ def hr(title: str) -> None:
 # HTTP helpers
 # --------------------------------------------------------------------------- #
 
+
 def login(base: str, email: str, pw: str = PW) -> str:
     deadline = time.monotonic() + 60
     while True:
@@ -111,8 +112,7 @@ def step_up(oc: httpx.Client) -> None:
     oc.post(f"{STAFF}/v1/auth/step-up", json={"password": PW}).raise_for_status()
 
 
-def req(oc: httpx.Client, method: str, path: str, *, expect=200, body=None,
-        headers=None, base=STAFF, label=None):
+def req(oc: httpx.Client, method: str, path: str, *, expect=200, body=None, headers=None, base=STAFF, label=None):
     """One call recorded as a check. Returns (ok, status, json_or_text)."""
     label = label or f"{method} {path}"
     r = oc.request(method, f"{base}{path}", json=body, headers=headers or {})
@@ -129,10 +129,10 @@ def req(oc: httpx.Client, method: str, path: str, *, expect=200, body=None,
 # Compose / DB setup helpers (shell out to docker exec)
 # --------------------------------------------------------------------------- #
 
+
 def compose_ps() -> bool:
     try:
-        out = subprocess.run(["docker", "ps", "--format", "{{.Names}}"],
-                             capture_output=True, text=True, timeout=15)
+        out = subprocess.run(["docker", "ps", "--format", "{{.Names}}"], capture_output=True, text=True, timeout=15)
         return COMPOSE_API in out.stdout
     except (OSError, subprocess.SubprocessError):
         return False
@@ -141,9 +141,12 @@ def compose_ps() -> bool:
 def _container_env(key: str) -> str:
     """Read one env var from the running api container (e.g. the custom app_api password)."""
     try:
-        out = subprocess.run(["docker", "inspect", COMPOSE_API, "--format",
-                              "{{range .Config.Env}}{{println .}}{{end}}"],
-                             capture_output=True, text=True, timeout=15).stdout
+        out = subprocess.run(
+            ["docker", "inspect", COMPOSE_API, "--format", "{{range .Config.Env}}{{println .}}{{end}}"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        ).stdout
         for line in out.splitlines():
             if line.startswith(key + "="):
                 return line.split("=", 1)[1]
@@ -163,9 +166,12 @@ def _app_api_password() -> str:
 
 def _compose_network() -> str:
     try:
-        out = subprocess.run(["docker", "inspect", COMPOSE_API, "--format",
-                              "{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}"],
-                             capture_output=True, text=True, timeout=15).stdout.strip()
+        out = subprocess.run(
+            ["docker", "inspect", COMPOSE_API, "--format", "{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        ).stdout.strip()
         if out:
             return out
     except (OSError, subprocess.SubprocessError):
@@ -184,10 +190,21 @@ def compose_run_python(code: str) -> tuple[int, str]:
         "DATABASE_URL_ADMIN": f"postgresql+psycopg://pgadmin:{PG_PW}@postgres:5432/bughunt",
         # The audit chain / receipt / flag-hash key family MUST match the runtime
         # processes, or seed-written audit entries fail release-time verification.
-        "VERIFICATION_SECRET": _container_env("VERIFICATION_SECRET") or "dev-only-verification-secret-change-me-0123456789",
+        "VERIFICATION_SECRET": _container_env("VERIFICATION_SECRET")
+        or "dev-only-verification-secret-change-me-0123456789",
     }
-    cmd = ["docker", "run", "--rm", "-i", "--network", _compose_network(),
-           "-v", f"{REPO_ROOT}:/app", "-w", "/app/backend"]
+    cmd = [
+        "docker",
+        "run",
+        "--rm",
+        "-i",
+        "--network",
+        _compose_network(),
+        "-v",
+        f"{REPO_ROOT}:/app",
+        "-w",
+        "/app/backend",
+    ]
     for k, v in env.items():
         cmd += ["-e", f"{k}={v}"]
     cmd += ["--entrypoint", "python", "-u", "root", "bughunt-backend:dev", "-"]
@@ -259,7 +276,9 @@ def reset_flow() -> bool:
 def seed_reset() -> bool:
     hr("seed reset (fresh 15-minute event base)")
     if not compose_ps():
-        finding("compose stack not detected; cannot seed via docker. Start scripts/run_dev.sh or docker compose up first.")
+        finding(
+            "compose stack not detected; cannot seed via docker. Start scripts/run_dev.sh or docker compose up first."
+        )
         return False
     code = "import seed; seed.main(reset=True); print('seed reset OK')"
     rc, out = compose_run_python(code)
@@ -315,6 +334,7 @@ with app_session() as s:
 # Phase A: preflight / deployment topology
 # --------------------------------------------------------------------------- #
 
+
 def phase_preflight() -> str | None:
     hr("A. preflight + deployment topology")
     h = c.get(f"{BASE}/health").json()
@@ -335,14 +355,19 @@ def phase_preflight() -> str | None:
     av = oc.get(f"{STAFF}/v1/admin/audit/verify").json()
     check("audit hash chain intact (pre-event gate)", av.get("intact") is True, str(av)[:200])
     if not av.get("intact"):
-        finding("audit hash chain is BROKEN; all result release is fail-closed until it is repaired "
-                "(re-provision the DB or restore the chain). broken_at=%s" % av.get("broken_at"))
+        broken_at = av.get("broken_at")
+        finding(
+            f"audit hash chain is BROKEN; all result release is fail-closed until it is repaired "
+            f"(re-provision the DB or restore the chain). broken_at={broken_at}"
+        )
     # P2: surface dead-lettered jobs up front (they never complete and block release).
     sh = oc.get(f"{STAFF}/v1/admin/system/health").json()
     dead = int((sh.get("jobs") or {}).get("dead", 0))
     if dead > 0:
-        finding("%d dead-lettered job(s) present pre-event; requeue or clear them before go-live "
-                "(dead jobs fail-close release)." % dead)
+        finding(
+            f"{dead} dead-lettered job(s) present pre-event; requeue or clear them before go-live "
+            "(dead jobs fail-close release)."
+        )
     evs = oc.get(f"{STAFF}/v1/admin/events").json()["events"]
     if not evs:
         check("an event exists", False, "no events")
@@ -356,6 +381,7 @@ def phase_preflight() -> str | None:
 # Phase B: start the event from organizer/admin
 # --------------------------------------------------------------------------- #
 
+
 def start_event(oc: httpx.Client, event_id: str) -> None:
     hr("B. start event from admin account (configured -> ready -> live)")
     step_up(oc)
@@ -364,19 +390,35 @@ def start_event(oc: httpx.Client, event_id: str) -> None:
         check("event already live (idempotent start)", True)
     else:
         if status != "ready":
-            req(oc, "POST", f"/v1/admin/events/{event_id}/status",
-                body={"status": "ready", "reason": "rehearsal: to ready"}, label="event -> ready")
+            req(
+                oc,
+                "POST",
+                f"/v1/admin/events/{event_id}/status",
+                body={"status": "ready", "reason": "rehearsal: to ready"},
+                label="event -> ready",
+            )
         rd = oc.get(f"{STAFF}/v1/admin/events/{event_id}/readiness").json()
         for item in rd.get("items", []):
-            req(oc, "POST", f"/v1/admin/events/{event_id}/readiness/{item['key']}",
-                body={"state": "checked", "reason": "rehearsal: checked"}, label=f"readiness {item['key']}")
-        req(oc, "POST", f"/v1/admin/events/{event_id}/status",
-            body={"status": "live", "reason": "rehearsal: go live"}, label="event -> live")
+            req(
+                oc,
+                "POST",
+                f"/v1/admin/events/{event_id}/readiness/{item['key']}",
+                body={"state": "checked", "reason": "rehearsal: checked"},
+                label=f"readiness {item['key']}",
+            )
+        req(
+            oc,
+            "POST",
+            f"/v1/admin/events/{event_id}/status",
+            body={"status": "live", "reason": "rehearsal: go live"},
+            label="event -> live",
+        )
 
 
 # --------------------------------------------------------------------------- #
 # Phase C: admin capability sweep (every admin page -> endpoints)
 # --------------------------------------------------------------------------- #
+
 
 def admin_sweep(oc: httpx.Client, event_id: str) -> dict:
     hr("C. admin capability sweep (page by page)")
@@ -386,30 +428,53 @@ def admin_sweep(oc: httpx.Client, event_id: str) -> dict:
     # Overview / live ops
     req(oc, "GET", f"/v1/admin/events/{event_id}/live", label="Overview: live ops")
     req(oc, "GET", f"/v1/admin/events/{event_id}/progress", label="Live Operations: progress matrix")
-    req(oc, "GET", f"/v1/admin/system/health", label="Infrastructure: system health")
+    req(oc, "GET", "/v1/admin/system/health", label="Infrastructure: system health")
     req(oc, "GET", f"/v1/admin/events/{event_id}/readiness", label="Setup: readiness items")
 
     # Participants page
     req(oc, "GET", f"/v1/admin/events/{event_id}/participants", label="Participants: list")
     req(oc, "GET", f"/v1/admin/events/{event_id}/teams", label="Participants: teams")
     # create a throwaway team + participant, then move + delete the participant
-    ok, _, team = req(oc, "POST", f"/v1/admin/events/{event_id}/teams",
-                      body={"name": f"Rehearsal Team {uuid.uuid4().hex[:4]}"}, expect=201,
-                      label="Participants: create team")
+    ok, _, team = req(
+        oc,
+        "POST",
+        f"/v1/admin/events/{event_id}/teams",
+        body={"name": f"Rehearsal Team {uuid.uuid4().hex[:4]}"},
+        expect=201,
+        label="Participants: create team",
+    )
     if not ok:
         team = {}
     ctx["team_id"] = team.get("id") if isinstance(team, dict) else None
     if ctx["team_id"]:
-        ok, _, part = req(oc, "POST", f"/v1/admin/events/{event_id}/participants",
-                          body={"email": f"rehearsal.{uuid.uuid4().hex[:6]}@example.com",
-                                "name": "Rehearsal Participant", "team_id": ctx["team_id"]},
-                          expect=201, label="Participants: create participant")
+        ok, _, part = req(
+            oc,
+            "POST",
+            f"/v1/admin/events/{event_id}/participants",
+            body={
+                "email": f"rehearsal.{uuid.uuid4().hex[:6]}@example.com",
+                "name": "Rehearsal Participant",
+                "team_id": ctx["team_id"],
+            },
+            expect=201,
+            label="Participants: create participant",
+        )
         ctx["user_id"] = part.get("user_id") or part.get("id") if isinstance(part, dict) else None
         if ctx["user_id"]:
-            req(oc, "PATCH", f"/v1/admin/events/{event_id}/participants/{ctx['user_id']}/team",
-                body={"team_id": ctx["team_id"]}, label="Participants: move to team")
-            req(oc, "DELETE", f"/v1/admin/events/{event_id}/participants/{ctx['user_id']}",
-                expect=200, label="Participants: remove participant")
+            req(
+                oc,
+                "PATCH",
+                f"/v1/admin/events/{event_id}/participants/{ctx['user_id']}/team",
+                body={"team_id": ctx["team_id"]},
+                label="Participants: move to team",
+            )
+            req(
+                oc,
+                "DELETE",
+                f"/v1/admin/events/{event_id}/participants/{ctx['user_id']}",
+                expect=200,
+                label="Participants: remove participant",
+            )
 
     # Challenges page
     req(oc, "GET", f"/v1/admin/events/{event_id}/challenges", label="Challenges: list")
@@ -420,21 +485,39 @@ def admin_sweep(oc: httpx.Client, event_id: str) -> dict:
 
     # Ground-truth tabs (bugs/flags) - read side
     if ctx["challenge_id"]:
-        req(oc, "GET", f"/v1/admin/challenges/{ctx['challenge_id']}/ground-truth/flags",
-            label="Challenge Tools: GT flags list")
+        req(
+            oc,
+            "GET",
+            f"/v1/admin/challenges/{ctx['challenge_id']}/ground-truth/flags",
+            label="Challenge Tools: GT flags list",
+        )
 
     # Announcements
-    req(oc, "POST", f"/v1/admin/events/{event_id}/announcements",
+    req(
+        oc,
+        "POST",
+        f"/v1/admin/events/{event_id}/announcements",
         body={"severity": "info", "audience": "all", "body": "Rehearsal announcement body."},
-        expect=201, label="NotificationCentre: create announcement")
+        expect=201,
+        label="NotificationCentre: create announcement",
+    )
 
     # Scoreboard / ledger / adjustments
     req(oc, "GET", f"/v1/admin/events/{event_id}/ledger", label="Scoreboard: ledger")
     if ctx.get("team_id"):
-        req(oc, "POST", f"/v1/admin/adjustments",
-            body={"stage_id": _level_stage_id(oc, event_id, 1), "team_id": ctx["team_id"],
-                  "points": 1.0, "reason": "rehearsal manual adjustment"},
-            expect=200, label="Scoreboard: manual adjustment")
+        req(
+            oc,
+            "POST",
+            "/v1/admin/adjustments",
+            body={
+                "stage_id": _level_stage_id(oc, event_id, 1),
+                "team_id": ctx["team_id"],
+                "points": 1.0,
+                "reason": "rehearsal manual adjustment",
+            },
+            expect=200,
+            label="Scoreboard: manual adjustment",
+        )
 
     # Disputes
     req(oc, "GET", "/v1/admin/disputes", label="Malpractice/Disputes: list")
@@ -444,8 +527,13 @@ def admin_sweep(oc: httpx.Client, event_id: str) -> dict:
     req(oc, "GET", f"/v1/admin/events/{event_id}/incidents", label="Malpractice: incidents")
 
     # Ops flags (kill switches) - read via system health already; try a benign flip
-    req(oc, "POST", "/v1/admin/ops/flags/flag_auto_submit_enabled",
-        body={"enabled": True, "reason": "rehearsal: ensure auto-submit on"}, label="Ops: set auto-submit flag on")
+    req(
+        oc,
+        "POST",
+        "/v1/admin/ops/flags/flag_auto_submit_enabled",
+        body={"enabled": True, "reason": "rehearsal: ensure auto-submit on"},
+        label="Ops: set auto-submit flag on",
+    )
 
     # Integrity scan
     req(oc, "POST", "/v1/admin/integrity/scan", body={}, label="Infrastructure: integrity scan")
@@ -461,19 +549,23 @@ def admin_sweep(oc: httpx.Client, event_id: str) -> dict:
     req(oc, "GET", "/v1/admin/users", label="AdminAccounts: users list")
 
     # Sidequest authoring (read)
-    req(oc, "GET", f"/v1/admin/events/{event_id}/sidequest/revisions",
-        label="SidequestEditor: revisions list")
+    req(oc, "GET", f"/v1/admin/events/{event_id}/sidequest/revisions", label="SidequestEditor: revisions list")
 
     # Level ops (bootstrap is correctly refused once the event is live)
-    req(oc, "POST", f"/v1/admin/events/{event_id}/levels/bootstrap", body={}, expect=422,
-        label="Live Operations: bootstrap refused post-live (correct)")
+    req(
+        oc,
+        "POST",
+        f"/v1/admin/events/{event_id}/levels/bootstrap",
+        body={},
+        expect=422,
+        label="Live Operations: bootstrap refused post-live (correct)",
+    )
     req(oc, "POST", "/v1/admin/jobs/auto-submit", body={}, label="Live Operations: trigger auto-submit")
 
     # Execution admin surfaces
     req(oc, "GET", "/v1/admin/execution/health", label="Execution: health view")
     req(oc, "GET", "/v1/admin/execution/toolchains", label="Execution: toolchains")
-    req(oc, "POST", "/v1/admin/execution/fallback/heartbeat", body={},
-        label="Execution: fallback heartbeat")
+    req(oc, "POST", "/v1/admin/execution/fallback/heartbeat", body={}, label="Execution: fallback heartbeat")
 
     return ctx
 
@@ -496,9 +588,14 @@ def _level_stage_id(oc: httpx.Client, event_id: str, n: int) -> str:
 # --------------------------------------------------------------------------- #
 
 TEAM1 = ["p1.team1@example.com", "p2.team1@example.com", "p3.team1@example.com", "p4.team1@example.com"]
-TEAM2 = ["p1.team2@example.com", "p2.team2@example.com", "p3.team2@example.com", "p4.team2@example.com",
-         "p5.team2@example.com"]
-VICTIM = "p5.team2@example.com"   # stays inside L1, auto-submitted at the real deadline
+TEAM2 = [
+    "p1.team2@example.com",
+    "p2.team2@example.com",
+    "p3.team2@example.com",
+    "p4.team2@example.com",
+    "p5.team2@example.com",
+]
+VICTIM = "p5.team2@example.com"  # stays inside L1, auto-submitted at the real deadline
 
 
 def level_catalog(pc: httpx.Client) -> dict[int, dict]:
@@ -515,8 +612,7 @@ def ensure_level_active(oc: httpx.Client, n: int) -> bool:
         if st != required:
             continue
         sid = level_catalog(lead)[n]["stage_id"]
-        oc.post(f"{STAFF}/v1/admin/stages/{sid}/control",
-                json={"action": action, "reason": "rehearsal level active"})
+        oc.post(f"{STAFF}/v1/admin/stages/{sid}/control", json={"action": action, "reason": "rehearsal level active"})
     return level_catalog(lead).get(n, {}).get("status") == "active"
 
 
@@ -527,8 +623,11 @@ def participant_flow(oc: httpx.Client, event_id: str) -> dict:
     # repo lock (both teams) - tolerate an already-locked choice on a dirty DB
     for email, idem in ((TEAM1[0], "reh-lock-t1"), (TEAM2[0], "reh-lock-t2")):
         pc = participant(email)
-        r = pc.post(f"{BASE}/v1/team/repo-lock", json={"option": "A", "confirm": True},
-                    headers={"Idempotency-Key": f"{idem}-{RUN_ID}"})
+        r = pc.post(
+            f"{BASE}/v1/team/repo-lock",
+            json={"option": "A", "confirm": True},
+            headers={"Idempotency-Key": f"{idem}-{RUN_ID}"},
+        )
         ok = r.status_code == 200 or (r.status_code == 409 and "REPO_ALREADY_LOCKED" in r.text)
         check(f"repo lock ({email})", ok, f"[{r.status_code}] {r.text[:120]}")
     check("L1 gate open after lock", lead.get(f"{BASE}/v1/levels/1/gate").json().get("allowed") is True)
@@ -538,8 +637,11 @@ def participant_flow(oc: httpx.Client, event_id: str) -> dict:
     for email in TEAM1 + [e for e in TEAM2 if e != VICTIM]:
         pc = participant(email)
         pc.get(f"{BASE}/v1/levels/1/workspace")
-        r = pc.post(f"{BASE}/v1/levels/1/submit", json={"flags": [], "confirm_empty": True},
-                    headers={"Idempotency-Key": f"reh-l1-{email}-{RUN_ID}"})
+        r = pc.post(
+            f"{BASE}/v1/levels/1/submit",
+            json={"flags": [], "confirm_empty": True},
+            headers={"Idempotency-Key": f"reh-l1-{email}-{RUN_ID}"},
+        )
         ok = r.status_code == 202 or (r.status_code == 409 and "LEVEL_ALREADY_SUBMITTED" in r.text)
         check(f"L1 submit ({email})", ok, f"[{r.status_code}] {r.text[:120]}")
     # victim enters L1 and stays (no submit)
@@ -552,6 +654,7 @@ def participant_flow(oc: httpx.Client, event_id: str) -> dict:
 # --------------------------------------------------------------------------- #
 # Phase E: real wall-clock auto-submit at the L1 deadline
 # --------------------------------------------------------------------------- #
+
 
 def wait_for_auto_submit(oc: httpx.Client, event_id: str, window_s: int) -> None:
     hr(f"E. real wall-clock auto-submit (waiting up to {window_s}s for the L1 deadline)")
@@ -567,7 +670,9 @@ def wait_for_auto_submit(oc: httpx.Client, event_id: str, window_s: int) -> None
         time.sleep(5)
     if not verified:
         check("auto-submit fired at real deadline", False, f"victim L1 status still '{last}'")
-        finding("auto-submit did not fire within the window; check worker leader + flag_auto_submit_enabled + L1 ends_at")
+        finding(
+            "auto-submit did not fire within the window; check worker leader + flag_auto_submit_enabled + L1 ends_at"
+        )
 
 
 def _victim_id(oc: httpx.Client, event_id: str) -> str:
@@ -604,6 +709,7 @@ def _victim_l1_status(oc: httpx.Client, event_id: str) -> str:
 # Phase F: finish L1 release + L2/L3/L4 + evaluation pipeline + publication
 # --------------------------------------------------------------------------- #
 
+
 def drain(oc: httpx.Client, event_id: str, label: str, timeout_s: float = 120.0) -> None:
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
@@ -625,10 +731,13 @@ def clear_reviews(oc: httpx.Client) -> None:
             iid = it.get("review_item_id") or it.get("id")
             if rc.post(f"{STAFF}/v1/review/items/{iid}/claim").status_code != 200:
                 continue
-            rc.post(f"{STAFF}/v1/review/items/{iid}/decision",
-                    json={"decision": "accept_full",
-                          "rubric": {"functionality": 1, "root_cause": 1, "code_quality": 1,
-                                     "testing": 1, "evidence": 1}})
+            rc.post(
+                f"{STAFF}/v1/review/items/{iid}/decision",
+                json={
+                    "decision": "accept_full",
+                    "rubric": {"functionality": 1, "root_cause": 1, "code_quality": 1, "testing": 1, "evidence": 1},
+                },
+            )
         drain(oc, "", "review clear")
 
 
@@ -638,8 +747,7 @@ def release_stage(oc: httpx.Client, event_id: str, sid: str, label: str) -> None
         drain(oc, event_id, f"{label} pre {attempt}")
         clear_reviews(oc)
         step_up(oc)
-        r = oc.post(f"{STAFF}/v1/admin/stages/{sid}/release",
-                    json={"action": "release", "reason": "rehearsal release"})
+        r = oc.post(f"{STAFF}/v1/admin/stages/{sid}/release", json={"action": "release", "reason": "rehearsal release"})
         if r.status_code == 200:
             check(f"{label} released", True)
             drain(oc, event_id, f"{label} publication")
@@ -676,18 +784,17 @@ def evaluation_pipeline(oc: httpx.Client, event_id: str) -> None:
             pc = participant(email)
             pc.get(f"{BASE}/v1/levels/{n}/workspace")  # unlock before upload
             if n <= 2:
-                _submit_level(pc, n, {"flags": [], "confirm_empty": True},
-                              f"reh-l{n}-{email}", f"L{n} submit ({email})")
+                _submit_level(
+                    pc, n, {"flags": [], "confirm_empty": True}, f"reh-l{n}-{email}", f"L{n} submit ({email})"
+                )
             else:
                 patch = b"--- a/app.js\n+++ b/app.js\n@@ -1 +1 @@\n-old\n+new\n"
-                up = pc.post(f"{BASE}/v1/uploads", params={"level": n},
-                             files={"file": (f"fix-{email}.patch", patch)})
+                up = pc.post(f"{BASE}/v1/uploads", params={"level": n}, files={"file": (f"fix-{email}.patch", patch)})
                 if up.status_code != 200:
                     check(f"L{n} artifact staged ({email})", False, up.text[:120])
                     continue
                 aid = up.json().get("artifact_id")
-                _submit_level(pc, n, {"artifact_id": aid, "flags": []},
-                              f"reh-l{n}-{email}", f"L{n} submit ({email})")
+                _submit_level(pc, n, {"artifact_id": aid, "flags": []}, f"reh-l{n}-{email}", f"L{n} submit ({email})")
         drain(oc, event_id, f"L{n} submits")
         sid = _level_stage_id(oc, event_id, n)
         oc.post(f"{STAFF}/v1/admin/stages/{sid}/control", json={"action": "end", "reason": f"rehearsal end L{n}"})
@@ -699,11 +806,17 @@ def evaluation_pipeline(oc: httpx.Client, event_id: str) -> None:
     for n in (1, 2, 3, 4):
         sid = _level_stage_id(oc, event_id, n)
         r = lead.get(f"{BASE}/v1/results/{sid}")
-        check(f"L{n} results published", r.status_code == 200 and r.json().get("released") is True,
-              f"[{r.status_code}] {r.text[:120]}")
+        check(
+            f"L{n} results published",
+            r.status_code == 200 and r.json().get("released") is True,
+            f"[{r.status_code}] {r.text[:120]}",
+        )
     score = lead.get(f"{BASE}/v1/team/score").json()
-    check("team score has released components", bool(score.get("levels") or score.get("released_total") is not None),
-          str(score)[:160])
+    check(
+        "team score has released components",
+        bool(score.get("levels") or score.get("released_total") is not None),
+        str(score)[:160],
+    )
 
 
 def drain_auto(oc: httpx.Client, event_id: str) -> None:
@@ -728,31 +841,45 @@ def drain_auto(oc: httpx.Client, event_id: str) -> None:
 # Phase G: isolated execution plane
 # --------------------------------------------------------------------------- #
 
+
 def execution_plane(oc: httpx.Client, event_id: str) -> None:
     hr("G. isolated execution plane (remote code capability)")
     # try to enable the runtime flag; the env ceiling (execution_enabled=False)
     # locks it -> 422 FEATURE_FLAG_INVALID is the correct fail-closed result.
-    ok, code, body = req(oc, "POST", "/v1/admin/ops/flags/flag_execution_enabled",
-                         body={"enabled": True, "reason": "rehearsal: enable execution"},
-                         expect=422, label="Execution: flag_execution_enabled is locked (fail-closed)")
+    ok, _code, _body = req(
+        oc,
+        "POST",
+        "/v1/admin/ops/flags/flag_execution_enabled",
+        body={"enabled": True, "reason": "rehearsal: enable execution"},
+        expect=422,
+        label="Execution: flag_execution_enabled is locked (fail-closed)",
+    )
     if ok:
-        finding("execution plane cannot be enabled at runtime: env ceiling execution_enabled=False "
-                "locks the flag (422). 'Run code on remote server' is unavailable in this deployment.")
+        finding(
+            "execution plane cannot be enabled at runtime: env ceiling execution_enabled=False "
+            "locks the flag (422). 'Run code on remote server' is unavailable in this deployment."
+        )
     # participant surface must report EXECUTION_DISABLED (503/403/409/422 all fail-closed)
     pc = participant(TEAM1[0])
     r = pc.post(f"{BASE}/v1/execution/sessions", json={"workspace_id": str(uuid.uuid4()), "level_no": 1})
-    check("participant execution surface is fail-closed (disabled)",
-          r.status_code in (503, 403, 404, 409, 422), f"[{r.status_code}] {r.text[:120]}")
+    check(
+        "participant execution surface is fail-closed (disabled)",
+        r.status_code in (503, 403, 404, 409, 422),
+        f"[{r.status_code}] {r.text[:120]}",
+    )
     # organizer health view still reachable
     req(oc, "GET", "/v1/admin/execution/health", label="Execution: health view reachable")
     # dev-double note
-    finding("no isolated Podman runner is present in this environment; the only executor available "
-            "is the dev subprocess double, itself gated by execution_enabled + allow_insecure_local_runner.")
+    finding(
+        "no isolated Podman runner is present in this environment; the only executor available "
+        "is the dev subprocess double, itself gated by execution_enabled + allow_insecure_local_runner."
+    )
 
 
 # --------------------------------------------------------------------------- #
 # Phase H: frontend <-> backend proxy contract
 # --------------------------------------------------------------------------- #
+
 
 def frontend_contract() -> None:
     hr("H. frontend <-> backend proxy contract")
@@ -770,14 +897,23 @@ def frontend_contract() -> None:
 # main
 # --------------------------------------------------------------------------- #
 
+
 def main() -> int:
     global c
     ap = argparse.ArgumentParser()
-    ap.add_argument("--reset", action="store_true", help="seed.py --reset first (fresh DB; may fail on a long-lived DB)")
+    ap.add_argument(
+        "--reset", action="store_true", help="seed.py --reset first (fresh DB; may fail on a long-lived DB)"
+    )
     ap.add_argument("--seed", action="store_true", help="attempt seed.py --reset (non-idempotent on long-lived DB)")
-    ap.add_argument("--event-duration", type=int, default=8, help="event duration in minutes (default 8 = 4 rounds x 2 min)")
-    ap.add_argument("--auto-submit-window", type=int, default=120,
-                    help="real seconds until the L1 deadline auto-submit fires (default 120 = 2 min/round; use 900 for a full 15-min event)")
+    ap.add_argument(
+        "--event-duration", type=int, default=8, help="event duration in minutes (default 8 = 4 rounds x 2 min)"
+    )
+    ap.add_argument(
+        "--auto-submit-window",
+        type=int,
+        default=120,
+        help="real seconds until the L1 deadline auto-submit fires (default 120 = 2 min/round; use 900 for a full 15-min event)",
+    )
     ap.add_argument("--skip-execution", action="store_true")
     args = ap.parse_args()
 
