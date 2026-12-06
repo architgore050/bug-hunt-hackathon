@@ -11,14 +11,22 @@
     "BROWSER": "/bin/true",
     "GEMINI_TELEMETRY_ENABLED": "false"
   },
-  "forwardPorts": [4173, 8081, 1455],
+  "forwardPorts": [4172, 4173, 4174, 4175, 1455],
   "portsAttributes": {
-    "4173": {
-      "label": "Marina (Option A) - http://localhost:4173",
+    "4172": {
+      "label": "Marina (Option A) Node app, UI + API - http://localhost:4172",
       "onAutoForward": "notify"
     },
-    "8081": {
-      "label": "Marina (Option B) - http://localhost:8081",
+    "4173": {
+      "label": "Marina (Option A) split frontend server - http://localhost:4173",
+      "onAutoForward": "notify"
+    },
+    "4174": {
+      "label": "Marina (Option B) FastAPI app, UI + API - http://localhost:4174",
+      "onAutoForward": "notify"
+    },
+    "4175": {
+      "label": "Marina (Option B) nginx front - http://localhost:4175",
       "onAutoForward": "notify"
     },
     "1455": {
