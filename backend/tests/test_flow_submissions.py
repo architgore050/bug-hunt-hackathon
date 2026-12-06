@@ -30,12 +30,12 @@ def test_stage_ceilings_match_the_spec_constants(client):
     pc = flow_client(client, TEAM1[0])
     levels = pc.get("/v1/levels").json()["levels"]
     assert gt_level_points(1) == 200
-    assert gt_level_points(2) == 425
+    assert gt_level_points(2) == 550
     assert gt_level_points(3) == 315
     assert gt_level_points(4) == 315
     assert {level["level_no"]: level["max_points"] for level in levels} == {
         1: 200,
-        2: 425,
+        2: 550,
         3: 315,
         4: 315,
     }

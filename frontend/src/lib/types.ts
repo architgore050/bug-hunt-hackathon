@@ -211,8 +211,10 @@ export interface LeaderboardRow {
   team_id: string
   team_name: string
   score: number
-  invalid_reports: number
-  last_accepted_at: string | null
+  // Present on published snapshots; omitted from live standings, which expose
+  // rank, team and total only.
+  invalid_reports?: number
+  last_accepted_at?: string | null
 }
 
 export interface LeaderboardSnapshot {
@@ -226,6 +228,8 @@ export interface LeaderboardResponse {
   visible: boolean
   message?: string
   version?: number
+  /** Standings computed live from the score ledger (always-visible events). */
+  live?: boolean
   snapshot?: LeaderboardSnapshot | null
   generated_at?: string
 }
