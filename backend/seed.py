@@ -367,7 +367,7 @@ GT_FLAGS = [_load_flag1()]
 SIDEQUEST_FLAGS = _load_sidequest_flags()
 
 # Repair set R (expansion spec 6.1): the tickets Level 3 and Level 4 score.
-# Both options plant the same 22 units under the same ticket ids, so one
+# Both options plant the same 25 units under the same ticket ids, so one
 # repair set serves both challenge versions.
 REPAIR_SET_TICKETS = (
     "P1-01",
@@ -406,7 +406,7 @@ def _repair_ticket_points() -> dict[str, int]:
 def _level_max_points(level_no: int) -> int:
     """Stage ceiling for the shared level stages.
 
-    Both options carry the same award-unit catalog (22 units, identical
+    Both options carry the same award-unit catalog (25 units, identical
     points, levels and repair tickets), so one ceiling serves both; the seed
     asserts that rather than assuming it (AUD-006 / DEC-2)."""
     option_b = _catalog_level_points(GT_BUGS_B, level_no)
@@ -449,7 +449,7 @@ LEVEL_EXPLAIN_MD = {
         "of why the line causes the failure."
     ),
     2: (
-        "Ten defects each span two or three files. Error messages and logs are your trail. File one "
+        "Thirteen defects each span two or three files. Error messages and logs are your trail. File one "
         "report per defect with the locations in the order you followed them. Naming only the "
         "visible failure is not enough."
     ),

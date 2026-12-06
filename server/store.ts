@@ -137,7 +137,7 @@ const LEVEL_NAMES: Record<number, string> = {
 
 const LEVEL_EXPLAIN_MD: Record<number, string> = {
   1: 'The app ships with twelve failing checks and twelve matching hints. Run the checks (npm run tc:l1), reproduce each failure, find the single line responsible, and file one report per failure. A report needs a file, a line range, a category, and an explanation of why the line causes the failure.',
-  2: 'Ten defects each span two or three files. Error messages and logs are your trail. File one report per defect with the locations in the order you followed them. Naming only the visible failure is not enough.',
+  2: 'Thirteen defects each span two or three files. Error messages and logs are your trail. File one report per defect with the locations in the order you followed them. Naming only the visible failure is not enough.',
   3: 'Fix the ten repair tickets in your editable workspace. The workspace brief (repair set) is delivered when your team enters the Level 3 workspace. No coding agent is provided or permitted; verify every change against the documented behaviour before you submit. The side quest pack is optional, is not part of this repository, and awards capped bonus points through the flag-code endpoint.',
   4: 'Your Level 3 repairs are frozen. Add a regression test for each repaired ticket under test/regression/ and update the documentation so the repository tells the truth. A test that does not fail on the original defect does not count.',
 }
