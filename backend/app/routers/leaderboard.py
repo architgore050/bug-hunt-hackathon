@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import text
 
+from .. import copy_paste
 from ..db import app_session
 from ..deps import Principal, get_principal, require_role, require_staff
 from ..errors import ApiError
@@ -161,6 +162,12 @@ def my_results(stage_id: str, p: Principal = Depends(get_principal)):
         if not released:
             return {"released": False, "message": "Results are not released yet."}
 
+        # Per-level copy/paste opt-in is server-owned; expose the runtime
+        # penalty percent so the lower award points in the ledger are
+        # explained instead of looking like an unexplained deduction.
+        copy_paste_penalty_percent = (
+            copy_paste.penalty_percent(s) if copy_paste.is_opted_in(s, stage_id=stage_id, team_id=str(team[0])) else 0.0
+        )
         rows = (
             s.execute(
                 text(
@@ -232,6 +239,7 @@ def my_results(stage_id: str, p: Principal = Depends(get_principal)):
         "by_component": {k: round(v, 2) for k, v in by_component.items()},
         "penalties": round(penalties, 2),
         "bonuses": round(bonuses, 2),
+        "copy_paste_penalty_percent": round(copy_paste_penalty_percent, 2),
         "rank": int(rank),
         "entries": items,
     }

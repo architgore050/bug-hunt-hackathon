@@ -1,33 +1,61 @@
-// Level-aware clipboard and text-drop policy (v3.6 spec section 10.1.1).
+// Per-level copy/paste policy with explicit opt-in (Fall Back product rule).
 //
-// Rules encoded here (all derived from SERVER-owned level state, never from
-// client-local state):
-//   - Level 3 permits normal copy/cut/paste and text drop.
-//   - Levels 1 and 2 are read-only AND still suppress standard clipboard
-//     interactions; line selection remains available for bug reports.
-//   - Level 4 remains editable but suppresses copy/cut/paste and text drop;
-//     it does not gain Level 3's clipboard permission when initialized from
-//     the frozen Level 3 tree.
-//   - The policy is re-checked on level/lease changes; a stale client cannot
-//     enable clipboard by changing local state (recheckClipboardPolicy always
-//     recomputes from the server level, and can only keep or tighten).
-//   - This is a deterrent, not a security boundary; the participant-facing
-//     disclosure (CLIPBOARD_DISCLOSURE) says so honestly.
+// There is NO platform-provided coding agent. Copy and paste are blocked by
+// default in every level. On an attempted copy or paste the participant is
+// shown a modal with exactly two choices:
+//   * accept the penalty -> copy/paste is enabled for THIS level only, and
+//     the penalty percent is applied to that level's score; or
+//   * decline -> keep working with copy/paste blocked.
+// The opt-in never carries over: the next level starts blocked again.
+//
+// SERVER OWNS ALL TRUTH. The policy is resolved from server-owned state only:
+//   - `level` (server workspace level, never a route parameter);
+//   - `copyPasteOptedIn` (server-recorded per-(stage, team) accepted opt-in
+//     for THIS level; the client cannot widen it);
+//   - `copyPastePenaltyPercent` (server-owned runtime penalty, single source
+//     of truth app.copy_paste_settings; NOT hardcoded on the client; null
+//     until the server payload arrives, so no penalty is ever invented).
+//
+// Before the server payload exists, restrictiveClipboardPolicy() applies:
+// everything blocked, read-only, no opt-in, unknown penalty. A stale client
+// cannot enable copy/paste by changing local state; recheckClipboardPolicy
+// always recomputes from server state.
+//
+// This remains a deterrent, not a security boundary; the participant-facing
+// disclosure (CLIPBOARD_DISCLOSURE) says so honestly. Scoring applies the
+// penalty server-side for a recorded opt-in regardless of local behavior.
 
 export type WorkspaceLevel = 1 | 2 | 3 | 4
 
-/** The four interactions the policy governs. */
+/** Interactions the policy tracks (copy/paste opt-in governs copy + paste). */
 export type ClipboardAction = 'copy' | 'cut' | 'paste' | 'drop'
+
+/** Server-owned copy/paste state accompanying a workspace/level payload. */
+export interface ClipboardServerState {
+  /** Server-recorded accepted opt-in for THIS level only. */
+  copyPasteOptedIn?: boolean
+  /** Runtime penalty percent (0-100), server-owned; null = not known yet. */
+  copyPastePenaltyPercent?: number | null
+  /** Server read-only flag; defaults derive from level when absent. */
+  readOnly?: boolean
+}
 
 export interface ClipboardPolicy {
   /** Server-owned level the policy was resolved from. */
   level: WorkspaceLevel
   /** True for read-only editor levels (1 and 2). */
   readOnly: boolean
+  /** Server-recorded copy/paste opt-in for THIS level. */
+  copyPasteOptedIn: boolean
+  /** Runtime penalty percent applied to this level's points when opted in. */
+  copyPastePenaltyPercent: number | null
+  /** Copy allowed only when opted in. */
   copy: boolean
+  /** Cut always blocked (copy/paste opt-in only); read-only levels blocked. */
   cut: boolean
+  /** Paste allowed only when opted in (and not read-only). */
   paste: boolean
-  /** Text drop / drag-insertion of external text. */
+  /** Text drop / drag-insertion of external text; always blocked. */
   drop: boolean
   /** Suppress the in-editor context menu (its items are clipboard actions). */
   suppressContextMenu: boolean
@@ -41,14 +69,17 @@ export interface LeaseSnapshot {
   expires_at?: string | null
 }
 
-/** DOM + keyboard events intercepted in blocked levels (section 10.1.1). */
+/** DOM + keyboard events intercepted when a clipboard action is blocked. */
 export const CLIPBOARD_DOM_EVENTS = ['copy', 'cut', 'paste', 'drop', 'dragenter', 'dragover'] as const
 
 /** The container context menu is suppressed separately (its items are clipboard actions). */
 export const CONTEXT_MENU_EVENT = 'contextmenu' as const
 
-/** Keymap bindings suppressed in blocked levels (Mod = Ctrl/Cmd per CodeMirror). */
+/** Keymap bindings suppressed when the matching clipboard action is blocked (Mod = Ctrl/Cmd). */
 export const CLIPBOARD_KEYMAP_BINDINGS = ['Mod-c', 'Mod-x', 'Mod-v'] as const
+
+/** Actions whose attempt opens the copy/paste opt-in modal. */
+export const CLIPBOARD_OPT_IN_TRIGGERS: ClipboardAction[] = ['copy', 'paste']
 
 /** Honest deterrent disclosure shown with the policy UI. */
 export const CLIPBOARD_DISCLOSURE =
@@ -56,20 +87,47 @@ export const CLIPBOARD_DISCLOSURE =
   'OS clipboard shortcuts, screenshots, OCR, browser developer tools, assistive ' +
   'technology, another device, and manual retyping remain possible.'
 
+/** Honest per-level opt-in disclosure; penalty percent is server-owned. */
+export function copyPasteOptInDisclosure(policy: ClipboardPolicy): string {
+  const penalty =
+    policy.copyPastePenaltyPercent === null
+      ? 'the penalty shown by the server'
+      : `${formatPercent(policy.copyPastePenaltyPercent)} of this level's points`
+  return (
+    'Copy/paste is blocked by default on every level. You can enable it for this level only, ' +
+    `at a penalty of ${penalty}, which is subtracted from this level's score and shown in your breakdown. ` +
+    'Declining keeps you working with copy/paste blocked. The next level starts blocked again. ' +
+    'There is no platform-provided coding agent.'
+  )
+}
+
+/** Format a server penalty percent without inventing precision. */
+export function formatPercent(value: number): string {
+  const rounded = Math.round(value * 100) / 100
+  return `${rounded}%`
+}
+
 export function isWorkspaceLevel(value: number): value is WorkspaceLevel {
   return value === 1 || value === 2 || value === 3 || value === 4
 }
 
+function clampPercent(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  return Math.max(0, Math.min(100, value))
+}
+
 /**
- * The MOST restrictive policy, used until the server-owned level arrives
- * (the route level is client-controlled and must never widen the policy).
- * Everything is blocked and the editor is read-only; the first server
- * workspace response replaces it with resolveClipboardPolicy(server level).
+ * The MOST restrictive policy, used until the server-owned level + copy/paste
+ * state arrives (a route level is client-controlled and must never widen the
+ * policy). Everything is blocked, the editor is read-only, no opt-in is
+ * assumed and the penalty is UNKNOWN (null) rather than hardcoded.
  */
 export function restrictiveClipboardPolicy(): ClipboardPolicy {
   return {
     level: 1,
     readOnly: true,
+    copyPasteOptedIn: false,
+    copyPastePenaltyPercent: null,
     copy: false,
     cut: false,
     paste: false,
@@ -79,33 +137,30 @@ export function restrictiveClipboardPolicy(): ClipboardPolicy {
 }
 
 /**
- * Resolve the policy from server-owned level state. This is the ONLY policy
+ * Resolve the policy from server-owned state. This is the ONLY policy
  * producer; callers must not branch on client state before calling it, and
  * callers that render before the server payload exists must hold
  * restrictiveClipboardPolicy() instead of resolving from a route parameter.
+ *
+ * copy/paste (and paste's insertion) are allowed ONLY when the server says
+ * this team accepted the opt-in for THIS level; cut/drop stay blocked; the
+ * penalty percent is server-owned and never hardcoded.
  */
-export function resolveClipboardPolicy(serverLevel: number): ClipboardPolicy {
-  if (serverLevel === 3) {
-    return {
-      level: 3,
-      readOnly: false,
-      copy: true,
-      cut: true,
-      paste: true,
-      drop: true,
-      suppressContextMenu: false,
-    }
-  }
-  // Levels 1/2: read-only editor, clipboard still suppressed, selection kept.
-  // Level 4: editable, clipboard suppressed exactly like 1/2.
+export function resolveClipboardPolicy(serverLevel: number, serverState: ClipboardServerState = {}): ClipboardPolicy {
+  const level: WorkspaceLevel = isWorkspaceLevel(serverLevel) ? serverLevel : 1
+  const readOnly = serverState.readOnly ?? (level === 1 || level === 2)
+  const copyPasteOptedIn = serverState.copyPasteOptedIn === true
+  const allow = copyPasteOptedIn
   return {
-    level: isWorkspaceLevel(serverLevel) ? serverLevel : 1,
-    readOnly: serverLevel !== 4,
-    copy: false,
+    level,
+    readOnly,
+    copyPasteOptedIn,
+    copyPastePenaltyPercent: clampPercent(serverState.copyPastePenaltyPercent ?? null),
+    copy: allow,
     cut: false,
-    paste: false,
+    paste: allow && !readOnly,
     drop: false,
-    suppressContextMenu: true,
+    suppressContextMenu: !allow,
   }
 }
 
@@ -121,28 +176,44 @@ export function policyDecision(policy: ClipboardPolicy, action: ClipboardAction)
 
 /**
  * Re-check triggered on level/lease changes. The outcome derives ONLY from
- * the server level; a client that mutates its local level state can never
- * widen the policy. Returns the recomputed policy plus whether it changed.
+ * server state; a client that mutates its local level cannot widen the
+ * policy. Returns the recomputed policy plus whether it changed.
  */
 export function recheckClipboardPolicy(
   current: ClipboardPolicy,
   serverLevel: number,
+  serverState: ClipboardServerState = {},
 ): { policy: ClipboardPolicy; changed: boolean } {
-  const next = resolveClipboardPolicy(serverLevel)
-  return { policy: next, changed: next.level !== current.level }
+  const next = resolveClipboardPolicy(serverLevel, serverState)
+  const changed =
+    next.level !== current.level ||
+    next.copyPasteOptedIn !== current.copyPasteOptedIn ||
+    next.copyPastePenaltyPercent !== current.copyPastePenaltyPercent ||
+    next.readOnly !== current.readOnly
+  return { policy: next, changed }
+}
+
+/** Whether an attempted interaction should open the copy/paste opt-in modal. */
+export function shouldOpenOptInModal(policy: ClipboardPolicy, action: ClipboardAction): boolean {
+  if (!CLIPBOARD_OPT_IN_TRIGGERS.includes(action)) return false
+  if (policy[action]) return false // already allowed (server-recorded opt-in)
+  // Paste cannot insert on a read-only level; don't offer a paste opt-in there.
+  if (action === 'paste' && policy.readOnly) return false
+  return true
 }
 
 /**
- * The DOM events a container must attach for this policy: the section 10.1.1
- * clipboard/drop classes in blocked levels, plus the context menu whenever the
- * policy suppresses it (non-CodeMirror surfaces have no CodeMirror extension
- * to do it for them). Level 3 with a non-suppressed menu attaches nothing.
+ * The DOM events a container must attach: only blocked interactions are
+ * intercepted; allowed copy/paste are left to the browser. Context menu is
+ * suppressed while any clipboard action is blocked.
  */
 export function policyDomEvents(policy: ClipboardPolicy): string[] {
-  const events: string[] = policy.level === 3 ? [] : [...CLIPBOARD_DOM_EVENTS]
-  if (policy.suppressContextMenu && !events.includes(CONTEXT_MENU_EVENT)) {
-    events.push(CONTEXT_MENU_EVENT)
-  }
+  const events: string[] = []
+  if (!policy.copy) events.push('copy')
+  if (!policy.cut) events.push('cut')
+  if (!policy.paste) events.push('paste')
+  if (!policy.drop) events.push('drop', 'dragenter', 'dragover')
+  if (policy.suppressContextMenu && !events.includes(CONTEXT_MENU_EVENT)) events.push(CONTEXT_MENU_EVENT)
   return events
 }
 
@@ -185,8 +256,12 @@ export function leaseRecheckOutcome(
 /** Short participant-facing label for a blocked action. */
 export function blockedActionLabel(action: ClipboardAction, policy: ClipboardPolicy): string {
   const decision = policyDecision(policy, action)
+  const penalty =
+    policy.copyPastePenaltyPercent === null
+      ? ''
+      : ` Accepting the per-level opt-in reduces this level's points by ${formatPercent(policy.copyPastePenaltyPercent)}.`
   if (decision === 'blocked-readonly-level') {
-    return `Copy, cut and paste are disabled in read-only level ${policy.level}; line selection stays available for bug reports.`
+    return `Copy, cut and paste are disabled in read-only level ${policy.level}; line selection stays available for bug reports.${penalty}`
   }
-  return `${action.charAt(0).toUpperCase()}${action.slice(1)} is disabled by the level ${policy.level} policy. ${CLIPBOARD_DISCLOSURE}`
+  return `${action.charAt(0).toUpperCase()}${action.slice(1)} is disabled by the level ${policy.level} policy until you accept the per-level copy/paste opt-in.${penalty} ${CLIPBOARD_DISCLOSURE}`
 }

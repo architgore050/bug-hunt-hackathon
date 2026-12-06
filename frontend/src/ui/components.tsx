@@ -286,19 +286,49 @@ export function ConfirmButton({
 
 /**
  * Attach `describe` to the control inside `node`: the element whose id
- * matches `htmlFor`, whether the caller passed the control directly or
- * wrapped it (the select-wrap pattern). The element's own
- * aria-describedby (a longer page-level note) is kept and the new ids are
- * appended; nothing is ever clobbered. Nodes without a matching descendant
+ * matches `htmlFor`, whether the caller passed the control directly, wrapped
+ * it (the select-wrap pattern) or gave it siblings (the input + datalist
+ * pair on Challenges). The element's own aria-describedby (a longer
+ * page-level note) is kept and the new ids are appended, duplicate tokens
+ * collapsed; nothing is ever clobbered. Nodes without a matching descendant
  * come back unchanged.
+ *
+ * Identity contract: the matched control is cloned with the SAME key whether
+ * or not a description is currently attached - React reconciles children by
+ * type + key, so a key that appears and disappears with the description
+ * would remount the control (the focused FlagPanel category select loses
+ * focus the moment its validation error clears). The control's stable id
+ * doubles as the key when the caller gave none, which also keeps a clone
+ * inside a rebuilt children array clear of React's dev-mode "unique key"
+ * warning. With no description to add, the clone is still produced - same
+ * key - and the control's own props pass through untouched.
  */
 function describeControl(node: ReactNode, htmlFor: string, describe: string): ReactNode {
+  // A Field with several JSX children hands us an array (Challenges' input +
+  // datalist pair); isValidElement alone would return it unchanged and the
+  // control would silently lose its describedby linkage, so arrays are mapped
+  // over explicitly.
+  if (Array.isArray(node)) {
+    let changed = false
+    const next = node.map((child) => {
+      const described = describeControl(child, htmlFor, describe)
+      if (described !== child) changed = true
+      return described
+    })
+    return changed ? next : node
+  }
   if (!isValidElement(node)) return node
   const props = node.props as { id?: string; 'aria-describedby'?: string; children?: ReactNode }
   if (props.id === htmlFor) {
-    const existing = typeof props['aria-describedby'] === 'string' ? props['aria-describedby'].trim() : ''
-    const merged = [existing, describe].filter(Boolean).join(' ')
-    return cloneElement(node as ReactElement<Record<string, unknown>>, { 'aria-describedby': merged })
+    const config: Record<string, unknown> = {
+      key: (node as ReactElement<Record<string, unknown>>).key ?? htmlFor,
+    }
+    if (describe) {
+      const existing = typeof props['aria-describedby'] === 'string' ? props['aria-describedby'].trim() : ''
+      const merged = Array.from(new Set(`${existing} ${describe}`.trim().split(/\s+/))).join(' ')
+      config['aria-describedby'] = merged
+    }
+    return cloneElement(node as ReactElement<Record<string, unknown>>, config)
   }
   const children = props.children
   if (children === undefined || children === null || typeof children === 'boolean' || typeof children === 'string' || typeof children === 'number') {
@@ -325,7 +355,10 @@ function describeControl(node: ReactNode, htmlFor: string, describe: string): Re
  * caller matches `htmlFor` to the control's own id) and are tied to the
  * control through aria-describedby, so screen readers announce them with the
  * control instead of as free-floating text, whether the control is the direct
- * child or wrapped (the select-wrap pattern).
+ * child, wrapped (the select-wrap pattern) or beside a sibling element. The
+ * control's element identity is preserved whether or not a hint or error is
+ * showing, so clearing a validation error reconciles the control in place
+ * instead of remounting it (and stealing focus).
  */
 export function Field({
   label,
@@ -348,7 +381,7 @@ export function Field({
       <label className="field-label" htmlFor={htmlFor}>
         {label} {required && <span className="req" aria-hidden="true">*</span>}
       </label>
-      {describedBy ? describeControl(children, htmlFor, describedBy) : children}
+      {describeControl(children, htmlFor, describedBy)}
       {hint && <div className="field-hint" id={`${htmlFor}-hint`}>{hint}</div>}
       {error && <div className="field-error" id={`${htmlFor}-error`} role="alert">{error}</div>}
     </div>

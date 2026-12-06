@@ -344,6 +344,11 @@ audit trail records the freeze and any pre-freeze revision with its reason.
   the resolution note.
 - Manual corrections by the platform admin append reason MANUAL with the
   admin's reason text (admin role only; organizer role cannot).
+- Walk-in Level 1 head start (DEC-6) appends component adjustment, kind
+  adjustment, reason WALKIN_L1_AVERAGE, once per team: the average Level 1
+  points of the other teams minus what the team already holds (never
+  negative). The note records the average, the counted teams and the credit.
+  See `docs/WALKIN_REGISTRATION.md`.
 - Because totals are SUM over the ledger, reversals must offset the original
   amounts; the entry notes make the chain readable in the exported CSV.
 

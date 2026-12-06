@@ -139,7 +139,17 @@ def stage_release_blockers(session: Session, stage_id: str) -> dict[str, int]:
                 "AND pp.event_id = (SELECT event_id FROM app.stages WHERE id = CAST(:s AS uuid)) "
                 "AND pp.level_no = (SELECT ordinal FROM app.stages WHERE id = CAST(:s AS uuid)) "
                 "AND pp.status IN ('locked', 'available', 'in_progress') "
-                "AND ptr.level_no = pp.level_no AND ptr.node IN ('explain', 'exec') "
+                "AND ("
+                "  (ptr.level_no = pp.level_no AND ptr.node IN ('explain', 'exec')) "
+                # Walk-in Level 1 revisit (DEC-6): same arm as
+                # auto_submit._pending_participants.
+                "  OR (pp.level_no = 1 AND ptr.level_no > 1 AND ptr.node <> 'done' "
+                "      AND EXISTS (SELECT 1 FROM app.team_members tm2 JOIN app.teams t2 ON t2.id = tm2.team_id "
+                "                  WHERE tm2.user_id = pp.user_id AND t2.event_id = pp.event_id "
+                "                  AND EXISTS (SELECT 1 FROM app.score_ledger_entries le "
+                "                              WHERE le.team_id = tm2.team_id AND le.event_id = pp.event_id "
+                "                              AND le.reason_code = 'WALKIN_L1_AVERAGE'))) "
+                ") "
                 "AND EXISTS (SELECT 1 FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
                 "            WHERE tm.user_id = pp.user_id AND t.event_id = pp.event_id)"
             ),

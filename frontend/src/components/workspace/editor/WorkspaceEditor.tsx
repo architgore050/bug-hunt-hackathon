@@ -2,11 +2,12 @@
 //
 // Binds the CodeMirror lifecycle component, the autosave engine + durable
 // store, the WSS notification client, the level clipboard policy, the
-// conflict dialog, the sync/deadline status bar and the bounded command
-// panel into one surface. Every UI element reads real state: the policy is
-// resolved from the SERVER-owned level (re-checked on level/lease changes),
-// the sync chips come from the engine snapshot, and the command selector is
-// populated only from the server allowlist.
+// conflict dialog and the sync/deadline status bar into one surface. Every
+// UI element reads real state: the policy is resolved from the SERVER-owned
+// level (re-checked on level/lease changes) and the sync chips come from the
+// engine snapshot. The bounded command runner (CommandPanel) is composed by
+// the page into the bottom "Build and run" panel, not here, so the terminal
+// lives in the one place participants look for it.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
@@ -14,7 +15,9 @@ import { CodeMirrorEditor } from './CodeMirrorEditor'
 import { SyncStatusBar } from './SyncStatusBar'
 import { ConflictDialog } from './ConflictDialog'
 import { ClipboardDisclosure } from './ClipboardDisclosure'
-import { CommandPanel } from './CommandPanel'
+import { ClipboardOptInModal } from './ClipboardOptInModal'
+import { shouldOpenOptInModal } from '../../../lib/workspace-sync/clipboard-policy'
+import type { ClipboardAction } from '../../../lib/workspace-sync/clipboard-policy'
 import { deserializeAdoption } from '../../../lib/workspace-sync/useWorkspaceSync'
 import { useWorkspaceSync } from '../../../lib/workspace-sync/useWorkspaceSync'
 import type { WorkspaceSyncApi } from '../../../lib/workspace-sync/useWorkspaceSync'
@@ -26,7 +29,6 @@ import {
 } from '../../../lib/workspace-sync/clipboard-policy'
 import type { FileMap } from '../../../lib/workspace-sync/autosave'
 import type { LeaseSnapshot } from '../../../lib/workspace-sync/clipboard-policy'
-import type { WorkspaceCommandSpec } from '../../../lib/workspace-api'
 import { getActiveWorkspaceLease } from '../../../lib/workspace-api'
 import { EmptyState, useNowTick } from '../../../ui/components'
 
@@ -46,9 +48,12 @@ export interface WorkspaceEditorProps {
   leaseToken?: string | null
   deadlineMs: number | null
   frozen: boolean
-  allowedCommands: WorkspaceCommandSpec[] | null
-  /** Challenge version the execution allowlist + practice dispatch key to. */
-  challengeVersionId?: string | null
+  /** Server-recorded copy/paste opt-in for THIS level (server-owned). */
+  copyPasteOptedIn?: boolean
+  /** Runtime penalty percent (server-owned single source of truth); null unknown. */
+  copyPastePenaltyPercent?: number | null
+  /** Called after the server confirms a new per-level opt-in (refetch). */
+  onCopyPasteOptedIn?: () => void
   /** Page sink for every doc edit (diff/submit flow keeps working). */
   onDocChange: (path: string, content: string) => void
   /** Mod/Cmd+S and "Save now" hook. */
@@ -73,8 +78,9 @@ export function WorkspaceEditor(props: WorkspaceEditorProps): JSX.Element {
     leaseToken = null,
     deadlineMs,
     frozen,
-    allowedCommands,
-    challengeVersionId = null,
+    copyPasteOptedIn = false,
+    copyPastePenaltyPercent = null,
+    onCopyPasteOptedIn,
     onDocChange,
     onSave,
     onAdoptServerFiles,
@@ -96,11 +102,60 @@ export function WorkspaceEditor(props: WorkspaceEditorProps): JSX.Element {
     window.addEventListener('focus', onFocus)
     return () => window.removeEventListener('focus', onFocus)
   }, [])
+  // Per-level copy/paste opt-in modal (server owns truth; no agent).
+  const [clipboardModal, setClipboardModal] = useState<{ open: boolean; action: string }>({ open: false, action: 'copy' })
+  const [clipboardBusy, setClipboardBusy] = useState(false)
+  // A successful server opt-in for THIS level (reset when the level changes);
+  // server truth is authoritative, this only mirrors the confirmed response.
+  const [localOptedIn, setLocalOptedIn] = useState(false)
+  useEffect(() => {
+    setLocalOptedIn(false)
+    setClipboardModal({ open: false, action: 'copy' })
+  }, [serverLevel])
+
+  const effectiveOptedIn = copyPasteOptedIn || localOptedIn
+  const serverState = useMemo(
+    () => ({ copyPasteOptedIn: effectiveOptedIn, copyPastePenaltyPercent }),
+    [effectiveOptedIn, copyPastePenaltyPercent],
+  )
+
   const policy = useMemo(() => {
-    const resolved = resolveClipboardPolicy(serverLevel)
-    return recheckClipboardPolicy(resolved, serverLevel).policy
+    const resolved = resolveClipboardPolicy(serverLevel, serverState)
+    return recheckClipboardPolicy(resolved, serverLevel, serverState).policy
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serverLevel, recheckKey])
+  }, [serverLevel, recheckKey, serverState])
+
+  const onClipboardAttempt = useCallback(
+    (action: ClipboardAction) => {
+      // Server truth decides: an already-allowed action needs no modal, and
+      // only copy/paste can be enabled by the per-level opt-in.
+      if (!shouldOpenOptInModal(policy, action)) return
+      setClipboardModal({ open: true, action })
+    },
+    [policy],
+  )
+
+  const acceptClipboardOptIn = useCallback(async () => {
+    setClipboardBusy(true)
+    try {
+      // Server owns truth: POST records the per-(stage, team) opt-in for THIS
+      // level only; only on server confirmation do we enable copy/paste.
+      const { acceptCopyPasteOptIn } = await import('../../../lib/api-levels')
+      await acceptCopyPasteOptIn(serverLevel)
+      setLocalOptedIn(true)
+      setClipboardModal({ open: false, action: 'copy' })
+      onCopyPasteOptedIn?.()
+    } catch {
+      // Server refused: stay blocked (fail closed), keep the modal open.
+    } finally {
+      setClipboardBusy(false)
+    }
+  }, [serverLevel, onCopyPasteOptedIn])
+
+  const declineClipboardOptIn = useCallback(() => {
+    // Decline: keep working blocked; nothing is recorded server-side.
+    setClipboardModal({ open: false, action: 'copy' })
+  }, [])
 
   const onAdoptRef = useRef(onAdoptServerFiles)
   onAdoptRef.current = onAdoptServerFiles
@@ -212,6 +267,16 @@ export function WorkspaceEditor(props: WorkspaceEditorProps): JSX.Element {
 
       <ClipboardDisclosure policy={policy} />
 
+      <ClipboardOptInModal
+        open={clipboardModal.open}
+        level={policy.level}
+        action={clipboardModal.action}
+        penaltyPercent={policy.copyPastePenaltyPercent}
+        busy={clipboardBusy}
+        onAccept={() => void acceptClipboardOptIn()}
+        onDecline={declineClipboardOptIn}
+      />
+
       {activePath ? (
       <CodeMirrorEditor
         path={activePath}
@@ -219,6 +284,7 @@ export function WorkspaceEditor(props: WorkspaceEditorProps): JSX.Element {
         policy={policy}
         readOnly={Boolean(sync.snapshot?.conflict) || frozen}
         onSave={onSave}
+        onClipboardAttempt={onClipboardAttempt}
         onDocChange={handleDocChange}
         adoptToken={sync.adoptToken}
         adoptContent={adoptedForPath}
@@ -226,14 +292,6 @@ export function WorkspaceEditor(props: WorkspaceEditorProps): JSX.Element {
     ) : (
       <EmptyState title="No file open" note="Choose a file from the repository tree." />
     )}
-
-    <CommandPanel
-      workspaceId={workspaceId}
-      levelNo={serverLevel}
-      challengeVersionId={challengeVersionId}
-      allowedCommands={allowedCommands}
-      disabled={false}
-    />
     </div>
   )
 }

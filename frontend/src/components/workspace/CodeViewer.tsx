@@ -3,7 +3,7 @@ import type { JSX, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { fmtBytes } from '../../lib/format'
 import { useClipboardPolicyDom } from '../../lib/workspace-sync/useClipboardPolicyDom'
 import { blockedActionLabel, restrictiveClipboardPolicy } from '../../lib/workspace-sync/clipboard-policy'
-import type { ClipboardPolicy } from '../../lib/workspace-sync/clipboard-policy'
+import type { ClipboardAction, ClipboardPolicy } from '../../lib/workspace-sync/clipboard-policy'
 import { Button, Chip, EmptyState } from '../../ui/components'
 import { FileIcon, FolderIcon, MagnifierIcon } from '../../ui/icons'
 import './viewer.css'
@@ -39,8 +39,10 @@ export function CodeViewer(props: {
    * restrictive one (fail closed, like the pre-server workspace state).
    */
   clipboardPolicy?: ClipboardPolicy | null
+  /** Fired on a blocked clipboard interaction (per-level opt-in modal). */
+  onBlocked?: (action: ClipboardAction, event: Event) => void
 }): JSX.Element {
-  const { path, content, lang, selection, onSelectionChange, jumpToLine, clipboardPolicy } = props
+  const { path, content, lang, selection, onSelectionChange, jumpToLine, clipboardPolicy, onBlocked } = props
 
   const rootRef = useRef<HTMLDivElement | null>(null)
 
@@ -169,17 +171,17 @@ export function CodeViewer(props: {
     document.getElementById(`code-L${target}`)?.scrollIntoView({ block: 'center' })
   }
 
-  // v3.6 10.1.1: the application never invokes clipboard APIs on the
-  // participant's behalf, so there is no programmatic copy button here. The
-  // blocked-level policy guards (below) intercept native copy interactions;
-  // at level 3 the participant's own selection copy behaves normally.
+  // The application never invokes clipboard APIs on the participant's
+  // behalf, so there is no programmatic copy button here. Copy/paste are
+  // blocked unless the server records a per-level opt-in; the policy guards
+  // (below) intercept native copy interactions otherwise.
   const policy = clipboardPolicy ?? restrictiveClipboardPolicy()
-  const copyBlocked = policy.level !== 3
+  const copyBlocked = !policy.copy
   const copyBlockedHint = copyBlocked ? blockedActionLabel('copy', policy) : null
 
   // DOM-level policy guards (copy/cut/paste/drop/dragenter/dragover/context
-  // menu) for the whole viewer subtree; nothing attaches at level 3.
-  useClipboardPolicyDom({ policy, container: rootRef })
+  // menu) for the whole viewer subtree; blocked interactions only.
+  useClipboardPolicyDom({ policy, container: rootRef, onBlocked })
 
   const matchCount = matchLines.length
 

@@ -102,6 +102,14 @@ export const RULES_MD = `# Fall Back - Competition Rules
   accepted finding.
 
 ## 4. Conduct and scope
+- Copy/paste is blocked by default in every level. On an attempted copy/paste
+  a dialog offers exactly two choices: accept a penalty that reduces that
+  level's points by an organizer-set percent (a runtime-configurable single
+  source of truth, default 25) and enable copy/paste for THIS level only, or
+  decline and keep working blocked. The next level starts blocked again. The
+  penalty is applied transparently to that level's score. Clipboard controls
+  are a deterrence policy, not a security boundary. There is no
+  platform-provided coding agent.
 - Attack ONLY the provided challenge application on your own machine.
 - Attacking the platform, the venue network, other teams, or any external
   system is prohibited and grounds for disqualification.
@@ -130,7 +138,7 @@ const LEVEL_NAMES: Record<number, string> = {
 const LEVEL_EXPLAIN_MD: Record<number, string> = {
   1: 'The app ships with twelve failing checks and twelve matching hints. Run the checks (npm run tc:l1), reproduce each failure, find the single line responsible, and file one report per failure. A report needs a file, a line range, a category, and an explanation of why the line causes the failure.',
   2: 'Ten defects each span two or three files. Error messages and logs are your trail. File one report per defect with the locations in the order you followed them. Naming only the visible failure is not enough.',
-  3: 'Fix the ten repair tickets in your editable workspace. The workspace brief (repair set, agent rules, prompt template, handoff draft) is delivered when your team enters the Level 3 workspace. Verify every change against the documented behaviour before you submit. The side quest pack is optional, is not part of this repository, and awards capped bonus points through the flag-code endpoint.',
+  3: 'Fix the ten repair tickets in your editable workspace. The workspace brief (repair set) is delivered when your team enters the Level 3 workspace. No coding agent is provided or permitted; verify every change against the documented behaviour before you submit. The side quest pack is optional, is not part of this repository, and awards capped bonus points through the flag-code endpoint.',
   4: 'Your Level 3 repairs are frozen. Add a regression test for each repaired ticket under test/regression/ and update the documentation so the repository tells the truth. A test that does not fail on the original defect does not count.',
 }
 

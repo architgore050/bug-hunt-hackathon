@@ -10,7 +10,7 @@ import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { fetchLevelContent } from '../../lib/api-levels'
 import type { LevelContentResponse } from '../../lib/api-levels'
-import { guardRedirect } from '../../lib/guards'
+import { guardRedirect, revisitLevelNumbers } from '../../lib/guards'
 import { useLevelsQuery, useProgressQuery, useServerNow, useTeamQuery } from '../../lib/event-session'
 import { EventProgressBar } from '../../components/event/ProgressBar'
 import { EventWarnings } from '../../components/event/Warnings'
@@ -42,7 +42,11 @@ export default function LevelExplain() {
   const pointer = progressQ.data?.pointer ?? null
 
   // Guard: submitted, future or locked levels redirect to the current node.
-  const redirect = useMemo(() => guardRedirect(pointer, n, 'explain'), [pointer, n])
+  const revisitLevels = useMemo(() => revisitLevelNumbers(progressQ.data?.levels), [progressQ.data])
+  const redirect = useMemo(
+    () => guardRedirect(pointer, n, 'explain', revisitLevels),
+    [pointer, n, revisitLevels],
+  )
 
   if (!Number.isInteger(n) || n < 1 || n > 4) {
     return <NotFoundish />
@@ -59,6 +63,16 @@ export default function LevelExplain() {
       <EventProgressBar levels={levelsQ.data} progress={progressQ.data} nowMs={nowMs} />
       <div className="console-page stack-lg">
         <EventWarnings levels={levelsQ.data} progress={progressQ.data} nowMs={nowMs} deadlineModal={false} />
+
+        {summary?.revisitable && (
+          <div className="banner banner-tone-info" role="status">
+            <span className="banner-title">Walk-in head start</span>
+            <div className="small">
+              Your team joined during Level 1, so you start at Level 2. Level 1 stays open here until you finish it;
+              submitting it never moves you backwards.
+            </div>
+          </div>
+        )}
 
         <PageHeader
           eyebrow={`Participant console / Level flow / EX-${n}`}

@@ -8,7 +8,7 @@ import { useMemo } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { fetchLevelContent } from '../../lib/api-levels'
-import { guardRedirect } from '../../lib/guards'
+import { guardRedirect, revisitLevelNumbers } from '../../lib/guards'
 import { useProgressQuery, useLevelsQuery, useServerNow } from '../../lib/event-session'
 import { EventProgressBar } from '../../components/event/ProgressBar'
 import { Button, Chip, EmptyState, ErrorBanner, LoadingShell, PageHeader, Panel } from '../../ui/components'
@@ -34,7 +34,11 @@ export default function LevelKnowMore() {
   const pointer = progressQ.data?.pointer ?? null
 
   // Know-more pages belong to the Level 1 lock step; guard like explain.
-  const redirect = useMemo(() => guardRedirect(pointer, n, 'explain'), [pointer, n])
+  const revisitLevels = useMemo(() => revisitLevelNumbers(progressQ.data?.levels), [progressQ.data])
+  const redirect = useMemo(
+    () => guardRedirect(pointer, n, 'explain', revisitLevels),
+    [pointer, n, revisitLevels],
+  )
   const badOption = !optionKey || !OPTION_RE.test(optionKey)
 
   if (badOption) return <Navigate to={`/level/${n}/explain`} replace />
