@@ -11,10 +11,9 @@ import importlib.util
 import pathlib
 
 import pytest
-from sqlalchemy import text
-
 from app.config import settings
 from app.db import app_session, uuid7
+from sqlalchemy import text
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "access_level3.py"

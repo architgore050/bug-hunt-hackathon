@@ -13,9 +13,8 @@ import pathlib
 import sys
 
 import pytest
-from sqlalchemy import text
-
 from app.db import app_session
+from sqlalchemy import text
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "import_teams_from_csv.py"
