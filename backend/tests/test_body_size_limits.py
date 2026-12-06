@@ -83,6 +83,19 @@ def test_boundary_limit_body_reaches_handler():
     assert len(captured["body"]) == settings.max_body_bytes
 
 
+@pytest.mark.parametrize("kind", ["preview", "commit"])
+def test_registration_import_routes_get_the_dedicated_body_cap(kind):
+    """The .xlsx import cap (4 MiB) must be reachable over the wire, not shed
+    by the global 512 KiB transport cap before the handler can check it."""
+    path = f"/v1/admin/events/00000000-0000-0000-0000-000000000000/registration-import/{kind}"
+    size = settings.max_body_bytes + 1
+    messages, captured = _run_middleware([], [b"x" * size], path=path)
+
+    status, _, _ = _response(messages)
+    assert status == 200
+    assert len(captured["body"]) == size
+
+
 def test_declared_oversized_body_is_rejected_without_reading():
     declared = str(settings.max_body_bytes + 1).encode()
     messages, captured = _run_middleware([(b"content-length", declared)], [])

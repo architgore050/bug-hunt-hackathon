@@ -223,6 +223,11 @@ class Settings(BaseSettings):
     # multipart encoding overhead (boundary, part headers) on top so a
     # legitimate max-size file is not rejected before the exact check runs.
     max_admin_file_body_bytes: int = 512 * 1024 + 128 * 1024
+    # Staff bulk registration import (Google Form .xlsx): the endpoint enforces
+    # a 4 MiB workbook limit; the transport cap adds multipart headroom so a
+    # legitimate max-size export is not shed by the global 512 KiB cap before
+    # the handler's exact check runs.
+    max_registration_import_body_bytes: int = 4 * 1024 * 1024 + 128 * 1024
     submission_max_desc_chars: int = 2000
     max_concurrent_requests_per_user: int = 20
     # Per-team member cap enforced on every roster add/reassign. The separate
