@@ -315,12 +315,12 @@ def _load_manifest_bugs(manifest_path: Path | None = None) -> list[dict]:
 
 
 def _level3_workspace_brief() -> str:
-    """The repair set, agent rules, prompt template and handoff draft are
-    Level 3-only material. The repo file routes gate by level number, so they
-    must not ship inside the participant tree and the explain read is
-    intentionally ungated; the builder publishes them as
+    """The repair set is Level 3-only material. The repo file routes gate by
+    level number, so it must not ship inside the participant tree and the
+    explain read is intentionally ungated; the builder publishes it as
     organizer/l3-workspace-brief.md and seed stashes the brief in the Level 3
-    stage config, which only the gate-checked workspace entry returns."""
+    stage config, which only the gate-checked workspace entry returns. No
+    coding agent is provided or permitted."""
     brief = ORGANIZER_DIR / "l3-workspace-brief.md"
     if not brief.exists():
         raise SystemExit(
@@ -455,8 +455,8 @@ LEVEL_EXPLAIN_MD = {
     ),
     3: (
         "Fix the ten repair tickets in your editable workspace. The workspace brief (repair "
-        "set, agent rules, prompt template, handoff draft) is delivered when your team enters "
-        "the Level 3 workspace. Verify every change against the documented behaviour before "
+        "set) is delivered when your team enters the Level 3 workspace. No coding agent is "
+        "provided or permitted; verify every change against the documented behaviour before "
         "you submit. The side quest pack is optional, is not part of this repository, and "
         "awards capped bonus points through the flag-code endpoint."
     ),
@@ -499,6 +499,14 @@ RULES_MD = """# Fall Back - Competition Rules
   accepted finding.
 
 ## 4. Conduct and scope
+- Copy/paste is blocked by default in every level. On an attempted copy/paste
+  a dialog offers exactly two choices: accept a penalty that reduces that
+  level's points by an organizer-set percent (a runtime-configurable single
+  source of truth, default 25) and enable copy/paste for THIS level only, or
+  decline and keep working blocked. The next level starts blocked again. The
+  penalty is applied transparently to that level's score. Clipboard controls
+  are a deterrence policy, not a security boundary. There is no
+  platform-provided coding agent.
 - Attack ONLY the provided challenge application on your own machine.
 - Attacking the platform, the venue network, other teams, or any external
   system is prohibited and grounds for disqualification.
@@ -777,6 +785,14 @@ def main(
                 # The explicit ledger truncation keeps the intent visible even
                 # though the CASCADE above usually already includes it.
                 "TRUNCATE app.score_ledger_entries RESTART IDENTITY CASCADE",
+                # 0037: copy/paste opt-ins are per-level participant state and
+                # the singleton settings row is runtime-mutable, so a reset
+                # restores the seeded default 25 instead of leaking a previous
+                # run's opt-ins or an organizer's test penalty into the next
+                # seed (tests and demos must start from the same state).
+                "TRUNCATE app.copy_paste_optins",
+                "INSERT INTO app.copy_paste_settings (id, penalty_percent) VALUES (TRUE, 25) "
+                "ON CONFLICT (id) DO UPDATE SET penalty_percent = 25, updated_at = now(), updated_by = NULL",
                 # 0036: authored side-quest revisions are append-only for every
                 # runtime role (the row trigger rejects DELETE), so the reset
                 # clears them here under the same replica-role bypass the

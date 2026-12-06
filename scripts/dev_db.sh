@@ -250,6 +250,9 @@ GRANT UPDATE (password_hash) ON TABLE app.users TO app_api;
 REVOKE DELETE ON TABLE app.refresh_tokens FROM app_api;
 REVOKE DELETE ON TABLE app.sessions FROM app_api;
 REVOKE INSERT, UPDATE, DELETE ON TABLE app.feature_flags FROM app_api;
+REVOKE INSERT, UPDATE, DELETE ON TABLE app.copy_paste_settings FROM app_api;
+-- copy/paste opt-ins are append-only; the participant role only appends.
+REVOKE UPDATE, DELETE ON TABLE app.copy_paste_optins FROM app_api;
 REVOKE INSERT, UPDATE, DELETE ON TABLE app.schema_migrations FROM app_api;
 -- Default privileges for app_api stay schema-wide (Postgres cannot scope them
 -- per table), so future migration-created tables still receive the quartet
