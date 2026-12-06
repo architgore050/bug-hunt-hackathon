@@ -27,7 +27,8 @@ network will not let you install dependencies on the day).
   CLI (`codex`, first-run flow "Sign in with ChatGPT") and the open-source
   Gemini CLI (`gemini`, first-run flow "Sign in with Google"). Aider is not
   part of this workspace.
-- The app ready to start on a forwarded port (4173 Option A, 8081 Option B)
+- The app ready to start on a forwarded port (4172 Option A, 4174 Option B;
+  the optional split frontend server and nginx front are 4173 and 4175)
   with its dependencies already installed, so you can reproduce a failure,
   apply a fix with the agent, and verify it, all in the same workspace.
 
@@ -61,8 +62,9 @@ ChatGPT or Google account.
    takes a few minutes while the image installs the app dependencies and both
    CLIs.
 3. When the browser VS Code opens, the post-create step has already installed
-   dependencies and printed the next steps. The forwarded ports 4173 (Option A)
-   and 8081 (Option B) appear in the Ports panel.
+   dependencies and printed the next steps. The forwarded ports 4172 (Option A)
+   and 4174 (Option B), plus 4173/4175 for the optional front ends, appear in
+   the Ports panel.
 
 ## If you are in a local container (organizer-hosted)
 
@@ -161,14 +163,14 @@ Run the app and its checks in the same Codespace:
 - Option A (Node/Express):
 
   ```bash
-  npm start          # http://localhost:4173
+  npm start          # http://localhost:4172
   npm test           # the shipped suite
   ```
 
 - Option B (FastAPI + SQLite):
 
   ```bash
-  .venv/bin/python main.py   # http://localhost:8081
+  .venv/bin/python main.py   # http://localhost:4174
   .venv/bin/pytest           # the shipped suite
   ```
 

@@ -31,7 +31,7 @@ Team membership is set up by the organizers before the event. After you sign in,
 - Arrive early enough to complete registration and technical setup before the briefing. The exact room and start time are announced by the club.
 - Your laptop and charger, student ID, and the browser you will use.
 - Use a current Chromium-based browser or Firefox. The platform is verified at phone through desktop widths in Chromium; Firefox works, other browsers are untested.
-- Node.js 22.5 or newer on your machine: the challenge app runs locally with `npm install` and `npm start` and opens on http://localhost:4173. Nothing you build or fix is uploaded anywhere; only your reports and, at Levels 3 and 4, your fix artifact go to the platform.
+- Node.js 22.5 or newer on your machine: the challenge app runs locally with `npm install` and `npm start` and opens on http://localhost:4172. Nothing you build or fix is uploaded anywhere; only your reports and, at Levels 3 and 4, your fix artifact go to the platform.
 - The venue network serves the platform and blocks outside AI services during the round. Personal hotspots are not allowed for the main task.
 
 ## 2. The dashboard (your status page)

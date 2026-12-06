@@ -108,10 +108,10 @@ class RunArgsIsolationTest(unittest.TestCase):
         runner = load_runner()
         first = runner.build_run_args(1, "img", "640m", "1", 512)
         last = runner.build_run_args(35, "img", "640m", "1", 512)
-        self.assertIn("0.0.0.0:4200:4173", first)
-        self.assertIn("0.0.0.0:8200:8081", first)
-        self.assertIn("0.0.0.0:4234:4173", last)
-        self.assertIn("0.0.0.0:8234:8081", last)
+        self.assertIn("0.0.0.0:4200:4172", first)
+        self.assertIn("0.0.0.0:8200:4174", first)
+        self.assertIn("0.0.0.0:4234:4172", last)
+        self.assertIn("0.0.0.0:8234:4174", last)
         host_ports = []
         for index in range(1, 36):
             args = runner.build_run_args(index, "img", "640m", "1", 512)
@@ -123,8 +123,8 @@ class RunArgsIsolationTest(unittest.TestCase):
         runner = load_runner()
         self.assertNotIn("-p", runner.build_run_args(1, "img", "640m", "1", 512, None, None))
         custom = runner.build_run_args(2, "img", "640m", "1", 512, 5000, 6000, "127.0.0.1")
-        self.assertIn("127.0.0.1:5001:4173", custom)
-        self.assertIn("127.0.0.1:6001:8081", custom)
+        self.assertIn("127.0.0.1:5001:4172", custom)
+        self.assertIn("127.0.0.1:6001:4174", custom)
 
     def test_agent_hosting_is_off_by_default_and_opt_in(self):
         runner = load_runner()
@@ -139,10 +139,10 @@ class RunArgsIsolationTest(unittest.TestCase):
         urls = runner.student_urls(2, 4200, 8200, "10.0.0.5")
         self.assertEqual(urls["app_a"]["student"], "http://10.0.0.5:4201/")
         self.assertEqual(urls["app_a"]["local"], "http://localhost:4201/")
-        self.assertEqual(urls["app_a"]["container_port"], 4173)
+        self.assertEqual(urls["app_a"]["container_port"], 4172)
         self.assertEqual(urls["app_b"]["student"], "http://10.0.0.5:8201/")
         self.assertEqual(urls["app_b"]["local"], "http://localhost:8201/")
-        self.assertEqual(urls["app_b"]["container_port"], 8081)
+        self.assertEqual(urls["app_b"]["container_port"], 4174)
         # no ports -> no URLs
         self.assertEqual(runner.student_urls(2, None, None, "10.0.0.5"), {})
 
@@ -233,8 +233,8 @@ class CliDryRunTest(unittest.TestCase):
             self.assertEqual(result.stdout.count(" run -d "), 2)
             self.assertIn("fallback-agent-01-codex:/home/node/.codex", result.stdout)
             self.assertIn("fallback-agent-02-codex:/home/node/.codex", result.stdout)
-            self.assertIn("-p 0.0.0.0:4200:4173", result.stdout)
-            self.assertIn("-p 0.0.0.0:8200:8081", result.stdout)
+            self.assertIn("-p 0.0.0.0:4200:4172", result.stdout)
+            self.assertIn("-p 0.0.0.0:8200:4174", result.stdout)
             self.assertIn("AGENT_HOSTING_ENABLED=0", result.stdout)
             self.assertIn("http://10.9.8.7:4200/", result.stdout)
             self.assertIn("http://localhost:4200/", result.stdout)

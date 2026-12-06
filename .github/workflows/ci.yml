@@ -191,6 +191,7 @@ jobs:
               tests/test_rules_version_bump.py
               tests/test_staff_readiness.py
               tests/test_registration_import.py
+              tests/test_import_teams_csv.py
           - group: flow-and-workers
             tests: >-
               tests/test_copy_paste_optin.py
@@ -208,6 +209,7 @@ jobs:
               tests/test_artifact_quota_cleanup.py
               tests/test_db4_catalog_integrity.py
               tests/test_db4_multi_event_isolation.py
+              tests/test_access_level3_script.py
           - group: v3.6-execution
             tests: >-
               tests/test_execution_judging.py tests/test_execution_practice.py
