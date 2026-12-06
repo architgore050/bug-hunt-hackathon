@@ -16,6 +16,10 @@ export interface Team {
   event_id: string
   slug: string
   event_status: string
+  /** True while the name came from the registration import and the leader has not confirmed it. */
+  name_provisional: boolean
+  /** Whether the signed-in participant is this team's leader. */
+  is_lead: boolean
 }
 
 export interface Me extends User {
@@ -29,6 +33,8 @@ export interface LoginResponse {
   expires_at: string
   server_time: string
   user: User
+  /** True when this sign-in also claimed the account's first password. */
+  first_password_claimed: boolean
 }
 
 export interface SessionInfo {

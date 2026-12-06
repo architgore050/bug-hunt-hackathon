@@ -22,6 +22,7 @@ import Results from './pages/participant/Results'
 import Leaderboard from './pages/participant/Leaderboard'
 import Account from './pages/participant/Account'
 import Dashboard from './pages/participant/Dashboard'
+import Welcome from './pages/participant/Welcome'
 
 // REM-002 Wave 4 (spec §4.8): the PUBLIC participant artifact. This entry
 // statically imports ONLY participant surfaces: no admin/reviewer page, no
@@ -57,6 +58,18 @@ export default function ParticipantApp() {
       </Route>
 
       <Route path="/login" element={<Login />} />
+
+      {/* First-login guidance: password just set, provisional team name. */}
+      <Route
+        path="/welcome"
+        element={
+          <RequireRole roles={['participant']}>
+            <ConsoleShell area="/app">
+              <Welcome />
+            </ConsoleShell>
+          </RequireRole>
+        }
+      />
 
       {/* Participant four-level experience */}
       <Route

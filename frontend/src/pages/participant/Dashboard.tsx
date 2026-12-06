@@ -48,7 +48,7 @@ import {
 } from '../../ui/icons'
 
 export default function Dashboard() {
-  const { acceptRules } = useAuth()
+  const { user, acceptRules } = useAuth()
   const navigate = useNavigate()
   const nowMs = useServerNow()
   const levelsQ = useLevelsQuery()
@@ -91,6 +91,12 @@ export default function Dashboard() {
           lede="Your team, your position, and the work still ahead. Progression, points, and standings all come from the server."
           chips={teamQ.data ? <Chip tone="info" size="lg">{teamQ.data.team_name}</Chip> : undefined}
         />
+
+        {user?.team?.name_provisional && user.team.is_lead && (
+          <p className="small" role="note">
+            Your team name is still provisional. <Link to="/welcome">Confirm or change it</Link>.
+          </p>
+        )}
 
         {teamQ.data?.repo_option && (
           <p className="small muted" style={{ marginTop: -8 }}>
