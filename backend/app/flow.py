@@ -14,6 +14,7 @@ from datetime import timedelta
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from . import walkin
 from .errors import ApiError
 
 LEVEL_COUNT = 4
@@ -375,6 +376,11 @@ def compute_gate(session: Session, event_id: str, user_id: str, team_id: str | N
             "waiting_on": [],
             "stage_status": stage["status"],
         }
+    # Walk-in head start: a team credited at the desk during Level 1 starts at
+    # Level 2, so the Level 1 completion gate does not apply to it. Level 1
+    # itself stays reachable through the revisit allowance below.
+    if level_no == 2 and walkin.credit_exists(session, event_id, str(team_id)):
+        return {"allowed": True, "reason": "ok", "waiting_on": [], "stage_status": stage["status"]}
     waiting = (
         session.execute(
             text(
@@ -445,6 +451,54 @@ def teammate_view(session: Session, event_id: str, team_id: str) -> list[dict]:
         .all()
     )
     return [dict(r) for r in rows]
+
+
+# --- walk-in Level 1 head start (DEC-6) ---------------------------------------
+#
+# A team credited at the walk-in desk during Level 1 starts its members at
+# Level 2. Level 1 stays reachable until the member finishes it: the pointer is
+# never moved backwards, the earlier level is simply allowed as a revisit and
+# its submit does not advance the pointer.
+
+# Level 1 statuses that still accept work. 'missed' is excluded on purpose:
+# the missed-level recovery flow owns that state.
+LEVEL1_REVISIT_STATUSES = ("locked", "available", "in_progress")
+
+
+def move_walkin_member_to_level2(session: Session, event_id: str, user_id: str) -> bool:
+    """Start a walk-in member at Level 2 without closing Level 1.
+
+    Forward-only: a pointer already at Level 2 or later is left untouched.
+    Level 1 progress becomes 'available' (from 'locked') so the member can
+    still view and submit Level 1 work. Returns whether anything changed.
+    """
+    ptr = get_pointer_for_update(session, event_id, user_id)
+    if ptr is None:
+        return False
+    changed = False
+    if int(ptr["level_no"]) < 2:
+        advance_pointer(session, event_id, user_id, 2, "explain")
+        changed = True
+    if get_level_status(session, event_id, user_id, 1) == "locked":
+        set_level_status(session, event_id, user_id, 1, "available")
+        changed = True
+    return changed
+
+
+def level1_revisit_allowed(session: Session, event_id: str, user_id: str, team_id: str | None, level_no: int) -> bool:
+    """Whether this member may still work on Level 1 while ahead of it.
+
+    Only a walk-in-credited team qualifies, only for Level 1, only while the
+    member is ahead of it, and only until Level 1 reaches a done status.
+    """
+    if int(level_no) != 1 or team_id is None:
+        return False
+    ptr = get_pointer(session, event_id, user_id)
+    if ptr is None or int(ptr["level_no"]) <= 1:
+        return False
+    if get_level_status(session, event_id, user_id, 1) not in LEVEL1_REVISIT_STATUSES:
+        return False
+    return walkin.credit_exists(session, event_id, str(team_id))
 
 
 def is_team_lead(session: Session, team_id: str, user_id: str) -> bool:

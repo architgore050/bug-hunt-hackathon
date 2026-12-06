@@ -111,6 +111,9 @@ def _expired_levels(session) -> list[dict]:
 
 
 def _pending_participants(session, stage_id: str, level_no: int) -> list[str]:
+    # The second arm is the walk-in Level 1 revisit (DEC-6): a member of a
+    # credited team is ahead of Level 1 but may still be working on it, so the
+    # deadline promise (auto-submit the server draft) applies to them too.
     rows = session.execute(
         text(
             "SELECT pp.user_id FROM app.participant_progress pp "
@@ -121,7 +124,19 @@ def _pending_participants(session, stage_id: str, level_no: int) -> list[str]:
             "AND EXISTS (SELECT 1 FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
             "            WHERE tm.user_id = pp.user_id AND t.event_id = pp.event_id) "
             "AND pp.event_id = (SELECT event_id FROM app.stages WHERE id = CAST(:s AS uuid)) "
-            "ORDER BY pp.user_id"
+            "UNION "
+            "SELECT pp.user_id FROM app.participant_progress pp "
+            "JOIN app.participant_pointers ptr ON ptr.user_id = pp.user_id "
+            "AND ptr.event_id = (SELECT event_id FROM app.stages WHERE id = CAST(:s AS uuid)) "
+            "JOIN app.team_members tm ON tm.user_id = pp.user_id "
+            "JOIN app.teams t ON t.id = tm.team_id AND t.event_id = pp.event_id "
+            "WHERE :l = 1 AND pp.level_no = 1 AND pp.status IN ('available', 'in_progress') "
+            "AND ptr.level_no > 1 AND ptr.node <> 'done' "
+            "AND EXISTS (SELECT 1 FROM app.score_ledger_entries le "
+            "            WHERE le.team_id = tm.team_id AND le.event_id = pp.event_id "
+            "            AND le.reason_code = 'WALKIN_L1_AVERAGE') "
+            "AND pp.event_id = (SELECT event_id FROM app.stages WHERE id = CAST(:s AS uuid)) "
+            "ORDER BY 1"
         ),
         {"l": int(level_no), "s": stage_id},
     ).all()
@@ -288,8 +303,19 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
         # signature is event-scoped), never the user id alone — a user's
         # rows in another event must stay invisible to this scan.
         ptr = flow.get_pointer_for_update(s, event_id, user_id)
-        if ptr is None or int(ptr["level_no"]) != level_no or str(ptr["node"]) not in ("explain", "exec"):
+        # Walk-in Level 1 revisit (DEC-6): a member ahead of Level 1 may still
+        # have open Level 1 work, and it is auto-submitted like anyone else's
+        # without moving the pointer backwards.
+        revisit = (
+            level_no == 1
+            and ptr is not None
+            and int(ptr["level_no"]) > 1
+            and flow.level1_revisit_allowed(s, event_id, user_id, str(member["team_id"]), 1)
+        )
+        if ptr is None or (int(ptr["level_no"]) != level_no and not revisit):
             return None  # already advanced elsewhere; idempotent no-op
+        if not revisit and str(ptr["node"]) not in ("explain", "exec"):
+            return None
         st = flow.get_level_status(s, event_id, user_id, level_no)
         if st in flow.DONE_STATUSES:
             return None
@@ -338,9 +364,10 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
                 details={"level": level_no},
                 event_scope=f"event:{event_id}",
             )
-            nxt = flow.next_position(level_no, "exec")
-            assert nxt is not None
-            flow.advance_pointer(s, event_id, user_id, nxt[0], nxt[1])
+            if not revisit:
+                nxt = flow.next_position(level_no, "exec")
+                assert nxt is not None
+                flow.advance_pointer(s, event_id, user_id, nxt[0], nxt[1])
             return "missed"
         submission_id = str(uuid7())
         receipt = security.receipt_code(submission_id, now)
@@ -397,14 +424,15 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
             details={"level": level_no, "receipt": receipt, "note": note[:200]},
             event_scope=f"event:{event_id}",
         )
-        nxt = flow.next_position(level_no, "exec")
-        assert nxt is not None
         flow.set_level_status(
             s, event_id, user_id, level_no, "auto_submitted", submission_id=submission_id, submitted_at=now
         )
-        flow.advance_pointer(s, event_id, user_id, nxt[0], nxt[1])
-        if nxt[1] == "explain" and nxt[0] <= flow.LEVEL_COUNT:
-            flow.set_level_status(s, event_id, user_id, nxt[0], "locked")
+        if not revisit:
+            nxt = flow.next_position(level_no, "exec")
+            assert nxt is not None
+            flow.advance_pointer(s, event_id, user_id, nxt[0], nxt[1])
+            if nxt[1] == "explain" and nxt[0] <= flow.LEVEL_COUNT:
+                flow.set_level_status(s, event_id, user_id, nxt[0], "locked")
         return submission_id
 
 

@@ -34,7 +34,7 @@ from sqlalchemy.exc import IntegrityError
 # disposes the import-time engine, so a frozen `from ..db import app_engine`
 # would read a dead pool in /v1/admin/system/health after boot.
 from .. import db as app_db_module
-from .. import security
+from .. import flow, security, walkin
 from ..audit import audit_verify, audit_write
 from ..config import settings
 from ..db import app_session, db_now, health_probe, uuid7
@@ -1349,6 +1349,30 @@ def register_event_participant(
                 ),
                 {"id": str(uuid7()), "team": body.team_id, "user": user_id},
             )
+            # Walk-in Level 1 head start (DEC-6): a team joining while Level 1
+            # runs is credited the average Level 1 points of the other teams
+            # (append-only ledger adjustment) and its members start at Level 2
+            # while Level 1 stays revisitable. The target team row is locked
+            # above, so the once-per-team marker is race-free; the credit, the
+            # pointer move and the registration commit or roll back together.
+            walkin_start_level = None
+            level1 = walkin.level1_in_progress(s, event_id, db_now(s))
+            if level1 is not None:
+                if int(team_member_count) == 0:
+                    walkin.ensure_team_credit(
+                        s,
+                        tenant_id=str(event["tenant_id"]),
+                        event_id=event_id,
+                        team_id=body.team_id,
+                        stage_id=str(level1["id"]),
+                        actor_id=p.id,
+                        actor_role=p.role,
+                        request_id=request.state.request_id,
+                    )
+                if walkin.credit_exists(s, event_id, body.team_id):
+                    flow.init_participant_flow(s, event_id, user_id)
+                    if flow.move_walkin_member_to_level2(s, event_id, user_id):
+                        walkin_start_level = 2
             audit_write(
                 s,
                 actor_id=p.id,
@@ -1362,6 +1386,7 @@ def register_event_participant(
                     "email": body.email.lower(),
                     "team_id": body.team_id,
                     "password_setup_required": password_setup_required,
+                    **({"walkin_start_level": walkin_start_level} if walkin_start_level else {}),
                 },
             )
         except IntegrityError:
