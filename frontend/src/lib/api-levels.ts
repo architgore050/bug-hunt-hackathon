@@ -59,6 +59,8 @@ export interface LevelSummary {
   gate_allowed: boolean
   gate_reason: string
   participant_status: LevelStatus
+  /** Walk-in head start: Level 1 stays open behind the pointer (server flag). */
+  revisitable: boolean
 }
 
 export interface LevelsResponse {
@@ -174,6 +176,8 @@ export interface ProgressLevel {
   level_no: number
   status: LevelStatus
   gate: GateInfo
+  /** Walk-in head start: Level 1 stays open behind the pointer (server flag). */
+  revisitable: boolean
 }
 
 export interface TeammateProgress {

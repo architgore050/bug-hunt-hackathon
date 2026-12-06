@@ -284,6 +284,9 @@ function LevelListCard({
             const isCurrent = pointer !== null && pointer.level_no === l.level_no && pointer.node !== 'done'
             const done = isDoneStatus(l.participant_status)
             const missed = l.participant_status === 'missed'
+            // Walk-in head start: the team starts at Level 2 but Level 1 stays
+            // open behind the pointer until it is finished (server flag).
+            const revisitable = Boolean(l.revisitable) && !isCurrent && !done
             // The recover gate is enforced server-side; this mirror only
             // decides whether offering the action makes sense. It reuses the
             // row's ends_at_effective, which the backend computes with the
@@ -305,6 +308,14 @@ function LevelListCard({
                     <strong>{l.name}</strong>
                     <StatusChip value={l.participant_status} />
                     {isCurrent && <span className="level-row__now">NOW</span>}
+                    {revisitable && (
+                      <Chip
+                        tone="info"
+                        title="Walk-in head start: your team starts at Level 2 and can still finish this level"
+                      >
+                        walk-in
+                      </Chip>
+                    )}
                   </span>
                   <span className="level-row__meta">
                     {l.gate_reason || (l.max_points !== null ? `Max ${fmtPoints(l.max_points)} points` : '')}
@@ -329,6 +340,11 @@ function LevelListCard({
                   {isCurrent && pointer?.node === 'explain' && (
                     <Button size="sm" onClick={() => navigate(`/level/${l.level_no}/explain`)}>
                       Open
+                    </Button>
+                  )}
+                  {revisitable && (
+                    <Button size="sm" onClick={() => navigate(`/level/${l.level_no}/explain`)}>
+                      Finish level {l.level_no}
                     </Button>
                   )}
                   {done && <Chip tone="ok">done</Chip>}
