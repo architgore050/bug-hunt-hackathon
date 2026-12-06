@@ -33,6 +33,7 @@ from sqlalchemy.exc import IntegrityError
 from . import jobs
 from .db import app_session
 from .db_gt import gt_session
+from .manual_scoring import manual_scoring_active
 from .matching import decide, decide_multi
 from .scoring import DEFAULT_COMPONENT_WEIGHTS, add_ledger_entry, claim_award_unit, compute_award_points
 
@@ -112,6 +113,7 @@ def evaluate_level_submission(payload: dict) -> None:
     # the level is derived from the submission's persisted stage row
     # (kind + ordinal) below, never from the payload.
     submission_id = payload["submission_id"]
+    manual_mode = False
     with app_session() as session:
         # --- tx1: read-only phase. NO locks are taken here (R4-H4): this
         # transaction commits before the claim transaction (tx2) opens, so a
@@ -141,6 +143,10 @@ def evaluate_level_submission(payload: dict) -> None:
             stage_id = str(sub["stage_id"])
             event_id = str(sub["event_id"])
             challenge_version_id = str(sub["challenge_version_id"])
+            # Manual scoring backup (migration 0039): in manual mode the
+            # organizer scores by hand, so no matching or model-assisted
+            # assessment runs and the ground-truth read below is skipped.
+            manual_mode = manual_scoring_active(session, event_id)
             stage_cfg = sub["stage_config"] or {}
             rule_set = {
                 "max_span": stage_cfg.get("max_span", 25),
@@ -174,7 +180,7 @@ def evaluate_level_submission(payload: dict) -> None:
                     f"ordinal {level_no} (AUD-022)"
                 )
 
-    if sub["kind"] == "level_report":
+    if sub["kind"] == "level_report" and not manual_mode:
         # The gt read stays OUTSIDE every app transaction: gt_session is a
         # separate engine/session, and ground-truth reads must never hold app
         # locks (REM-002 trust boundary; a gt read inside the claim
@@ -202,6 +208,37 @@ def evaluate_level_submission(payload: dict) -> None:
             # Publication-marker gate (ADR-021): every score-affecting handler
             # serializes on the stage row. A legacy released stage with a NULL
             # marker stays workable so its release blockers can clear.
+            return
+        if manual_mode:
+            # Manual scoring backup: park the report for a human instead of
+            # matching it. Same lock order as the artifact branch below
+            # (stage FOR SHARE first, then the team row) so the review-item
+            # exists-check + insert stays serialized against a duplicate
+            # delivery of this same job.
+            session.execute(
+                text("SELECT id FROM app.teams WHERE id = CAST(:tid AS uuid) FOR UPDATE"),
+                {"tid": str(sub["team_id"])},
+            )
+            parked = session.execute(
+                text(
+                    "UPDATE app.submissions SET status = 'needs_review', evaluation_state = 'NEEDS_REVIEW' "
+                    "WHERE id = CAST(:sid AS uuid) AND evaluation_state <> 'SCORED' "
+                    "AND status = ANY(CAST(:evaluable AS varchar[])) RETURNING id"
+                ),
+                {"sid": submission_id, "evaluable": ["received", "needs_review", "in_review"]},
+            ).first()
+            existing = session.execute(
+                text("SELECT 1 FROM app.review_items WHERE submission_id = CAST(:sid AS uuid) AND status <> 'decided'"),
+                {"sid": submission_id},
+            ).first()
+            if parked is not None and not existing:
+                session.execute(
+                    text(
+                        "INSERT INTO app.review_items (id, submission_id, priority, reason) "
+                        "VALUES (CAST(:id AS uuid), CAST(:sid AS uuid), 8, 'manual_scoring')"
+                    ),
+                    {"id": str(uuid.uuid4()), "sid": submission_id},
+                )
             return
         if sub["kind"] == "level_artifact":
             # Artifacts park for human review (ADR-019); their claiming and
