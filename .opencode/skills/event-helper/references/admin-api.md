@@ -30,9 +30,11 @@ Send `Authorization: Bearer <access_token>`. Every admin write takes a `reason` 
 | GET | `/admin/events/{event_id}/live` | Control-room view: stages, job queue, review backlog. |
 | GET | `/admin/events/{event_id}/progress` | Team progress matrix. |
 | GET | `/admin/events/{event_id}/ledger` | Append-only score ledger. |
-| GET | `/admin/events/{event_id}/export/results` | Results CSV. |
+| GET | `/admin/events/{event_id}/config/revisions` | Event config revision history. |
+| GET | `/admin/events/{event_id}/export/{kind}` | CSV export by kind (for example `results`). |
 | GET | `/admin/system/health` | Jobs, outbox, pools, feature flags. |
 | POST | `/admin/jobs/auto-submit` | Run the auto-submit scan. |
+| POST | `/admin/jobs/{job_id}/requeue` | Requeue a stuck job. |
 
 ## Stages and levels
 
@@ -49,9 +51,22 @@ Send `Authorization: Bearer <access_token>`. Every admin write takes a `reason` 
 |---|---|---|
 | POST | `/admin/events/{event_id}/teams` | Create a team (join code). |
 | POST | `/admin/events/{event_id}/participants` | Create a passwordless participant and attach to a team. Does not set `is_lead`. |
+| PATCH | `/admin/events/{event_id}/participants/{user_id}/team` | Move a participant to another team. |
+| DELETE | `/admin/events/{event_id}/participants/{user_id}` | Remove a participant. |
+| GET | `/admin/events/{event_id}/assignment` | Team-to-challenge assignment. |
+| POST | `/admin/events/{event_id}/time-adjustment` | Per-participant time adjustment. |
 | POST | `/admin/events/{event_id}/repo-options` | Create or override the repo option mapping. |
 | POST | `/admin/teams/{team_id}/repo-lock` | Admin override of a team's repository lock. |
 | POST | `/admin/users/{user_id}/password-reset` | Staff password reset (sessions revoked). Step-up. |
+
+## Registration import (Google Forms Excel export)
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/admin/events/{event_id}/registration-import/preview` | Dry-run parse of the `.xlsx`; no writes. |
+| POST | `/admin/events/{event_id}/registration-import/commit` | Atomically creates teams, participant accounts and memberships; idempotent and re-checks the file sha256. |
+
+Driver: `scripts/import_registrations.py convert|preview|commit` (see `references/event-tooling.md`). Always preview before commit, and never paste participant data into a report.
 
 ## Challenges, ground truth, flags
 
@@ -84,11 +99,35 @@ Never write SQL against `gt.*`; use these routes.
 | GET | `/review/queue` | Reviewer queue (reviewer role). |
 | POST | `/review/items/{item_id}/claim` | Claim an item. |
 | POST | `/review/items/{item_id}/decision` | Decision + rubric. |
+| POST | `/review/items/{item_id}/release` | Release a reviewed item's feedback. |
 | GET | `/admin/disputes` | Open disputes. |
 | POST | `/admin/disputes/{dispute_id}/resolve` | Resolve with an outcome. |
 | POST | `/admin/adjustments` | Manual ledger adjustment (reversal-style). Step-up. |
 | POST | `/admin/submissions/{submission_id}/rescore` | Rescore a terminal submission. Step-up. |
 | POST | `/admin/execution/submissions/{submission_id}/official-run-signature` | Official-run signature. Step-up. |
+
+## Malpractice, incidents and integrity
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/admin/malpractice/event-types` | Allowed incident event types. |
+| GET | `/admin/events/{event_id}/incidents` | Event incidents. |
+| GET | `/admin/incidents/{incident_id}` | Incident detail. |
+| PATCH | `/admin/incidents/{incident_id}/status` | Incident status transition. |
+| POST | `/admin/incidents/{incident_id}/notes` | Add an operator note. |
+| POST | `/admin/incidents/{incident_id}/warning` | Issue a warning. |
+| POST | `/admin/incidents/{incident_id}/penalty` | Apply a penalty. Step-up. |
+| GET/POST | `/admin/copy-paste-penalty` | Read / apply the copy-paste penalty policy. |
+| POST | `/admin/integrity/scan` | Run the integrity scan. |
+
+## Sessions and workspaces
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/admin/sessions/{session_id}/revoke` | Revoke a live session. |
+| GET | `/admin/workspaces` | List workspaces. |
+| POST | `/admin/workspaces/{workspace_id}/revoke` | Revoke a workspace. |
+| POST | `/admin/workspaces/{workspace_id}/compact` | Post-event compaction (flag-gated). |
 
 ## Notifications and flags
 
@@ -114,6 +153,7 @@ Never write SQL against `gt.*`; use these routes.
 
 | Method | Path | Notes |
 |---|---|---|
+| GET | `/admin/audit` | Audit entries. |
 | GET | `/admin/audit/verify` | Verify the hash chain. Run after every admin burst. |
 
 ## Minimal flow

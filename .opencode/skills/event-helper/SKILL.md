@@ -85,6 +85,16 @@ Each playbook is what you hand a subagent, not something you do.
 - Malpractice goes through the admin incident endpoints; penalties are step-up gated and audited.
 - Never accuse a participant in your own words; route it through the organizer.
 
+### Registration import
+- Goal: load teams and participant accounts from the Google Forms `.xlsx`.
+- Sequence: `convert` (no stack) -> `preview` (dry run) -> compare counts with the registration sheet -> `commit` (idempotent). Report aggregate counts only, never participant names or emails.
+- Brief: `references/event-tooling.md`.
+
+### Student agent containers
+- Goal: give Level 3 students their own coding-agent containers on the organizer host.
+- Sequence: `budget` first (report total memory vs available RAM), then `start`, then `status`. `stop` keeps volumes; `--purge` needs explicit approval.
+- Brief: `references/event-tooling.md` and `docs/LOCAL_AGENT_HOSTING.md`.
+
 ## Escalation: ask the user before
 
 - Destructive actions (dropping volumes, deleting data, rotating secrets, resetting the event).
@@ -104,6 +114,7 @@ Each playbook is what you hand a subagent, not something you do.
 ## References
 
 - `references/admin-api.md`: organizer endpoint map and auth flow.
+- `references/event-tooling.md`: registration import, student agent containers, full rehearsal.
 - `references/subagent-briefs.md`: ready-to-fill brief templates.
 - `references/event-state.md`: the state-file template.
 - `scripts/event-admin.sh`: minimal organizer admin client.
