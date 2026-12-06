@@ -131,6 +131,26 @@ def _admit(pc: TestClient, workspace_id: str) -> str:
     return r.json()["session_id"]
 
 
+def _set_free_form(enabled: bool) -> None:
+    db_exec(
+        "UPDATE app.events SET config = jsonb_set(config, '{execution,free_form}', CAST(:v AS jsonb), true)",
+        {"v": "true" if enabled else "false"},
+    )
+
+
+def _challenge_version_id(workspace_id: str) -> str:
+    with app_session() as s:
+        return str(
+            s.execute(
+                text(
+                    "SELECT challenge_version_id FROM app.team_repo_choices WHERE team_id = "
+                    "(SELECT team_id FROM app.workspace_state WHERE workspace_id = CAST(:w AS uuid))"
+                ),
+                {"w": workspace_id},
+            ).first()[0]
+        )
+
+
 def _lease_token(pc: TestClient, session_id: str) -> str:
     r = pc.post("/v1/execution/sessions/lease", json={"session_id": session_id})
     assert r.status_code == 200, r.text
@@ -209,6 +229,125 @@ def test_practice_happy_path_allowlist_and_capped_output(client, practice_env):
             {"j": job_id},
         ).first()
         assert indexed is not None and indexed[0] == body["output"]
+
+
+def test_free_form_terminal_runs_typed_argv_when_gate_is_on(client, practice_env):
+    """execution.free_form=true: a typed command line is validated into ONE
+    argv (no shell) and runs through the same sandbox/wall/output path."""
+    ctx = _workspace_with_revision(client)
+    _set_free_form(True)
+    challenge_version_id = _challenge_version_id(ctx["workspace_id"])
+    pc = ctx["pc"]
+    session_id = _admit(pc, ctx["workspace_id"])
+    token = _lease_token(pc, session_id)
+    r = pc.post(
+        "/v1/execution/practice",
+        json={
+            "session_id": session_id,
+            "challenge_version_id": challenge_version_id,
+            "command_text": 'python3 -c "print(6*7)"',
+            "lease_token": token,
+        },
+    )
+    assert r.status_code == 202, r.text
+    job_id = r.json()["job_id"]
+    assert r.json()["command_key"] is None
+    with app_session() as s:
+        control.record_worker_heartbeat(s, "fallback-vm")
+        control.evaluate_capacity(s)
+        envelope = control.dispatch_one(s)
+    assert envelope is not None and envelope["task_type"] == "practice_command"
+    assert envelope["command"] == ["python3", "-c", "print(6*7)"], "quoted text stays ONE argv element"
+    assert control.run_and_record(envelope)["status"] == "accepted"
+    body = pc.get(f"/v1/execution/practice/{job_id}").json()
+    assert body["status"] == "completed"
+    assert body["exit_code"] == 0
+    assert body["output"].strip() == "42"
+
+
+def test_free_form_rejected_when_gate_is_off(client, practice_env):
+    """Gate OFF: command_text is refused; the allowlist path is unchanged.
+    (The seeded event config enables free_form, so this test turns it off.)"""
+    ctx = _workspace_with_revision(client)
+    _set_free_form(False)
+    challenge_version_id = _register_command(client, ctx["workspace_id"])
+    pc = ctx["pc"]
+    session_id = _admit(pc, ctx["workspace_id"])
+    token = _lease_token(pc, session_id)
+    r = pc.post(
+        "/v1/execution/practice",
+        json={
+            "session_id": session_id,
+            "challenge_version_id": challenge_version_id,
+            "command_text": "python3 -c \"print(1)\"",
+            "lease_token": token,
+        },
+    )
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "COMMAND_NOT_ALLOWED"
+    # The allowlist command still dispatches with the gate off.
+    ok = pc.post(
+        "/v1/execution/practice",
+        json={
+            "session_id": session_id,
+            "challenge_version_id": challenge_version_id,
+            "command_key": "run-public-suite",
+            "lease_token": _lease_token(pc, session_id),
+        },
+    )
+    assert ok.status_code == 202, ok.text
+
+
+def test_free_form_validation_rejects_injection_and_overlong_input(client, practice_env):
+    ctx = _workspace_with_revision(client)
+    _set_free_form(True)
+    challenge_version_id = _challenge_version_id(ctx["workspace_id"])
+    pc = ctx["pc"]
+    session_id = _admit(pc, ctx["workspace_id"])
+    token = _lease_token(pc, session_id)
+
+    def submit(command_text: str):
+        return pc.post(
+            "/v1/execution/practice",
+            json={
+                "session_id": session_id,
+                "challenge_version_id": challenge_version_id,
+                "command_text": command_text,
+                "lease_token": _lease_token(pc, session_id),
+            },
+        )
+
+    for command_text in (
+        "echo hi; rm -rf /",
+        "echo hi && rm -rf /",
+        "echo hi | cat",
+        "echo hi > /tmp/out",
+        "echo $(id)",
+        "echo `id`",
+        "echo one\necho two",
+        "python3 -c 'print(1)",
+    ):
+        r = submit(command_text)
+        assert r.status_code == 422, (command_text, r.text)
+        assert r.json()["error"]["code"] == "VALIDATION_ERROR", (command_text, r.text)
+    # The 200-character ceiling is enforced before anything is enqueued.
+    too_long = "x" * 201
+    r = submit(too_long)
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "VALIDATION_ERROR"
+    # Exactly one command form per request.
+    both = pc.post(
+        "/v1/execution/practice",
+        json={
+            "session_id": session_id,
+            "challenge_version_id": challenge_version_id,
+            "command_key": "run-public-suite",
+            "command_text": "python3 -c \"print(1)\"",
+            "lease_token": _lease_token(pc, session_id),
+        },
+    )
+    assert both.status_code == 422
+    assert both.json()["error"]["code"] == "VALIDATION_ERROR"
 
 
 def test_session_lease_binds_team_and_stale_watermark_rejected(client, practice_env):

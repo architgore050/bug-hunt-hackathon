@@ -296,6 +296,10 @@ def participant_config(
         "levels_enabled": {str(n): n in level_settings.active_level_numbers(ev) for n in range(1, 5)},
         "execution_min_level": level_settings.execution_policy(ev)[1],
         "execution_practice_enabled": level_settings.execution_policy(ev)[0],
+        # Free-form terminal input (execution.free_form): when true the
+        # terminal sends command_text and the server validates one bounded
+        # argv; when false typed input still resolves against the allowlist.
+        "execution_free_form": level_settings.execution_free_form(ev),
         "limits": {k: cfg.get(k) for k in safe_keys if cfg.get(k) is not None},
         "schedule": ev.get("schedule", []),
     }
