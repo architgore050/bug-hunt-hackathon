@@ -2618,3 +2618,10 @@ html {
 @media (prefers-reduced-motion: reduce) {
   .theme-toggle { transition: none; }
 }
+/* Narrow screens (320px): the toggle label wraps instead of forcing overflow. */
+@media (max-width: 480px) {
+  .topbar-inner { flex-wrap: wrap; height: auto; padding-top: var(--space-2); padding-bottom: var(--space-2); }
+  .theme-toggle { max-width: 100%; }
+  .theme-toggle__label { white-space: normal; text-align: left; line-height: 1.2; }
+  .theme-toggle-wrap { max-width: 100%; }
+}
