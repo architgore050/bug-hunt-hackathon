@@ -19,29 +19,39 @@ export default function Leaderboard() {
   const teamQ = useTeamQuery()
   const myTeamId = teamQ.data?.team_id
   const stageId = records.stageId
-  const visibility = stateQ.data?.leaderboard_visibility ?? 'hidden'
   // REM-055: the state payload carries a leaderboard_version marker; feeding
   // it into the snapshot query key means the board is only re-fetched when
   // the version moves, a fresh stage appears, or the tab becomes visible.
   const leaderboardVersion = stateQ.data?.leaderboard_version ?? 0
+  // That marker describes the ROUND stage's snapshot only.
+  const isRoundStage = selected === null || selected.stage_id === stateQ.data?.round?.id
 
   const lbQ = useQuery({
     queryKey: ['leaderboard', stageId, leaderboardVersion],
     queryFn: () => api<LeaderboardResponse>(`/v1/leaderboard/${stageId}`),
     enabled: !!stageId,
-    // The poll interval collapses to false once the snapshot's own version
-    // matches the state marker, so unchanged boards stop re-downloading. A
-    // live board has no version marker; it polls while the round runs so the
-    // standings track the ledger.
+    // For the round stage the poll collapses to false once the snapshot's own
+    // version matches the state marker. A level board has no marker of its
+    // own, so it polls while its level is in play (and a live board always
+    // polls); otherwise it refreshes on focus.
     refetchInterval: (query) => {
       const data = query.state.data as LeaderboardResponse | undefined
       if (data?.live) return 20_000
+      if (!isRoundStage) return selected?.status === 'active' ? 20_000 : false
       const changed = data !== undefined && (data.version ?? 0) !== leaderboardVersion
       return changed ? 20_000 : false
     },
     refetchIntervalInBackground: false,
     staleTime: 5_000,
   })
+
+  // The chip describes the stage actually shown: /v1/state reports the ROUND
+  // stage's visibility, which is a different stage in a four-level event.
+  const visibility = lbQ.data
+    ? lbQ.data.visible
+      ? 'visible'
+      : 'hidden'
+    : stateQ.data?.leaderboard_visibility ?? 'hidden'
 
   // REM-049: pre-release the results endpoint answers 409 RELEASE_BLOCKED;
   // the leaderboard surface shows the pending state, not an error crash.

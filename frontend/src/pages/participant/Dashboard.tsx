@@ -490,19 +490,21 @@ function LeaderboardCard({
   // Same default as the dedicated records pages: the freshest released level
   // first, so a published board is never hidden behind an unreleased stage.
   const selectedStage = stageChoice || pickRecordsStage(stages)?.stage_id || ''
+  const selectedLevel = stages.find((s) => s.stage_id === selectedStage)
 
-  // REM-055: the interval collapses to false whenever the state version marker
-  // has not moved, so an unchanged snapshot is not re-downloaded on every
-  // tick; a version bump, stage change or window focus re-arms the poll.
+  // REM-055: for the round stage the interval collapses to false whenever the
+  // state version marker has not moved, so an unchanged snapshot is not
+  // re-downloaded on every tick. The marker describes the ROUND stage only;
+  // a level board polls while its level is in play and otherwise refreshes on
+  // focus, and live standings always poll.
   const boardQ = useQuery({
     queryKey: ['leaderboard', selectedStage, versionTick],
     queryFn: (): Promise<LeaderboardResponse> => api<LeaderboardResponse>(`/v1/leaderboard/${selectedStage}`),
     enabled: selectedStage !== '',
     refetchInterval: (query) => {
       const data = query.state.data as LeaderboardResponse | undefined
-      // Live standings have no snapshot version to compare; keep polling
-      // while the board is open so the card tracks the ledger.
       if (data?.live) return 30_000
+      if (selectedLevel) return selectedLevel.status === 'active' ? 30_000 : false
       const changed = data !== undefined && (data.version ?? 0) !== versionTick
       return changed ? 30_000 : false
     },
