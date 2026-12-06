@@ -332,6 +332,7 @@ def test_participant_config_returns_only_operational_allowlists(client):
         # Gate parity: the execution plane defaults to fail-closed at boot
         # (settings.execution_enabled), so no overlay row can lift it here.
         "execution_enabled": False,
+        "execution_free_form": True,
         "ai_assessment_enabled": True,
         "scoring_weights": weights,
         "ctf_bonus_cap_points": 175,
@@ -347,6 +348,7 @@ def test_participant_config_returns_only_operational_allowlists(client):
         "grace_seconds",
         "runner_enabled",
         "execution_enabled",
+        "execution_free_form",
         "ai_assessment_enabled",
         "scoring_weights",
         "ctf_bonus_cap_points",
@@ -501,6 +503,7 @@ def test_state_and_config_select_the_current_level_stage_on_a_level_only_event(c
         "grace_seconds": 3,
         "runner_enabled": False,
         "execution_enabled": False,
+        "execution_free_form": False,
         "ai_assessment_enabled": False,
         "scoring_weights": {"functional_test": 0.5, "code_review": 0.3, "evidence_report": 0.2},
         "ctf_bonus_cap_points": 100,
