@@ -4,6 +4,12 @@ This repository can run in a GitHub Codespace that comes with the Aider coding
 agent already installed. It is optional. The event does not provide an API key:
 you bring your own free-tier key from a provider you choose.
 
+At the event you may instead be given a local agent container to connect to
+over SSH. The organizer hands you the host, port and your private key. Once you
+are inside, everything below still applies: the same
+`.devcontainer/setup-aider-key.sh` and `.devcontainer/start-aider.sh` scripts
+are in your workspace.
+
 > Policy first. Any agent use is bounded by the event rules and the current
 > level brief. As shipped, the Level 3 brief permits agent-assisted repair;
 > Levels 1 and 2 stay no-AI. If the rules and a level brief ever disagree, the
