@@ -2,10 +2,10 @@
 
 Organizer/admin-only, step-up-gated, tenant-scoped. Two endpoints:
 
-- ``POST /v1/admin/events/{event_id}/registration-import/preview`` — parse and
+- ``POST /v1/admin/events/{event_id}/registration-import/preview``: parse and
   validate the uploaded .xlsx and return a full preview (proposed teams,
   members, per-member status, anomalies, capacity) WITHOUT writing anything.
-- ``POST /v1/admin/events/{event_id}/registration-import/commit`` — re-validate
+- ``POST /v1/admin/events/{event_id}/registration-import/commit``: re-validate
   inside one transaction (event row locked) and atomically create event teams,
   passwordless participant accounts and memberships. Safe/idempotent re-run.
 

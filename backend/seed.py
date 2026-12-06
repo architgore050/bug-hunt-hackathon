@@ -602,7 +602,6 @@ def _is_dev_db_name(name: str) -> bool:
     return (
         name in ("bughunt", "bughunt_test")
         # any test database in the bughunt_test* family (e.g. bughunt_test_regimport)
-        or name == "bughunt_test"
         or name.startswith("bughunt_test_")
         or name.endswith(("_test", "_dev"))
         or "scratch" in name
