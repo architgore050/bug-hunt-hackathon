@@ -10,7 +10,7 @@
   "containerEnv": {
     "GEMINI_TELEMETRY_ENABLED": "false"
   },
-  "postCreateCommand": "npm install -g @google/gemini-cli && sudo python -m pip install -r requirements.txt",
+  "postCreateCommand": "(npm install -g @google/gemini-cli@0.72.0 || sudo npm install -g @google/gemini-cli@0.72.0) && sudo python -m pip install -r requirements.txt",
   "postAttachCommand": "bash .devcontainer/welcome.sh",
   "forwardPorts": [8081],
   "portsAttributes": {
