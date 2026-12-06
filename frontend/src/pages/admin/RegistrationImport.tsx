@@ -203,7 +203,7 @@ export default function AdminRegistrationImport() {
 
           <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <input type="checkbox" checked={requireAllEmails} onChange={(e) => setRequireAllEmails(e.target.checked)} />
-            Require every member to have an email (otherwise assign synthetic @{'import.invalid'} addresses)
+            Require every member to have an email (otherwise assign a VIT Bhopal address from name + registration number)
           </label>
 
           <div style={{ display: 'flex', gap: 8 }}>

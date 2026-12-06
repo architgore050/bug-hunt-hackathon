@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
-"""Provision isolated per-student coding-agent containers on one organizer host.
+"""Provision isolated per-student app-hosting containers on one organizer host.
 
-The Fall Back event is offline at the venue, so the optional Level 3
-coding-agent workspace can run as N containers on the organizer's laptop
-instead of cloud Codespaces. This script is the organizer-side runner. For
+The Fall Back event is offline at the venue, so the challenge app can run as N
+containers on the organizer's laptop instead of cloud Codespaces. Each student
+container serves the Marina app (Option A on 4172, Option B on 4174 inside the
+container, bound to 0.0.0.0) on UNIQUE host ports, so many students can open
+their own app at the same time. This script is the organizer-side runner. For
 each student it creates
 
-  - its own named volume for the Codex home (chat history, config and the
-    student's own credential), its own named volume for the Gemini CLI home
-    (same idea), and its own named volume for the challenge workspace,
+  - its own named volume for the challenge workspace (plus Codex/Gemini home
+    volumes, kept for the optional coding-agent IDE),
   - its own bridge network, so no two student containers share a network,
   - a hard memory cap (swap included), a CPU quota, a PID cap, all Linux
     capabilities dropped and no-new-privileges,
   - no host home, no host socket and no shared volume.
 
-The runner never handles a student credential: each student signs in inside
-their own container with their own ChatGPT account. See
+The coding-agent IDE is OFF by default (AGENT_HOSTING_ENABLED=0): the
+container hosts the app for the student to try, and the tmux agent session is
+only created with --agents. The runner never handles a student credential:
+each student signs in inside their own container with their own account. See
 docs/LOCAL_AGENT_HOSTING.md for the shared-IP risks and the RAM budget.
 
 Usage:
@@ -31,9 +34,9 @@ Access: every student gets unique host ports for both challenge options
 (Option A 4172 and Option B 4174, the listeners start-app.sh starts; bases
 4200 and 8200 by default), bound to all
 interfaces so a student can open the app from their own laptop over the LAN.
-`--no-ports` disables the mapping. Both coding agents (Codex and Gemini CLI)
-are on PATH and run in a durable tmux session, so any terminal transport the
-organizer provides can attach and re-attach. Nothing in the container may open
+The printed student link auto-detects the organizer host's LAN IP (override
+with --public-host) and also prints the localhost URL for the organizer's own
+browser. `--no-ports` disables the mapping. Nothing in the container may open
 a browser on the organizer host: URLs are printed for the student to open on
 their own device. See docs/LOCAL_AGENT_HOSTING.md.
 """
@@ -42,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import shlex
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -114,6 +118,63 @@ def host_port(base: int, index: int) -> int:
     return base + index - 1
 
 
+def detect_lan_ip() -> str | None:
+    """Best-effort LAN address students should use to reach this host.
+
+    A UDP socket connect to a documentation-only address (TEST-NET-1) sends
+    no packet; the kernel just selects the outbound interface, so the result
+    is the host's LAN IP without any network traffic. Falls back to hostname
+    resolution, then None (the caller prints a placeholder).
+    """
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("192.0.2.1", 9))
+        ip = sock.getsockname()[0]
+        if ip and not ip.startswith("127."):
+            return ip
+    except OSError:
+        pass
+    finally:
+        sock.close()
+    try:
+        ip = socket.gethostbyname(socket.gethostname())
+        if ip and not ip.startswith("127."):
+            return ip
+    except OSError:
+        pass
+    return None
+
+
+def student_urls(
+    index: int,
+    port_a_base: int | None,
+    port_b_base: int | None,
+    public_host: str | None = None,
+) -> dict[str, dict]:
+    """Per-option URLs for one student: the student browser link and localhost.
+
+    ``public_host`` overrides the auto-detected LAN IP. When no LAN address
+    can be detected the student URL is None and the caller prints the
+    documented placeholder instead of a misleading link.
+    """
+    host = public_host or detect_lan_ip()
+    result: dict[str, dict] = {}
+    for key, base, container_port in (
+        ("app_a", port_a_base, APP_A_PORT),
+        ("app_b", port_b_base, APP_B_PORT),
+    ):
+        if base is None:
+            continue
+        port = host_port(base, index)
+        result[key] = {
+            "port": port,
+            "container_port": container_port,
+            "student": f"http://{host}:{port}/" if host else None,
+            "local": f"http://localhost:{port}/",
+        }
+    return result
+
+
 def validate_port_bases(students: int, port_a_base: int, port_b_base: int) -> None:
     """Every student needs a unique host port for both app ports."""
     for name, base in (("A", port_a_base), ("B", port_b_base)):
@@ -151,6 +212,7 @@ def build_run_args(
     port_a_base: int | None = DEFAULT_PORT_A_BASE,
     port_b_base: int | None = DEFAULT_PORT_B_BASE,
     bind_address: str = "0.0.0.0",
+    agents: bool = False,
 ) -> list[str]:
     """Docker arguments for one student container.
 
@@ -158,10 +220,13 @@ def build_run_args(
     (Option A 4172, Option B 4174), so many students can run the app at the
     same time on the same host IP. These are the ports start-app.sh binds; the
     optional split frontend server (4173) and nginx front (4175) are
-    loopback-only extras that are not published here. The isolation invariants
-    are asserted by scripts/tests/test_agent_containers.py: only the
-    per-student named volumes are mounted, and there is no host home, no
-    Docker socket, no host network and no shared IPC/PID namespace.
+    loopback-only extras that are not published here. The app is started by
+    the entrypoint; the coding-agent IDE is OFF by default
+    (AGENT_HOSTING_ENABLED=0) and only the explicit ``agents=True`` (CLI
+    ``--agents``) creates the tmux session. The isolation invariants are
+    asserted by scripts/tests/test_agent_containers.py: only the per-student
+    named volumes are mounted, and there is no host home, no Docker socket, no
+    host network and no shared IPC/PID namespace.
     """
     args = [
         "run",
@@ -200,6 +265,11 @@ def build_run_args(
         "NO_BROWSER=true",
         "-e",
         "GEMINI_TELEMETRY_ENABLED=false",
+        # The coding-agent IDE is opt-in; the app hosting below is always on.
+        "-e",
+        f"AGENT_HOSTING_ENABLED={1 if agents else 0}",
+        "-e",
+        "AGENT_APP_AUTOSTART=1",
         "-v",
         f"{codex_volume(index)}:{CODEX_HOME}",
         "-v",
@@ -320,6 +390,7 @@ def start(args: argparse.Namespace) -> int:
             port_a_base,
             port_b_base,
             args.bind_address,
+            args.agents,
         )
         if args.dry_run:
             _run(["volume", "create", codex_volume(index)], True)
@@ -331,7 +402,7 @@ def start(args: argparse.Namespace) -> int:
             if args.bootstrap:
                 _run(["exec", name, "bash", "-lc", f"cd {WORKSPACE} && bash .devcontainer/post-create.sh"], True)
             print(f"{name}: ready (dry run)")
-            _print_ports(index, port_a_base, port_b_base)
+            _print_ports(index, port_a_base, port_b_base, args.public_host)
             continue
         if _exists(["container", "inspect", name]):
             print(f"{name}: already exists, left untouched")
@@ -360,15 +431,26 @@ def start(args: argparse.Namespace) -> int:
                 print(f"{name}: post-create failed; run it manually in the container", file=sys.stderr)
                 return 1
         print(f"{name}: ready")
-        _print_ports(index, port_a_base, port_b_base)
+        _print_ports(index, port_a_base, port_b_base, args.public_host)
     return 0
 
 
-def _print_ports(index: int, port_a_base: int | None, port_b_base: int | None) -> None:
-    if port_a_base is not None:
-        print(f"  app A: http://<organizer-lan-ip>:{host_port(port_a_base, index)}/  (container {APP_A_PORT})")
-    if port_b_base is not None:
-        print(f"  app B: http://<organizer-lan-ip>:{host_port(port_b_base, index)}/  (container {APP_B_PORT})")
+def _print_ports(
+    index: int,
+    port_a_base: int | None,
+    port_b_base: int | None,
+    public_host: str | None = None,
+) -> None:
+    urls = student_urls(index, port_a_base, port_b_base, public_host)
+    for key, label in (("app_a", "app A"), ("app_b", "app B")):
+        entry = urls.get(key)
+        if entry is None:
+            continue
+        student = entry["student"] or f"http://<organizer-lan-ip>:{entry['port']}/"
+        print(
+            f"  {label}: {student}  (student browser)  "
+            f"{entry['local']}  (this laptop)  (container {entry['container_port']})"
+        )
 
 
 def stop(args: argparse.Namespace) -> int:
@@ -451,6 +533,16 @@ def main(argv: list[str] | None = None) -> int:
         "--bind-address",
         default="0.0.0.0",
         help="host address the app ports bind to (default: all interfaces for LAN access)",
+    )
+    start_p.add_argument(
+        "--public-host",
+        default=None,
+        help="hostname/IP students use to reach this laptop (default: auto-detect the LAN IP)",
+    )
+    start_p.add_argument(
+        "--agents",
+        action="store_true",
+        help="also start the coding-agent IDE session (OFF by default; the app is always served)",
     )
     start_p.add_argument("--bootstrap", action="store_true", help="run .devcontainer/post-create.sh in each container")
     start_p.add_argument("--dry-run", action="store_true", help="print docker commands without running them")

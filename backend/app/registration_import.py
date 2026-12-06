@@ -33,12 +33,13 @@ at top level and inside a section counts once.
 
 PARTICIPANT ACCOUNTS: every member of every parsed team becomes a
 passwordless ``participant`` account. A member with a known, valid email uses
-it; otherwise (typically everyone but the team leader) a deterministic
-synthetic address ``member-<key>@import.invalid`` is assigned, the account
-can be given a password by an organizer through the admin password-reset
-route, and a ``MISSING_EMAIL`` / ``SYNTHETIC_EMAIL`` anomaly is surfaced.
-``@import.invalid`` is a reserved non-deliverable domain (RFC 2606); no mail
-is ever sent to it.
+it; otherwise (typically everyone but the team leader) a deterministic VIT
+Bhopal college address is assigned as ``<name>.<registration number>`` at
+``@vitbhopal.ac.in`` (lowercased, whitespace collapsed, characters invalid in
+an email local part replaced by dots), the account can be given a password by
+an organizer through the admin password-reset route, and a ``MISSING_EMAIL`` /
+``SYNTHETIC_EMAIL`` anomaly is surfaced. The domain is configurable through
+``RegistrationImportOptions.synthetic_email_domain``.
 
 IDEMPOTENT RE-RUN: teams are matched by rendered name within the event;
 participants are matched by tenant + lower(email); memberships use
@@ -79,7 +80,11 @@ MAX_XLSX_BYTES = 4 * 1024 * 1024
 # member we read so a crafted archive cannot exhaust the staff API's memory.
 MAX_XLSX_UNCOMPRESSED_BYTES = 32 * 1024 * 1024
 DEFAULT_TEAM_NAME_TEMPLATE = "Team {n:02d} - {leader}"
-SYNTHETIC_EMAIL_DOMAIN = "import.invalid"
+# VIT Bhopal college address domain for members whose email the registration
+# form did not collect. The local part is derived from name + registration
+# number so the address is deterministic and identifies the member.
+SYNTHETIC_EMAIL_DOMAIN = "vitbhopal.ac.in"
+MAX_EMAIL_LOCAL_PART = 64
 
 # Event statuses in which a registration import is refused.
 CLOSED_EVENT_STATUSES = ("closed", "finalized", "archived")
@@ -153,16 +158,48 @@ def normalize_name(raw: str | None) -> str:
     return " ".join(str(raw).split())
 
 
-def _slug(value: str) -> str:
-    """Lowercase, hyphen-collapsed slug for synthetic email keys."""
-    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")[:60]
+def _email_token(value: str) -> str:
+    """Normalize one identity component for use inside an email local part.
+
+    Lowercase, trim, collapse whitespace, and replace every character that is
+    not valid in an email local part with a single dot, so "Ayush  Gautam"
+    becomes ``ayush.gautam``.
+    """
+    text = re.sub(r"\s+", " ", value or "").strip().lower()
+    text = re.sub(r"[^a-z0-9._-]+", ".", text)
+    return re.sub(r"\.{2,}", ".", text).strip(".-_")
 
 
-def synthetic_email_for(member_registration_id: str, member_name: str, member_index: int) -> str:
-    """Deterministic, non-deliverable address for a member with no known email."""
-    key = _slug(member_registration_id) or _slug(member_name) or f"member-{member_index}"
-    local = f"member-{key}"[:64].rstrip("-")
-    return f"{local}@{SYNTHETIC_EMAIL_DOMAIN}"
+def synthetic_email_for(
+    member_registration_id: str,
+    member_name: str,
+    member_index: int,
+    domain: str = SYNTHETIC_EMAIL_DOMAIN,
+) -> str:
+    """Deterministic VIT Bhopal address for a member whose email is unknown.
+
+    The local part is ``<name>.<registration number>``. When one component is
+    missing the other carries the identity, with ``member_index`` as the
+    last-resort discriminator (the caller passes a file-wide index), so the
+    address stays deterministic and collision-safe within one sheet.
+    """
+    name_key = _email_token(member_name)
+    reg_key = _email_token(member_registration_id)
+    if reg_key:
+        # The registration number is the unique part: keep it whole and cap
+        # only the name prefix so truncation cannot merge two members.
+        reg_part = reg_key[:MAX_EMAIL_LOCAL_PART]
+        budget = MAX_EMAIL_LOCAL_PART - len(reg_part) - 1
+        head = name_key[:budget].rstrip(".-_") if budget > 0 else ""
+        local = f"{head}.{reg_part}" if head else reg_part
+    elif name_key:
+        suffix = f".{member_index}"
+        budget = MAX_EMAIL_LOCAL_PART - len(suffix)
+        head = name_key[:budget].rstrip(".-_") or "member"
+        local = f"{head}{suffix}"
+    else:
+        local = f"member-{member_index}"
+    return f"{local}@{domain}"
 
 
 def _col_letters_to_index(col_letters: str) -> int:
@@ -309,6 +346,11 @@ class RegistrationImportPreview:
                 {
                     "row_number": t.row_number,
                     "proposed_name": t.proposed_name,
+                    "leader_name": next(
+                        (m.name for m in t.members if m.is_lead),
+                        t.members[0].name if t.members else "",
+                    ),
+                    "member_count": len(t.members),
                     "existing_team_id": t.existing_team_id,
                     "team_status": t.team_status,
                     "declared_team_size": t.declared_team_size,
@@ -831,7 +873,7 @@ def build_registration_import_preview(
                 }
             )
 
-        for m_idx, member in enumerate(parsed_row.members):
+        for member in parsed_row.members:
             total_parsed_members += 1
             is_lead = member.is_lead
             raw_member_email = member.email.strip().lower()
@@ -935,8 +977,8 @@ def build_registration_import_preview(
                     participants_missing_email_count += 1
                     note = (
                         f"Member {member.name} ({member.registration_id or 'no reg no'}) in {proposed_name} "
-                        f"(row {parsed_row.row_number}) has no email address; a synthetic @{SYNTHETIC_EMAIL_DOMAIN} "
-                        f"address will be assigned."
+                        f"(row {parsed_row.row_number}) has no email address; a synthetic "
+                        f"@{opts.synthetic_email_domain} address will be assigned."
                     )
                     member_prev.notes.append(note)
                     team_prev.anomalies.append(note)
@@ -969,8 +1011,11 @@ def build_registration_import_preview(
                     team_prev.members.append(member_prev)
                     continue
                 # Synthetic deterministic address.
-                resolved_email = synthetic_email_for(member.registration_id, member.name, m_idx).replace(
-                    f"@{SYNTHETIC_EMAIL_DOMAIN}", f"@{opts.synthetic_email_domain}"
+                resolved_email = synthetic_email_for(
+                    member.registration_id,
+                    member.name,
+                    total_parsed_members,
+                    domain=opts.synthetic_email_domain,
                 )
                 member_prev.email_is_synthetic = True
                 participants_synthetic_email_count += 1
@@ -1326,9 +1371,7 @@ def convert_registration_xlsx(
             total_members += 1
             has_email = bool(member.email.strip())
             valid_email = has_email and is_valid_email(member.email.strip().lower())
-            synthetic = (
-                "" if valid_email else synthetic_email_for(member.registration_id, member.name, len(members_out))
-            )
+            synthetic = "" if valid_email else synthetic_email_for(member.registration_id, member.name, total_members)
             resolved = member.email.strip().lower() if synthetic == "" else synthetic
             reg_key = member.registration_id.lower()
             if not reg_key:
@@ -1358,7 +1401,7 @@ def convert_registration_xlsx(
                         "code": "INVALID_EMAIL",
                         "member_name": member.name,
                         "email": member.email,
-                        "message": "Member email is invalid; synthetic @import.invalid address assigned.",
+                        "message": (f"Member email is invalid; synthetic @{SYNTHETIC_EMAIL_DOMAIN} address assigned."),
                     }
                 )
             if not has_email:
@@ -1368,7 +1411,7 @@ def convert_registration_xlsx(
                         "code": "MISSING_EMAIL",
                         "member_name": member.name,
                         "registration_id": member.registration_id,
-                        "message": "Member has no email; synthetic @import.invalid address assigned.",
+                        "message": f"Member has no email; synthetic @{SYNTHETIC_EMAIL_DOMAIN} address assigned.",
                     }
                 )
             if resolved in seen_email and seen_email[resolved] != parsed_row.row_number:
@@ -1396,6 +1439,19 @@ def convert_registration_xlsx(
             {
                 "row_number": parsed_row.row_number,
                 "proposed_name": proposed_name,
+                "leader_name": leader.name if leader else "",
+                "leader_registration_id": leader.registration_id if leader else "",
+                "member_count": len(members_out),
+                # Team membership in sheet order; the parser always marks the
+                # first member as the leader, so the leader is listed first.
+                "members_in_order": [
+                    {
+                        "name": m["name"],
+                        "registration_id": m["registration_id"],
+                        "is_lead": m["is_lead"],
+                    }
+                    for m in members_out
+                ],
                 "declared_team_size": parsed_row.declared_team_size,
                 "declared_team_size_raw": parsed_row.declared_team_size_raw,
                 "timestamp": parsed_row.timestamp,

@@ -161,3 +161,27 @@ test('MAJOR 5: the restrictive pre-server policy blocks everything and never wid
     assert.equal(p.resolveClipboardPolicy(3, { copyPasteOptedIn: true, copyPastePenaltyPercent: 25 }).copy, true)
   })
 })
+
+test('levels 1 and 2 hard-block the clipboard: a server opt-in cannot re-enable it', async () => {
+  await withPolicyModule((p) => {
+    for (const level of [1, 2]) {
+      // Even a stale/erroneous server-recorded opt-in is ignored on L1/L2.
+      const policy = p.resolveClipboardPolicy(level, { copyPasteOptedIn: true, copyPastePenaltyPercent: 25 })
+      assert.equal(policy.copy, false, `level ${level} copy stays blocked`)
+      assert.equal(policy.paste, false, `level ${level} paste stays blocked`)
+      assert.equal(policy.copyPasteOptedIn, false)
+      assert.equal(policy.copyPastePenaltyPercent, 25, 'the server percent stays reported for the honest disclosure')
+      assert.equal(p.shouldOpenOptInModal(policy, 'copy'), false)
+      assert.equal(p.shouldOpenOptInModal(policy, 'paste'), false)
+      assert.match(p.copyPasteOptInDisclosure(policy), /no opt-in and no penalty/)
+      assert.doesNotMatch(p.blockedActionLabel('copy', policy), /Accepting the per-level opt-in/)
+      assert.equal(p.isHardBlockedLevel(level), true)
+    }
+    // Level 3 keeps the documented opt-in mechanism.
+    assert.equal(p.isHardBlockedLevel(3), false)
+    const l3 = p.resolveClipboardPolicy(3, { copyPasteOptedIn: true, copyPastePenaltyPercent: 25 })
+    assert.equal(l3.copy, true)
+    assert.equal(l3.paste, true)
+    assert.equal(p.shouldOpenOptInModal(p.resolveClipboardPolicy(3), 'copy'), true)
+  })
+})

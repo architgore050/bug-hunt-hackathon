@@ -49,7 +49,7 @@ Example credentials JSON shape:
 ```json
 {
   "participants": [
-    {"team": "Falcon", "name": "...", "email": "falcon1@echoflow.in", "password": "...", "role": "captain"}
+    {"team": "Falcon", "name": "...", "email": "captain1@example.com", "password": "...", "role": "captain"}
   ]
 }
 ```
@@ -69,11 +69,13 @@ backend/.venv/bin/python scripts/load_test_peak.py \
   --credentials-json /home/devansh/.opencode/tmp/event_credentials_clean.json
 ```
 
-For the deployed API:
+For the deployed API (use the current public API origin; on the event stack
+that is the API quick tunnel URL, which is ephemeral and must be read from the
+running process, or `http://127.0.0.1:18100` on the laptop):
 
 ```bash
 backend/.venv/bin/python scripts/load_test_peak.py \
-  --base https://api.echoflow.in \
+  --base https://<api-origin> \
   --users 40 \
   --seconds 60 \
   --credentials-json /home/devansh/.opencode/tmp/event_credentials_clean.json

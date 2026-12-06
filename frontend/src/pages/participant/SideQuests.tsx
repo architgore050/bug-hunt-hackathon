@@ -15,6 +15,7 @@
 // the server owns eligibility, the per-stage bonus cap and the verdict.
 
 import { useState } from 'react'
+import { Navigate } from 'react-router-dom'
 import { api, ApiRequestError, newIdempotencyKey } from '../../lib/api'
 import { useProgressQuery } from '../../lib/event-session'
 import { SIDE_QUESTS } from '../../lib/sidequests'
@@ -45,6 +46,14 @@ export default function SideQuests() {
   const unlocked = sidequestsUnlocked(pointerLevel)
 
   const [states, setStates] = useState<Record<string, QuestState>>({})
+
+  // Side Quests are a Level 3-only surface. When the event does not run
+  // Level 3 (levels 3/4 default off) the page does not exist for the
+  // participant: redirect instead of rendering a locked dead end. The
+  // server-owned progress list already carries only active levels.
+  if (progressQ.data && !progressQ.data.levels.some((level) => level.level_no === 3)) {
+    return <Navigate to="/dashboard" replace />
+  }
 
   function patch(key: string, next: Partial<QuestState>): void {
     setStates((prev) => ({ ...prev, [key]: { ...(prev[key] ?? EMPTY_QUEST), ...next } }))

@@ -1,7 +1,7 @@
 # Optional coding-agent Codespace: organizer wiring
 
 - Project: Bug Hunt CTF platform (Fall Back event, Software Development Club, VIT Bhopal University)
-- Status: CURRENT for the optional Level 3 path; the default event mode stays manual coding and this path never blocks registration, coding, submission, evaluation, or results
+- Status: OPTIONAL and OFF by default for the lean Fall Back profile (the coding-agent IDE is not hosted in the default deployment; the per-student app containers still serve the Marina app). This path never blocks registration, coding, submission, evaluation, or results
 - Audience: organizers and the build team
 
 This document explains how to publish and hand out the optional coding-agent

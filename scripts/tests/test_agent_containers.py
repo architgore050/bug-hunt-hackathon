@@ -126,6 +126,31 @@ class RunArgsIsolationTest(unittest.TestCase):
         self.assertIn("127.0.0.1:5001:4172", custom)
         self.assertIn("127.0.0.1:6001:4174", custom)
 
+    def test_agent_hosting_is_off_by_default_and_opt_in(self):
+        runner = load_runner()
+        default = runner.build_run_args(1, "img", "640m", "1", 512)
+        self.assertIn("AGENT_HOSTING_ENABLED=0", default)
+        self.assertIn("AGENT_APP_AUTOSTART=1", default)
+        with_agents = runner.build_run_args(1, "img", "640m", "1", 512, agents=True)
+        self.assertIn("AGENT_HOSTING_ENABLED=1", with_agents)
+
+    def test_student_urls_use_the_public_host_and_localhost(self):
+        runner = load_runner()
+        urls = runner.student_urls(2, 4200, 8200, "10.0.0.5")
+        self.assertEqual(urls["app_a"]["student"], "http://10.0.0.5:4201/")
+        self.assertEqual(urls["app_a"]["local"], "http://localhost:4201/")
+        self.assertEqual(urls["app_a"]["container_port"], 4172)
+        self.assertEqual(urls["app_b"]["student"], "http://10.0.0.5:8201/")
+        self.assertEqual(urls["app_b"]["local"], "http://localhost:8201/")
+        self.assertEqual(urls["app_b"]["container_port"], 4174)
+        # no ports -> no URLs
+        self.assertEqual(runner.student_urls(2, None, None, "10.0.0.5"), {})
+
+    def test_detect_lan_ip_never_raises(self):
+        runner = load_runner()
+        ip = runner.detect_lan_ip()
+        self.assertTrue(ip is None or isinstance(ip, str))
+
     def test_overlapping_port_ranges_rejected(self):
         runner = load_runner()
         with self.assertRaises(ValueError):
@@ -187,7 +212,18 @@ class CliDryRunTest(unittest.TestCase):
             (repo / ".devcontainer").mkdir()
             (repo / ".devcontainer" / "post-create.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
             result = subprocess.run(
-                [sys.executable, str(SCRIPT), "start", "--students", "2", "--repo", str(repo), "--dry-run"],
+                [
+                    sys.executable,
+                    str(SCRIPT),
+                    "start",
+                    "--students",
+                    "2",
+                    "--repo",
+                    str(repo),
+                    "--public-host",
+                    "10.9.8.7",
+                    "--dry-run",
+                ],
                 cwd=REPO,
                 capture_output=True,
                 text=True,
@@ -199,6 +235,10 @@ class CliDryRunTest(unittest.TestCase):
             self.assertIn("fallback-agent-02-codex:/home/node/.codex", result.stdout)
             self.assertIn("-p 0.0.0.0:4200:4172", result.stdout)
             self.assertIn("-p 0.0.0.0:8200:4174", result.stdout)
+            self.assertIn("AGENT_HOSTING_ENABLED=0", result.stdout)
+            self.assertIn("http://10.9.8.7:4200/", result.stdout)
+            self.assertIn("http://localhost:4200/", result.stdout)
+            self.assertIn("http://10.9.8.7:8200/", result.stdout)
             self.assertIn("/usr/local/bin/agent-entrypoint.sh", result.stdout)
             self.assertNotIn("/var/run/docker.sock", result.stdout)
             self.assertNotIn("/home/archit", result.stdout)

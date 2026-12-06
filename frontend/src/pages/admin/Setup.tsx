@@ -141,6 +141,13 @@ export default function AdminSetup() {
   const [freezeConfig, setFreezeConfig] = useState(false)
   const [timeForm, setTimeForm] = useState({ delta: '300', reason: 'OUTAGE', reason_text: '', user_id: '' })
   const [scoreForm, setScoreForm] = useState({ team_id: '', points: '', reason: '', confirmed: false })
+  const [levelReason, setLevelReason] = useState('Event shape update')
+  const [executionMinLevel, setExecutionMinLevel] = useState('3')
+
+  useEffect(() => {
+    const raw = (configQ.data?.current_config?.execution as Record<string, unknown> | undefined)?.min_level
+    if (typeof raw === 'number') setExecutionMinLevel(String(raw))
+  }, [configQ.data])
 
   useEffect(() => {
     if (!stageId || !stages.some((stage) => stage.id === stageId)) {
@@ -249,8 +256,68 @@ export default function AdminSetup() {
     }
   }
 
-  async function adjustTime(e: React.FormEvent) {
-    e.preventDefault()
+  function levelsEnabledMap(): Record<string, unknown> {
+    const levels = configQ.data?.current_config?.levels as Record<string, unknown> | undefined
+    const enabled = levels?.enabled
+    return enabled && typeof enabled === 'object' ? (enabled as Record<string, unknown>) : {}
+  }
+
+  function levelOn(n: number): boolean {
+    const value = levelsEnabledMap()[String(n)]
+    return typeof value === 'boolean' ? value : n <= 2
+  }
+
+  function executionValue(): Record<string, unknown> {
+    const execution = configQ.data?.current_config?.execution
+    return execution && typeof execution === 'object' ? (execution as Record<string, unknown>) : {}
+  }
+
+  /** Save one event-shape change through the existing step-up config endpoint. */
+  async function saveEventShape(patch: (base: Record<string, unknown>) => Record<string, unknown>, notice: string) {
+    if (!eventId || !elevated || levelReason.trim().length < 5) return
+    setBusy(true)
+    clearMessages()
+    try {
+      const next = patch({ ...(configQ.data?.current_config ?? {}) })
+      await api(`/v1/admin/events/${eventId}/config`, {
+        method: 'POST',
+        body: { config: next, reason: levelReason.trim(), freeze: false },
+      })
+      setNotice(notice)
+      await queryClient.invalidateQueries({ queryKey: ['admin-config-revisions', eventId] })
+      await queryClient.invalidateQueries({ queryKey: ['admin-events'] })
+    } catch (err) {
+      showError(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function toggleLevel(n: number, on: boolean) {
+    // The flow is linear: the backend treats the ACTIVE levels as the
+    // contiguous prefix, so enabling Level 4 while Level 3 is off waits.
+    void saveEventShape((base) => {
+      const levels = { ...((base.levels as Record<string, unknown> | undefined) ?? {}) }
+      const enabled = { ...levelsEnabledMap(), [String(n)]: on }
+      return { ...base, levels: { ...levels, enabled } }
+    }, `Level ${n} ${on ? 'enabled' : 'disabled'}.`)
+  }
+
+  function saveExecution(practiceEnabled: boolean) {
+    void saveEventShape(
+      (base) => ({
+        ...base,
+        execution: {
+          ...((base.execution as Record<string, unknown> | undefined) ?? {}),
+          practice_enabled: practiceEnabled,
+          min_level: Number(executionMinLevel),
+        },
+      }),
+      'Practice runner policy saved.',
+    )
+  }
+
+  async function adjustTime(e: React.FormEvent) {    e.preventDefault()
     // The endpoint requires step-up verification for every staff role, so the
     // submit stays gated on the elevation window opened by the panel above
     // (F-02: organizers previously had no way to elevate on this page).
@@ -480,7 +547,56 @@ export default function AdminSetup() {
             )}
           </Panel>
 
-          <Panel exhibit="04" title="Time adjustment">
+          <Panel exhibit="04" title="Levels and practice runner">
+            <p className="muted small" style={{ marginTop: 0 }}>
+              The event runs Levels 1 and 2 by default. Levels 3 and 4 are hidden everywhere until enabled here. The
+              bounded command runner is a Level 2+ practice surface; Level 1 never has a terminal. Changes need the
+              step-up confirmation above and are saved as an audited configuration revision.
+            </p>
+            <div className="stack" style={{ gap: 10 }}>
+              {[1, 2, 3, 4].map((n) => (
+                <label key={n} className="small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <input
+                    type="checkbox"
+                    checked={levelOn(n)}
+                    disabled={busy || !elevated || n === 1}
+                    onChange={(e) => toggleLevel(n, e.target.checked)}
+                  />
+                  Level {n}{n === 1 ? ' (always enabled)' : ''}
+                </label>
+              ))}
+              <Field label="Change reason" htmlFor="shape-reason" required hint="3..500 characters, stored on the revision.">
+                <input id="shape-reason" className="input" minLength={5} maxLength={500} value={levelReason} onChange={(e) => setLevelReason(e.target.value)} />
+              </Field>
+              <div className="grid-2">
+                <Field label="Practice runner" htmlFor="exec-practice" hint="Approved commands only, in the isolated execution container.">
+                  <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <input
+                      id="exec-practice"
+                      type="checkbox"
+                      checked={executionValue().practice_enabled === true}
+                      disabled={busy || !elevated}
+                      onChange={(e) => saveExecution(e.target.checked)}
+                    />
+                    Enabled for this event
+                  </label>
+                </Field>
+                <Field label="Minimum level with a terminal" htmlFor="exec-min-level">
+                  <select id="exec-min-level" className="select" value={executionMinLevel} disabled={busy || !elevated} onChange={(e) => setExecutionMinLevel(e.target.value)}>
+                    <option value="2">Level 2</option>
+                    <option value="3">Level 3</option>
+                    <option value="4">Level 4</option>
+                  </select>
+                </Field>
+              </div>
+              <Button size="sm" disabled={busy || !elevated} onClick={() => saveExecution(executionValue().practice_enabled === true)}>
+                Save runner policy
+              </Button>
+              {!elevated && <p className="muted small">Confirm your password above to change the event shape.</p>}
+            </div>
+          </Panel>
+
+          <Panel exhibit="05" title="Time adjustment">
             <form onSubmit={adjustTime} className="stack" style={{ gap: 12 }}>
               <div className="grid-2">
                 <Field label="Stage" htmlFor="time-stage" required>
@@ -545,7 +661,7 @@ export default function AdminSetup() {
           </Panel>
 
           {isAdmin && (
-            <Panel exhibit="05" title="Manual score adjustment" actions={!elevated ? <StepUpGateHint /> : undefined}>
+            <Panel exhibit="06" title="Manual score adjustment" actions={!elevated ? <StepUpGateHint /> : undefined}>
               <form onSubmit={adjustScore} className="stack" style={{ gap: 12 }}>
                 <div className="grid-2">
                   <Field label="Stage" htmlFor="score-stage" required>
