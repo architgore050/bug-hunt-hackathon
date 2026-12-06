@@ -13,6 +13,7 @@ import {
   LockIcon,
   ReceiptIcon,
   ShieldIcon,
+  SidequestIcon,
   SubmitArrowIcon,
   TrophyIcon,
   UserIcon,
@@ -168,6 +169,7 @@ const NAV: Record<string, Array<{ to: string; label: string; icon: IconComponent
     { to: '/app/submissions', label: 'Submissions', icon: SubmitArrowIcon, roles: ['participant'] },
     { to: '/app/results', label: 'Results', icon: ReceiptIcon, roles: ['participant'] },
     { to: '/app/leaderboard', label: 'Leaderboard', icon: TrophyIcon, roles: ['participant'] },
+    { to: '/app/sidequests', label: 'Side Quests', icon: SidequestIcon, roles: ['participant'] },
     { to: '/app/account', label: 'Account', icon: UserIcon, roles: ['participant'] },
   ],
 }
@@ -361,18 +363,40 @@ function ShellSidebar({
             <small>{resume.kind === 'completed' ? 'done' : resume.kind === 'pre_event' ? 'soon' : 'wait'}</small>
           </span>
         )}
-        {restItems.map((item) => (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            className={({ isActive }) => `shell-nav__item ${isActive ? 'is-active' : ''}`}
-            aria-label={item.label}
-            title={item.label}
-          >
-            <item.icon size={15} />
-            <span>{item.label}</span>
-          </NavLink>
-        ))}
+        {restItems.map((item) => {
+          // Side Quests unlock only once the server pointer reaches Level 3;
+          // before that the entry stays visible but disabled, mirroring the
+          // "Current level" gating above.
+          if (item.to === '/app/sidequests') {
+            const unlocked = pointer !== null && pointer.level_no >= 3
+            if (!unlocked) {
+              return (
+                <span
+                  key={item.to}
+                  className="shell-nav__item is-disabled"
+                  aria-disabled="true"
+                  title="Side Quests unlock in Level 3"
+                >
+                  <item.icon size={15} />
+                  <span>{item.label}</span>
+                  <small>soon</small>
+                </span>
+              )
+            }
+          }
+          return (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              className={({ isActive }) => `shell-nav__item ${isActive ? 'is-active' : ''}`}
+              aria-label={item.label}
+              title={item.label}
+            >
+              <item.icon size={15} />
+              <span>{item.label}</span>
+            </NavLink>
+          )
+        })}
       </nav>
 
       <div className="shell-sidebar__levels">
