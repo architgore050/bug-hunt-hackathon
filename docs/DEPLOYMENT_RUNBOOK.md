@@ -520,3 +520,70 @@ Intended request routing (the ONLY components that may route to the staff API):
   (`http://127.0.0.1:5174` via `npm run dev:staff -- --host 127.0.0.1`, or
   open it by IP) than the participant console (`http://localhost:5173`) —
   otherwise the two `bhctf_refresh` cookies overwrite each other.
+
+## 7. Lean event profile (Fall Back, 6 December 2026)
+
+The event deployment is the lean profile: it runs the platform and the
+bounded execution runner, and nothing else. This section is the checklist for
+that shape.
+
+### 7.1 What runs
+
+| Component | Lean profile | Notes |
+| --- | --- | --- |
+| Participant API, staff API, evaluator worker, PostgreSQL, nginx | ON | Section 6 process/credential model. |
+| Execution runner containers | ON (bounded practice commands only) | `execution.practice_enabled=true`, `execution.min_level=2`: the approved-command terminal is available on Level 2 (and 3/4 when enabled), never on Level 1. Isolated fallback only; no interactive shell. |
+| Coding-agent IDE containers | OFF | `scripts/run_agent_containers.py` starts the per-student app containers without an agent session by default (`AGENT_HOSTING_ENABLED=0`); `--agents` opts in. No agent container is started automatically. |
+| Levels 3 and 4 | OFF by default | The event runs Levels 1 and 2. Enable a level in Setup -> "Levels and practice runner" (or in the event config JSON `levels.enabled`). |
+
+Lean hosting rules:
+
+- Do not provision `run_agent_containers` (or Codespaces) for the event. The
+  per-student app containers in `docs/LOCAL_AGENT_HOSTING.md` remain available
+  when students need a browser-tryable app; they host the Marina app only.
+- The execution runner is the only containerized compute the platform
+  provisions, and it is bounded: allowlisted commands, wall limit, capped
+  output, no network, no GT access.
+- Levels 3/4 stages may still exist in the database; hiding is server-side
+  (`levels.enabled`) and the gate refuses a disabled level with
+  `LEVEL_DISABLED`. Do not delete the stages: re-enabling a level must work
+  without a reseed.
+
+### 7.2 Event schedule
+
+The published windows are Level 1 16:15-16:45 IST, Level 2 16:45-17:45 IST and
+the podium 17:45-18:00 IST on 6 December 2026. They are stage rows
+(`app.stages.starts_at` / `ends_at`), set by the organizer through the staff
+console or the staff API; `backend/seed.py` carries the same schedule in
+`EVENT_LEVEL_WINDOWS` for an event-day seed (`SEED_EVENT_SCHEDULE=event`; the
+test suite pins `synthetic` so it never depends on the clock). Verify with the
+participant call `GET /v1/levels` (each level's `starts_at` / `ends_at`).
+
+### 7.3 Projector and podium
+
+The projector is a staff route, not a separate service:
+
+- Open `https://<staff-origin>/projector` full screen. The page has no
+  console chrome and polls the server every 5 s.
+- The SERVER decides the mode: live standings until the last level window
+  ends, then ONLY the giant top-three podium (team names + points). The browser
+  clock is never consulted.
+- Manual override: `/admin/podium` (organizer/admin) forces
+  `podium`/`leaderboard` or returns to `auto`; every override is audited and
+  stored in the event config `ceremony` block.
+
+Quick tunnel for the projector (ephemeral, staff-authenticated screen):
+
+```bash
+# On the organizer laptop, with the staff origin reachable (event stack: 15174):
+cloudflared tunnel --url http://127.0.0.1:15174 --no-autoupdate
+# cloudflared prints https://<random>.trycloudflare.com
+# Open https://<random>.trycloudflare.com/projector on the projector and sign in
+# as a staff account once. Record the hostname for the operator:
+echo "https://<random>.trycloudflare.com/projector" > logs/projector-tunnel.url
+```
+
+The hostname is ephemeral and changes on every quick-tunnel restart; the
+durable option is a named tunnel hostname (section 6 / `logs/cloudflared-config.yml`
+already routes the staff hostname). Never point the projector tunnel at the
+participant origin, and keep the staff origin behind the staff login.
