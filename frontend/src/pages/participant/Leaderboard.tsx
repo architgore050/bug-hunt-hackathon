@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { api, ApiRequestError } from '../../lib/api'
 import type { LeaderboardResponse } from '../../lib/types'
 import { fmtDateTime, fmtPoints } from '../../lib/format'
-import { useStateQuery, useTeamQuery } from '../../lib/event-session'
+import { useRecordsStage, useTeamQuery } from '../../lib/event-session'
 import { Chip, EmptyState, ErrorBanner, LoadingShell, PageHeader, Panel, Podium, StatusChip } from '../../ui/components'
 
 const PENDING_RELEASE = 'Results pending release'
@@ -10,12 +10,15 @@ const PENDING_RELEASE = 'Results pending release'
 export default function Leaderboard() {
   // REM-055: the shared ['state'] subscription (10 s active, 60 s otherwise)
   // lives in event-session.useStateQuery; the shell and this page share one
-  // cache entry.
-  const stateQ = useStateQuery()
+  // cache entry. The records stage resolves from the level catalog first: in
+  // a four-level event /v1/state's round is the classic main stage, whose
+  // board is not the level board.
+  const records = useRecordsStage()
+  const { stateQ, levels, selected, chooseStage } = records
   // Own-team marking for the podium; shared ['team'] cache with the shell.
   const teamQ = useTeamQuery()
   const myTeamId = teamQ.data?.team_id
-  const stageId = stateQ.data?.round?.id ?? null
+  const stageId = records.stageId
   const visibility = stateQ.data?.leaderboard_visibility ?? 'hidden'
   // REM-055: the state payload carries a leaderboard_version marker; feeding
   // it into the snapshot query key means the board is only re-fetched when
@@ -66,6 +69,26 @@ export default function Leaderboard() {
           </>
         }
       />
+
+      {levels.length > 1 && (
+        <div className="field" style={{ width: 320, maxWidth: '100%' }}>
+          <label className="field-label" htmlFor="board-level">Level</label>
+          <div className="select-wrap">
+            <select
+              id="board-level"
+              className="select"
+              value={selected?.stage_id ?? ''}
+              onChange={(e) => chooseStage(e.target.value)}
+            >
+              {levels.map((l) => (
+                <option key={l.stage_id} value={l.stage_id}>
+                  L{l.level_no} - {l.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
 
       {lbQ.isLoading && <LoadingShell label="Loading leaderboard" />}
       {lbQ.isError && !blocked && <ErrorBanner error={lbQ.error} onRetry={() => void lbQ.refetch()} />}

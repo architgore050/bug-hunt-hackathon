@@ -20,6 +20,7 @@ import {
 } from './api-levels'
 import type {
   LevelStatus,
+  LevelSummary,
   LevelsResponse,
   ProgressResponse,
   TeamPointsResponse,
@@ -163,6 +164,46 @@ export function useStateQuery() {
     refetchInterval: (query) => ((query.state.data as StateResponse | undefined)?.round?.status === 'active' ? 10_000 : 60_000),
     staleTime: 5_000,
   })
+}
+
+/* ---------- records stage selection ---------- */
+
+/**
+ * The level stage a records page shows by default: the most recently released
+ * level (the freshest published results), then the level in play, then the
+ * last level. Empty for a classic-only event, where /v1/state's round stays
+ * the records stage.
+ */
+export function pickRecordsStage(levels: LevelSummary[] | null | undefined): LevelSummary | null {
+  const list = levels ?? []
+  if (list.length === 0) return null
+  const released = list.filter((l) => l.status === 'released' || l.status === 'final')
+  if (released.length > 0) return released[released.length - 1]
+  return list.find((l) => l.gate_allowed) ?? list[list.length - 1]
+}
+
+/**
+ * Shared stage selection for the participant records pages (Results and
+ * Leaderboard). A four-level event keeps its scores on the LEVEL stages,
+ * while /v1/state's round is the classic main stage whenever the event also
+ * has one (the Fall Back event ships both). Binding records to round hid
+ * published level results behind an unpublished main stage; this hook reads
+ * the level catalog first and only falls back to round for a classic event.
+ */
+export function useRecordsStage() {
+  const stateQ = useStateQuery()
+  const levelsQ = useLevelsQuery()
+  const [choice, setChoice] = useState('')
+  const levels = levelsQ.data?.levels ?? []
+  const selected = levels.find((l) => l.stage_id === choice) ?? pickRecordsStage(levels)
+  return {
+    stateQ,
+    levelsQ,
+    levels,
+    selected,
+    stageId: selected?.stage_id ?? stateQ.data?.round?.id ?? null,
+    chooseStage: setChoice,
+  }
 }
 
 /* ---------- Continue / Resume derivation (pure) ---------- */

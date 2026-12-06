@@ -1,7 +1,7 @@
 import { Fragment, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, ApiRequestError } from '../../lib/api'
-import { useStateQuery } from '../../lib/event-session'
+import { useRecordsStage } from '../../lib/event-session'
 import type { ResultsResponse, SubmissionRow } from '../../lib/types'
 import { fmtDateTime, fmtPoints } from '../../lib/format'
 import { Chip, EmptyState, ErrorBanner, LoadingShell, PageHeader, Panel, Stat, StatGrid, StatusChip } from '../../ui/components'
@@ -21,9 +21,12 @@ const PENDING_RELEASE = 'Results pending release'
 export default function Results() {
   // REM-055: the shared ['state'] subscription (10 s while the round is
   // active, 60 s otherwise) lives in event-session.useStateQuery; the shell
-  // and this page share one cache entry.
-  const stateQ = useStateQuery()
-  const stageId = stateQ.data?.round?.id ?? null
+  // and this page share one cache entry. The records stage resolves from the
+  // level catalog first: in a four-level event /v1/state's round is the
+  // classic main stage, whose results are not the level results.
+  const records = useRecordsStage()
+  const { stateQ, levels, selected, chooseStage } = records
+  const stageId = records.stageId
 
   const resultsQ = useQuery({
     queryKey: ['results', stageId],
@@ -90,11 +93,31 @@ export default function Results() {
         lede="Per-stage points, verdicts, and the score ledger once the server releases them."
         chips={
           <>
-            <StatusChip value={stateQ.data?.round?.status ?? null} />
+            <StatusChip value={selected?.status ?? stateQ.data?.round?.status ?? null} />
             <Chip tone="muted">stage {stageId.slice(0, 8)}</Chip>
           </>
         }
       />
+
+      {levels.length > 1 && (
+        <div className="field" style={{ width: 320, maxWidth: '100%' }}>
+          <label className="field-label" htmlFor="records-level">Level</label>
+          <div className="select-wrap">
+            <select
+              id="records-level"
+              className="select"
+              value={selected?.stage_id ?? ''}
+              onChange={(e) => chooseStage(e.target.value)}
+            >
+              {levels.map((l) => (
+                <option key={l.stage_id} value={l.stage_id}>
+                  L{l.level_no} - {l.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
 
       {resultsQ.isLoading && <LoadingShell label="Loading results" />}
       {resultsQ.isError && !blocked && <ErrorBanner error={resultsQ.error} onRetry={() => void resultsQ.refetch()} />}
