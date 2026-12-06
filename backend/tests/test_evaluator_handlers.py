@@ -443,7 +443,9 @@ def test_llm_decision_replaces_deterministic_match_and_records_provenance(evalua
             {"sid": submission_id},
         ).scalar_one()
     provenance = details["decisions"][0]
-    assert provenance["source"] == "llm"
+    assert provenance["source"] == "mixed"
+    assert provenance["winner"] == "llm"
+    assert provenance["llm_outcome"] == "accept_full"
     assert provenance["model"] == "mock-model"
     assert len(provenance["prompt_hash"]) == 64
     assert provenance["latency_ms"] >= 0
@@ -470,7 +472,8 @@ def test_level_llm_decision_can_accept_where_deterministic_would_only_route_to_r
             text("SELECT details FROM audit.entries WHERE action = 'scoring.llm_decision' AND entity_id = :sid"),
             {"sid": submission_id},
         ).scalar_one()
-    assert details["decisions"][0]["source"] == "llm"
+    assert details["decisions"][0]["source"] == "mixed"
+    assert details["decisions"][0]["winner"] == "llm"
     # Location aligned but category outside the family: the deterministic
     # engine can only route this to reviewer confirmation, never auto-score.
     assert details["decisions"][0]["deterministic_outcome"] == "accept_partial"
@@ -736,6 +739,20 @@ def test_level_full_match_persists_one_claim_evidence_entry_and_review_job(level
     assert len(jobs) == 1
     assert jobs[0]["kind"] == "create_review_item"
     assert jobs[0]["payload"]["reason"] == "auto_accept_confirm"
+
+
+def test_llm_provenance_is_not_written_when_the_feature_is_disabled(level_case):
+    _insert_bug(level_case)
+    submission_id = _insert_submission(level_case, "level_report", {"level_no": 1, "flags": [_level_flag()]})
+
+    evaluator_level.evaluate_level_submission({"submission_id": submission_id, "level_no": 1})
+
+    assert _submission_row(submission_id)["status"] == "matched_auto"
+    with app_session() as session:
+        entries = session.execute(
+            text("SELECT count(*) FROM audit.entries WHERE action = 'scoring.llm_decision'")
+        ).scalar_one()
+    assert entries == 0
 
 
 def test_level_duplicate_submission_stays_duplicate_without_another_award(level_case):

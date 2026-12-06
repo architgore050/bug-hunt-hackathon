@@ -115,24 +115,78 @@ def test_disabled_flag_never_calls_the_endpoint():
     assert result.provenance == {"source": "deterministic"}
 
 
-def test_valid_llm_decision_replaces_the_deterministic_outcome():
-    # Deterministic would accept; the model rejects. The LLM decision wins.
+def test_llm_decision_wins_when_its_weighted_support_is_higher():
+    # Deterministic would accept; the model rejects with high confidence and
+    # a dominant LLM weight, so the mixed decision follows the model.
     assert decide(REPORT, [_bug()], RULES, set()).outcome == "accept_full"
 
     result = _score(
         handler=lambda request: httpx.Response(
             200, json=_chat_response(_content(outcome="reject_invalid", matched_bug_code=None))
-        )
+        ),
+        settings=_settings(llm_scoring_deterministic_weight=0.1, llm_scoring_llm_weight=0.9),
     )
 
     assert result.decision.outcome == "reject_invalid"
     assert result.decision.bug is None
-    assert result.provenance["source"] == "llm"
+    assert result.provenance["source"] == "mixed"
+    assert result.provenance["winner"] == "llm"
     assert result.provenance["model"] == "test-model"
     assert len(result.provenance["prompt_hash"]) == 64
-    assert result.provenance["confidence"] == 0.9
+    assert result.provenance["llm_confidence"] == 0.9
     assert result.provenance["latency_ms"] >= 0
     assert result.provenance["deterministic_outcome"] == "accept_full"
+    assert result.provenance["weights"] == {"deterministic": 0.1, "llm": 0.9}
+
+
+def test_equal_weights_keep_the_deterministic_accept_when_the_llm_is_unsure():
+    # Deterministic accept_full has confidence 1.0 (0.5 support at equal
+    # weights); a low-confidence LLM needs_review cannot outvote it.
+    result = _score(
+        handler=lambda request: httpx.Response(
+            200, json=_chat_response(_content(outcome="needs_review", confidence=0.3))
+        )
+    )
+
+    assert result.decision.outcome == "accept_full"
+    assert result.provenance["winner"] == "deterministic"
+    assert result.provenance["llm_outcome"] == "needs_review"
+
+
+def test_weights_are_normalized():
+    def run(weight_det: float, weight_llm: float):
+        return _score(
+            handler=lambda request: httpx.Response(
+                200, json=_chat_response(_content(outcome="reject_invalid", matched_bug_code=None))
+            ),
+            settings=_settings(
+                llm_scoring_deterministic_weight=weight_det,
+                llm_scoring_llm_weight=weight_llm,
+            ),
+        )
+
+    small = run(0.2, 0.8)
+    large = run(2.0, 8.0)
+
+    assert small.decision.outcome == large.decision.outcome
+    assert small.provenance["weights"] == large.provenance["weights"] == {"deterministic": 0.2, "llm": 0.8}
+
+
+def test_duplicate_stays_duplicate_even_when_the_llm_accepts():
+    result = score_report(
+        report=REPORT,
+        report_text=f"{REPORT['description']} {REPORT['evidence']}",
+        category="logic",
+        locations=None,
+        candidates=[_bug()],
+        rule_set=RULES,
+        already_awarded_units={"BUG-1"},
+        settings=_settings(llm_scoring_deterministic_weight=0.1, llm_scoring_llm_weight=0.9),
+        http_client=_client(lambda request: httpx.Response(200, json=_chat_response(_content(outcome="accept_full")))),
+    )
+
+    assert result.decision.outcome == "duplicate"
+    assert result.provenance["winner"] == "deterministic"
 
 
 def test_valid_llm_decision_can_pick_a_different_candidate():
@@ -142,10 +196,12 @@ def test_valid_llm_decision_can_pick_a_different_candidate():
             200, json=_chat_response(_content(matched_bug_code="BUG-2", outcome="accept_partial"))
         ),
         candidates=candidates,
+        settings=_settings(llm_scoring_deterministic_weight=0.1, llm_scoring_llm_weight=0.9),
     )
 
     assert result.decision.outcome == "accept_partial"
     assert result.decision.bug.code == "BUG-2"
+    assert result.provenance["winner"] == "llm"
     # Features are recomputed for the chosen bug, not copied from the LLM.
     assert result.decision.features.location_score == 0.0
 
@@ -179,6 +235,25 @@ def test_invalid_llm_payloads_fall_back_to_the_deterministic_decision(content):
     assert result.provenance["source"] == "deterministic"
     assert result.provenance["fallback_reason"]
     assert result.provenance["model"] == "test-model"
+
+
+@pytest.mark.parametrize(
+    ("report", "locations"),
+    [
+        ({**REPORT, "line_start": 1, "line_end": 40}, None),  # span over the cap
+        ({**REPORT, "file_path": ""}, None),  # missing file
+        (REPORT, []),  # multi-location report with no locations
+        (REPORT, [{"file_path": "app/handler.py", "line_start": 1, "line_end": 40}]),
+    ],
+)
+def test_structural_rejections_cannot_be_overridden_by_the_model(report, locations):
+    def handler(request):  # pragma: no cover - must not run
+        raise AssertionError("the model must not be called for a structurally invalid report")
+
+    result = _score(handler=handler, report=report, locations=locations)
+
+    assert result.decision.outcome == "reject_invalid"
+    assert result.provenance == {"source": "deterministic"}
 
 
 def test_timeout_retries_are_bounded_then_fall_back():
@@ -220,10 +295,15 @@ def test_http_429_then_success_uses_the_llm_decision():
             return httpx.Response(429)
         return httpx.Response(200, json=_chat_response(_content(outcome="reject_invalid", matched_bug_code=None)))
 
-    result = _score(handler=handler, sleep=lambda _seconds: None)
+    result = _score(
+        handler=handler,
+        sleep=lambda _seconds: None,
+        settings=_settings(llm_scoring_deterministic_weight=0.1, llm_scoring_llm_weight=0.9),
+    )
 
     assert calls["n"] == 2
-    assert result.provenance["source"] == "llm"
+    assert result.provenance["source"] == "mixed"
+    assert result.provenance["winner"] == "llm"
     assert result.decision.outcome == "reject_invalid"
 
 
@@ -270,11 +350,13 @@ def test_multi_location_valid_llm_decision():
     result = _score(
         handler=lambda request: httpx.Response(200, json=_chat_response(_content(outcome="needs_review"))),
         locations=locations,
+        settings=_settings(llm_scoring_deterministic_weight=0.1, llm_scoring_llm_weight=0.9),
     )
 
     assert result.decision.outcome == "needs_review"
     assert result.decision.bug.code == "BUG-1"
-    assert result.provenance["source"] == "llm"
+    assert result.provenance["source"] == "mixed"
+    assert result.provenance["winner"] == "llm"
 
 
 def test_prompt_contains_report_candidates_windows_and_never_the_api_key():
@@ -283,10 +365,13 @@ def test_prompt_contains_report_candidates_windows_and_never_the_api_key():
     system, user = build_prompt(REPORT, [_bug()], windows)
 
     assert "untrusted DATA" in system
+    assert "SAME ROOT CAUSE" in system
+    assert "not an answer key" in system
     assert "BUG-1" in user
     assert "wrong row" in user
     assert "Synthetic ground-truth explanation." in user
     assert "10: line 10" in user
+    assert '"origin": "reported+ground_truth"' in user
     assert "sk-test-secret-value" not in system + user
 
 
@@ -306,6 +391,26 @@ def test_source_windows_merge_overlapping_ranges_and_clamp_to_file():
     assert windows[0]["line_start"] == 8
     assert windows[0]["line_end"] == 14
     assert windows[0]["lines"][0] == "8: l8"
+    assert windows[0]["origin"] == "reported+ground_truth"
+
+
+def test_source_windows_tag_reported_and_ground_truth_origins_separately():
+    sources = {"app/handler.py": [f"l{number}" for number in range(1, 201)]}
+    report = {"file_path": "app/handler.py", "line_start": 10, "line_end": 12}
+    bug = GtBugView(
+        bug_id="id-BUG-1",
+        code="BUG-1",
+        points=100,
+        category="logic",
+        severity="high",
+        root_cause_group="group",
+        locations=[GtLocation("app/handler.py", 150, 152)],
+    )
+    windows = source_windows_for(sources, report, [bug], radius=2)
+
+    assert [window["origin"] for window in windows] == ["reported", "ground_truth"]
+    assert windows[0]["line_start"] == 8
+    assert windows[1]["line_start"] == 148
 
 
 def test_source_windows_are_bounded():
@@ -332,6 +437,35 @@ def test_parse_accepts_a_fenced_json_block():
     assert parsed.outcome == "accept_full"
 
 
+def test_documented_env_variable_names_map_to_settings(monkeypatch):
+    for name, value in {
+        "LLM_SCORING_ENABLED": "true",
+        "LLM_SCORING_BASE_URL": "https://llm.example.test/v1",
+        "LLM_SCORING_MODEL": "env-model",
+        "LLM_SCORING_API_KEY": "env-secret-value",
+        "LLM_SCORING_TIMEOUT_S": "7.5",
+        "LLM_SCORING_MAX_ATTEMPTS": "2",
+        "LLM_SCORING_DETERMINISTIC_WEIGHT": "0.25",
+        "LLM_SCORING_LLM_WEIGHT": "0.75",
+        "LLM_SCORING_SESSION_ID": "session-123",
+    }.items():
+        monkeypatch.setenv(name, value)
+
+    settings = Settings()
+
+    assert settings.llm_scoring_enabled is True
+    assert settings.llm_scoring_base_url == "https://llm.example.test/v1"
+    assert settings.llm_scoring_model == "env-model"
+    assert settings.llm_scoring_api_key.get_secret_value() == "env-secret-value"
+    assert settings.llm_scoring_timeout_s == 7.5
+    assert settings.llm_scoring_max_attempts == 2
+    assert settings.llm_scoring_deterministic_weight == 0.25
+    assert settings.llm_scoring_llm_weight == 0.75
+    assert settings.llm_scoring_session_id == "session-123"
+    # SecretStr keeps the key out of any repr/log surface.
+    assert "env-secret-value" not in repr(settings)
+
+
 def test_enabled_requires_base_url_model_and_key():
     with pytest.raises(ValueError):
         Settings(llm_scoring_enabled=True)
@@ -351,3 +485,10 @@ def test_timeout_and_attempt_bounds_are_validated():
         Settings(llm_scoring_max_attempts=0)
     with pytest.raises(ValueError):
         Settings(llm_scoring_max_attempts=6)
+
+
+def test_mixing_weights_are_validated():
+    with pytest.raises(ValueError):
+        Settings(llm_scoring_deterministic_weight=0, llm_scoring_llm_weight=0)
+    with pytest.raises(ValueError):
+        Settings(llm_scoring_deterministic_weight=-1, llm_scoring_llm_weight=1)
