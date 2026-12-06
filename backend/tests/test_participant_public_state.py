@@ -105,8 +105,8 @@ def test_public_event_exposes_only_allowlisted_fields_and_is_cacheable(client):
             "ends_at": ends_at.isoformat(),
             "timezone": "Asia/Kolkata",
             "duration_minutes": 180,
-            "max_participants": 50,
-            "max_teams": 12,
+            "max_participants": 1000,
+            "max_teams": 1000,
             "rules_version": 1,
             "format": public_summary,
         }

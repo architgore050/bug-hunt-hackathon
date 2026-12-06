@@ -265,7 +265,7 @@ EVENT_CONFIG = {
         "main_score": "restoring application functionality",
         "ctf": "optional bonus, capped",
     },
-    "capacity_note": "Provisional dev/test caps: 50 participants / 12 teams. Final caps must be load-tested (ADR-011).",
+    "capacity_note": "Provisional dev/test caps: 1000 participants / 1000 teams. Final caps must be load-tested (ADR-011).",
 }
 
 STAGE_CONFIG = {
@@ -1013,7 +1013,7 @@ def main(
                 "INSERT INTO app.events (id, tenant_id, slug, name, status, timezone, duration_minutes, "
                 "max_participants, max_teams, rules_version, config) VALUES "
                 "(CAST(:i AS uuid), CAST(:t AS uuid), 'fall-back-2026', 'Fall Back - Full-Stack Software Debugging Challenge', "
-                "'configured', 'Asia/Kolkata', 180, 50, 12, 1, CAST(:c AS jsonb))"
+                "'configured', 'Asia/Kolkata', 180, 1000, 1000, 1, CAST(:c AS jsonb))"
             ),
             {"i": event_id, "t": tenant_id, "c": json.dumps(EVENT_CONFIG)},
         )

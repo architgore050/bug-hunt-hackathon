@@ -154,8 +154,8 @@ class Event(AppBase):
     ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     timezone: Mapped[str] = mapped_column(String(60), default="Asia/Kolkata", nullable=False)
     duration_minutes: Mapped[int] = mapped_column(Integer, default=180, server_default=text("180"), nullable=False)
-    max_participants: Mapped[int] = mapped_column(Integer, default=50, server_default=text("50"), nullable=False)
-    max_teams: Mapped[int] = mapped_column(Integer, default=12, server_default=text("12"), nullable=False)
+    max_participants: Mapped[int] = mapped_column(Integer, default=1000, server_default=text("1000"), nullable=False)
+    max_teams: Mapped[int] = mapped_column(Integer, default=1000, server_default=text("1000"), nullable=False)
     rules_version: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"), nullable=False)
     # frozen at publication; {scoring: {...}, features: {...}, capacity_note: str, schedule: [...]}
     config: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"), nullable=False)
