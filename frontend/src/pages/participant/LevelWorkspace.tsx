@@ -52,7 +52,7 @@ import {
 import type { ArtifactSummary, FlagDraft, LevelSubmitBody } from '../../lib/api-levels'
 import { guardRedirect, nodePath } from '../../lib/guards'
 import { useLevelsQuery, useProgressQuery, useServerNow } from '../../lib/event-session'
-import { api, ApiRequestError, newIdempotencyKey } from '../../lib/api'
+import { ApiRequestError, newIdempotencyKey } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
 import {
   clearWorkspaceState,
@@ -87,7 +87,7 @@ import {
   createDraftAutosave,
 } from '../../lib/workspace-sync/legacy-draft'
 import type { DraftAutosaveStatus } from '../../lib/workspace-sync/legacy-draft'
-import { BuildPanel } from '../../components/workspace/BuildPanel'
+import { CommandPanel } from '../../components/workspace/editor/CommandPanel'
 import { ArtifactsPanel } from '../../components/workspace/ArtifactsPanel'
 import { UploadDialog } from '../../components/workspace/UploadDialog'
 import type { StagedArtifact } from '../../components/workspace/UploadDialog'
@@ -142,18 +142,6 @@ export default function LevelWorkspace() {
     gcTime: 0,
   })
 
-  const configQ = useQuery({
-    queryKey: ['config'],
-    queryFn: async () => {
-      try {
-        return await api<{ runner_enabled: boolean }>('/v1/config')
-      } catch {
-        return null
-      }
-    },
-    staleTime: 60_000,
-  })
-
   /* ---------- workspace state ---------- */
   const [flags, setFlags] = useState<FlagDraft[]>([])
   const [tabs, setTabs] = useState<string[]>([])
@@ -172,7 +160,6 @@ export default function LevelWorkspace() {
   const [uploadOpen, setUploadOpen] = useState(false)
   const [submitOpen, setSubmitOpen] = useState(false)
   const [submitConfirmEmpty, setSubmitConfirmEmpty] = useState(false)
-  const [submitMode, setSubmitMode] = useState<'compute_diff' | 'artifact'>('compute_diff')
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<ApiRequestError | null>(null)
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle')
@@ -501,7 +488,6 @@ export default function LevelWorkspace() {
     if (wsFrozen) return
     setSubmitConfirmEmpty(confirmEmpty)
     idemKeyRef.current = newIdempotencyKey()
-    if (editable) setSubmitMode(artifact ? 'artifact' : 'compute_diff')
     setSubmitOpen(true)
   }
 
@@ -511,8 +497,12 @@ export default function LevelWorkspace() {
     setSubmitting(true)
     setSubmitError(null)
     setSaveStatus('submit-queued')
+    // The submit target is chosen automatically: a staged artifact wins,
+    // otherwise the server computes the diff from the saved draft. The client
+    // never offers a manual choice; it only mirrors the rule the server
+    // enforces (artifact_id when present, else compute_diff).
     const body: LevelSubmitBody = editable
-      ? submitMode === 'artifact' && artifact
+      ? artifact
         ? { artifact_id: artifact.artifact_id }
         : { compute_diff: true }
       : { flags, confirm_empty: submitConfirmEmpty }
@@ -1020,9 +1010,10 @@ export default function LevelWorkspace() {
                 )}
                 {activePath && editable && (
                   /* v3.6 component 3: CodeMirror lifecycle editor + durable
-                     revision autosave + level clipboard policy + bounded
-                     command runner. doc state lives in CodeMirror; the page
-                     keeps its diff/submit flow through onDocChange. */
+                     revision autosave + level clipboard policy. doc state lives
+                     in CodeMirror; the page keeps its diff/submit flow through
+                     onDocChange. The bounded command runner is composed into
+                     the bottom "Build and run" panel. */
                   <WorkspaceEditor
                     serverLevel={ws.level_no}
                     copyPasteOptedIn={ws.copy_paste_opted_in === true}
@@ -1040,10 +1031,6 @@ export default function LevelWorkspace() {
                     leaseToken={activeLease?.lease_token ?? null}
                     deadlineMs={ws?.ends_at_effective ? Date.parse(ws.ends_at_effective) : null}
                     frozen={wsFrozen || fileLoadBlocked}
-                    allowedCommands={ws?.allowed_commands ?? null}
-                    /* The server challenge_version_id keys the execution
-                       allowlist + practice dispatch (CommandPanel). */
-                    challengeVersionId={ws.challenge_id}
                     onDocChange={(path, content) => {
                       if (path === activePath) onEdit(content)
                     }}
@@ -1151,7 +1138,13 @@ export default function LevelWorkspace() {
             onTab={(id) => setBottomTab(id as BottomTabId)}
           >
             {editable && bottomTab === 'build' && (
-              <BuildPanel runnerEnabled={configQ.data ? configQ.data.runner_enabled : null} />
+              <CommandPanel
+                workspaceId={syncWorkspaceId}
+                levelNo={ws.level_no}
+                challengeVersionId={ws.challenge_id}
+                allowedCommands={ws.allowed_commands ?? null}
+                disabled={false}
+              />
             )}
             {editable && bottomTab === 'artifacts' && (
               <ArtifactsPanel
@@ -1241,25 +1234,13 @@ export default function LevelWorkspace() {
         {editable ? (
           <div style={{ display: 'grid', gap: 8 }}>
             <p style={{ margin: 0 }}>You cannot return to this level after submitting.</p>
-            <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <input
-                type="radio"
-                name="bhctf-submit-mode"
-                checked={submitMode === 'compute_diff'}
-                onChange={() => setSubmitMode('compute_diff')}
-              />
-              Submit the computed diff of my saved edits (recommended)
-            </label>
-            <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <input
-                type="radio"
-                name="bhctf-submit-mode"
-                checked={submitMode === 'artifact'}
-                onChange={() => setSubmitMode('artifact')}
-                disabled={!artifact}
-              />
-              Submit the staged artifact{artifact ? `: ${artifact.filename}` : ' (stage one via Upload artifact)'}
-            </label>
+            <div className="notice-inline small" role="status">
+              {artifact ? (
+                <span>{`This submits your staged artifact: ${artifact.filename} (${artifact.kind}).`}</span>
+              ) : (
+                <span>This submits your current saved changes as a diff.</span>
+              )}
+            </div>
           </div>
         ) : (
           <p style={{ margin: 0 }}>
