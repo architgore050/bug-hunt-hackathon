@@ -11,6 +11,7 @@ import { AdminShell } from './admin/AdminShell'
 import { SelectedEventProvider } from './admin/SelectedEvent'
 import AdminOverview from './pages/admin/Overview'
 import AdminParticipants from './pages/admin/Participants'
+import AdminRegistrationImport from './pages/admin/RegistrationImport'
 import WalkInRegistration from './pages/admin/WalkInRegistration'
 import AdminEvaluations from './pages/admin/Evaluations'
 import AdminScoreboard from './pages/admin/Scoreboard'
@@ -85,6 +86,7 @@ export default function StaffApp() {
       >
         <Route index element={<AdminOverview />} />
         <Route path="participants" element={<AdminParticipants />} />
+        <Route path="registration-import" element={<AdminRegistrationImport />} />
         <Route path="evaluations" element={<AdminEvaluations />} />
         <Route path="scoreboard" element={<AdminScoreboard />} />
         <Route path="malpractice" element={<AdminMalpractice />} />

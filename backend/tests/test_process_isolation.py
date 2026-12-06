@@ -578,6 +578,7 @@ _PARTICIPANT_ROUTE_INVENTORY = frozenset(
         ("HEAD", "/redoc"),
         ("HEAD", "/v1/docs"),
         ("HEAD", "/v1/openapi.json"),
+        ("PATCH", "/v1/team"),
         ("PATCH", "/v1/workspaces/{workspace_id}/changes"),
         ("POST", "/v1/auth/login"),
         ("POST", "/v1/auth/logout"),
@@ -632,6 +633,8 @@ _PARTICIPANT_ROUTE_INVENTORY = frozenset(
 # must consciously update this set in the same PR.
 _STAFF_ROUTE_INVENTORY = frozenset(
     {
+        ("POST", "/v1/admin/events/{event_id}/registration-import/commit"),
+        ("POST", "/v1/admin/events/{event_id}/registration-import/preview"),
         ("DELETE", "/v1/admin/events/{event_id}/participants/{user_id}"),
         ("DELETE", "/v1/me/sessions/{session_id}"),
         ("GET", "/"),

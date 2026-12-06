@@ -854,6 +854,87 @@ def my_team(p: Principal = Depends(get_principal)):
     }
 
 
+class TeamNameIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+
+
+@router.patch("/team")
+def set_my_team_name(body: TeamNameIn, request: Request, p: Principal = Depends(get_principal)):
+    """Leader-only, one-time confirmation of a provisional imported team name.
+
+    The registration import has no team-name column in the Google Form, so it
+    creates template names marked ``name_provisional`` (migration 0038). The
+    member who submitted the form is the leader (``is_lead``, with the
+    flow.is_team_lead fallback for teams that predate the flag) and may confirm
+    or replace that name once. The team is resolved from the caller's token
+    membership, never from the body, and a confirmed name can never change.
+    """
+    name = " ".join(body.name.split())
+    if len(name) < 2 or any(ord(ch) < 32 or ord(ch) == 127 for ch in name):
+        raise ApiError(
+            "VALIDATION_ERROR",
+            details={"name": "Team name must be 2 to 120 printable characters."},
+        )
+    rate_limit(f"team-rename:{p.id}", limit=10, window_s=300)
+
+    with app_session() as s:
+        member = _member(s, p)
+        team_id = str(member["team_id"])
+        require_team_in_tenant(s, team_id, p.tenant_id)
+        team = (
+            s.execute(
+                text(
+                    "SELECT id, name, name_provisional, event_id FROM app.teams WHERE id = CAST(:t AS uuid) FOR UPDATE"
+                ),
+                {"t": team_id},
+            )
+            .mappings()
+            .first()
+        )
+        if team is None:
+            raise ApiError("NOT_FOUND")
+        if not flow.is_team_lead(s, team_id, p.id):
+            raise ApiError("AUTH_FORBIDDEN")
+        if not team["name_provisional"]:
+            # One-time: a replay of the confirmed name is a harmless success,
+            # any other change is refused.
+            if name == str(team["name"]):
+                return {"team_id": team_id, "team_name": name, "name_provisional": False, "replay": True}
+            raise ApiError(
+                "VALIDATION_ERROR",
+                details={"name": "This team name is already confirmed and can no longer be changed."},
+            )
+        clash = s.execute(
+            text(
+                "SELECT 1 FROM app.teams WHERE event_id = CAST(:e AS uuid) "
+                "AND lower(name) = lower(:n) AND id <> CAST(:t AS uuid) LIMIT 1"
+            ),
+            {"e": str(team["event_id"]), "n": name, "t": team_id},
+        ).first()
+        if clash is not None:
+            raise ApiError(
+                "VALIDATION_ERROR",
+                details={"name": "Another team in this event already uses that name."},
+            )
+        previous_name = str(team["name"])
+        s.execute(
+            text("UPDATE app.teams SET name = :n, name_provisional = false WHERE id = CAST(:t AS uuid)"),
+            {"n": name, "t": team_id},
+        )
+        audit_write(
+            s,
+            actor_id=p.id,
+            actor_role=p.role,
+            action="team.name_confirmed",
+            entity_type="team",
+            entity_id=team_id,
+            request_id=request.state.request_id,
+            event_scope=f"event:{team['event_id']}",
+            details={"previous_name": previous_name, "name": name, "renamed": previous_name != name},
+        )
+    return {"team_id": team_id, "team_name": name, "name_provisional": False, "replay": False}
+
+
 @router.get("/team/score")
 def team_score(p: Principal = Depends(get_principal)):
     with app_session() as s:

@@ -445,7 +445,7 @@ Participants without a password choose one at first sign-in. Staff receive an ad
                           <td className="mono small">{participant.email}</td>
                           <td>{participant.name}</td>
                           <td>{participant.team_name}</td>
-                          <td><Chip tone={participant.password_set ? 'ok' : 'warn'}>{participant.password_set ? 'set' : 'first sign-in pending'}</Chip></td>
+                          <td><Chip tone={participant.password_set ? 'ok' : 'warn'}>{participant.password_set ? 'active' : 'invited (no password)'}</Chip></td>
                           {isAdmin && (
                             <td style={{ minWidth: 280 }}>
                               <div className="stack" style={{ gap: 8 }}>
