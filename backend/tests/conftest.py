@@ -235,6 +235,11 @@ def seeded_db(_test_db, _gt_engine):
     # (test_level_settings.py). Keeping the other suites on four levels avoids
     # rewriting every Level 3/4 workspace test.
     seed_module.EVENT_CONFIG.setdefault("levels", {})["enabled"] = {"1": True, "2": True, "3": True, "4": True}
+    # The shipped Fall Back event keeps the leaderboard always visible (owner
+    # decision). The suite runs the gated default so the release/publication
+    # contracts stay pinned; the always-visible behavior has its own tests
+    # (test_participant_leaderboard_results.py) that flip the flag explicitly.
+    seed_module.EVENT_CONFIG.setdefault("leaderboard", {})["always_visible"] = False
     seed_main(reset=True, app_url=APP_URL, gt_url=GT_URL, admin_url=ADMIN_URL)
     return TEST_DB
 

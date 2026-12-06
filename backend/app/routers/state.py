@@ -19,7 +19,7 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import text
 
-from .. import level_settings
+from .. import leaderboard_config, level_settings
 from ..db import app_session, db_now
 from ..deps import Principal, get_principal, require_role
 from ..errors import ApiError
@@ -181,6 +181,11 @@ def round_state(
             {"s": str(stage["id"])},
         ).first()
         paused = stage["status"] == "paused"
+        # Owner decision: an always-visible event reports the participant
+        # board as visible regardless of snapshot publication state.
+        leaderboard_visibility = lb[1] or "hidden"
+        if p.role == "participant" and leaderboard_config.always_visible(stage["event_config"]):
+            leaderboard_visibility = "visible"
     payload = {
         "server_time": now.isoformat(),
         "round": {
@@ -197,7 +202,7 @@ def round_state(
         "rules_version": stage["rules_version"],
         "announcements_version": int(ann_v),
         "leaderboard_version": int(lb[0] or 0),
-        "leaderboard_visibility": lb[1] or "hidden",
+        "leaderboard_visibility": leaderboard_visibility,
         # Per-event level enablement (levels 3/4 default off): one server-owned
         # map for every surface that must hide a level the event does not run.
         "levels_enabled": {
