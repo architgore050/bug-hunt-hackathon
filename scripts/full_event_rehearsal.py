@@ -337,6 +337,12 @@ def phase_preflight() -> str | None:
     if not av.get("intact"):
         finding("audit hash chain is BROKEN; all result release is fail-closed until it is repaired "
                 "(re-provision the DB or restore the chain). broken_at=%s" % av.get("broken_at"))
+    # P2: surface dead-lettered jobs up front (they never complete and block release).
+    sh = oc.get(f"{STAFF}/v1/admin/system/health").json()
+    dead = int((sh.get("jobs") or {}).get("dead", 0))
+    if dead > 0:
+        finding("%d dead-lettered job(s) present pre-event; requeue or clear them before go-live "
+                "(dead jobs fail-close release)." % dead)
     evs = oc.get(f"{STAFF}/v1/admin/events").json()["events"]
     if not evs:
         check("an event exists", False, "no events")
