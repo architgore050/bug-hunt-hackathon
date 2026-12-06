@@ -13,6 +13,7 @@ dependency in CI).
 from __future__ import annotations
 
 import io
+import uuid
 import zipfile
 from xml.sax.saxutils import escape
 
@@ -76,22 +77,43 @@ def _col_letters(idx: int) -> str:
     return out
 
 
-def make_xlsx(rows: list[dict[int, object]], headers: list[str] | None = None) -> bytes:
-    """Build a minimal valid .xlsx (inline strings, no sharedStrings) in memory."""
+def make_xlsx(
+    rows: list[dict[int, object]],
+    headers: list[str] | None = None,
+    *,
+    use_shared_strings: bool = False,
+    numeric_columns: frozenset[int] = frozenset(),
+) -> bytes:
+    """Build a minimal valid .xlsx in memory.
+
+    Mirrors the real Google Sheets export mechanics when asked: text cells can
+    go through ``xl/sharedStrings.xml`` (``use_shared_strings``) and selected
+    columns can be raw numeric cells (``numeric_columns``), like the export's
+    Timestamp and transaction-ID cells.
+    """
     headers = headers if headers is not None else REAL_HEADERS
+    shared: list[str] = []
+    shared_index: dict[str, int] = {}
+
+    def _cell(col: int, row_num: int, value: object) -> str:
+        ref = f"{_col_letters(col)}{row_num}"
+        raw = str(value)
+        if col in numeric_columns:
+            return f'<c r="{ref}"><v>{escape(raw)}</v></c>'
+        if use_shared_strings:
+            if raw not in shared_index:
+                shared_index[raw] = len(shared)
+                shared.append(raw)
+            return f'<c r="{ref}" t="s"><v>{shared_index[raw]}</v></c>'
+        return f'<c r="{ref}" t="inlineStr"><is><t>{escape(raw)}</t></is></c>'
+
     # row 1 is header; data rows start at sheet row 2
     sheet_rows_xml = []
-    header_cells = "".join(
-        f'<c r="{_col_letters(c)}{1}" t="inlineStr"><is><t>{escape(str(h))}</t></is></c>'
-        for c, h in enumerate(headers, start=1)
-    )
+    header_cells = "".join(_cell(c, 1, h) for c, h in enumerate(headers, start=1))
     sheet_rows_xml.append(f'<row r="1">{header_cells}</row>')
     for r_off, row in enumerate(rows, start=1):
         sheet_row_num = 1 + r_off
-        cells = "".join(
-            f'<c r="{_col_letters(c)}{sheet_row_num}" t="inlineStr"><is><t>{escape(str(v))}</t></is></c>'
-            for c, v in sorted(row.items())
-        )
+        cells = "".join(_cell(c, sheet_row_num, v) for c, v in sorted(row.items()))
         sheet_rows_xml.append(f'<row r="{sheet_row_num}">{cells}</row>')
     sheet_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -132,6 +154,13 @@ def make_xlsx(rows: list[dict[int, object]], headers: list[str] | None = None) -
             "</Relationships>",
         )
         zf.writestr("xl/worksheets/sheet1.xml", sheet_xml)
+        if use_shared_strings:
+            items = "".join(f"<si><t>{escape(s)}</t></si>" for s in shared)
+            zf.writestr(
+                "xl/sharedStrings.xml",
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                f'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{items}</sst>',
+            )
     return buf.getvalue()
 
 
@@ -260,6 +289,36 @@ def test_leader_email_from_either_column():
     assert teams[0].leader_email == "leader@x.edu"
 
 
+def test_parse_shared_strings_and_numeric_cells():
+    """The real Google Sheets export stores text in sharedStrings and numbers raw."""
+    row = {
+        1: "46358.9",
+        2: "Leader Person",
+        3: "25BAI10001",
+        4: "leader@x.edu",
+        5: "Duo (2): ₹119/-",
+        8: "Leader Person",
+        9: "25BAI10001",
+        10: "Second Person",
+        11: "25BAI10002",
+    }
+    data = make_xlsx([row], use_shared_strings=True, numeric_columns=frozenset({1}))
+    teams, _ = parse_registration_xlsx(data)
+    team = teams[0]
+    assert team.timestamp.startswith("2026-12-02T")  # Excel serial converted, not left raw
+    assert [m.name for m in team.members] == ["Leader Person", "Second Person"]
+    assert team.members[0].email == "leader@x.edu"
+    assert team.declared_team_size == 2
+
+
+def test_convert_uses_template_and_flags_invalid_email():
+    row = solo_row("Leader", "R1", email="not-an-email", member_name="Leader", member_reg="R1")
+    report = convert_registration_xlsx(make_xlsx([row]), team_name_template="Squad {n}")
+    assert report["teams"][0]["proposed_name"] == "Squad 1"
+    codes = {a["code"] for a in report["anomalies"]}
+    assert "INVALID_EMAIL" in codes
+
+
 def test_convert_registration_xlsx_shape_and_anomalies():
     rows = [
         quadra_row("Kanika", "26BAI10354", "k@x.edu", "Kanika", "26BAI10354", "T", "T2", "M", "M3", "A", "A4"),
@@ -282,6 +341,17 @@ def test_invalid_xlsx_rejected():
         parse_registration_xlsx(b"not a zip")
     with pytest.raises(ApiError):
         parse_registration_xlsx(b"")
+
+
+def test_oversized_zip_member_rejected(monkeypatch):
+    """A small compressed archive must not be allowed to expand without bound."""
+    from app import registration_import as ri
+    from app.errors import ApiError
+
+    monkeypatch.setattr(ri, "MAX_XLSX_UNCOMPRESSED_BYTES", 200)
+    data = make_xlsx([solo_row("Leader", "R1", "l@x.edu", member_name="Leader", member_reg="R1")])
+    with pytest.raises(ApiError):
+        ri.parse_registration_xlsx(data)
 
 
 # ---------------------------------------------------------------------------
@@ -492,11 +562,144 @@ def test_require_all_members_have_email_strict(staff_client):
     assert any(e["code"] == "MISSING_EMAIL_STRICT" for e in body["errors"])
 
 
+def test_strict_mode_blocks_invalid_email(staff_client):
+    event_id = _event_id()
+    staff = _staff(staff_client, step_up=True)
+    row = solo_row("Leader", "R1", email="not-an-email", member_name="Leader", member_reg="R1")
+    r = _post(staff, event_id, "preview", make_xlsx([row]), fields={"require_all_members_have_email": "true"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["can_commit"] is False
+    assert any(e["code"] == "MISSING_EMAIL_STRICT" for e in body["errors"])
+
+
+def test_duplicate_rendered_team_name_blocks(staff_client):
+    event_id = _event_id()
+    staff = _staff(staff_client, step_up=True)
+    rows = [
+        solo_row("First Leader", "R1", "a@x.edu", member_name="First Leader", member_reg="R1"),
+        solo_row("Second Leader", "R2", "b@x.edu", member_name="Second Leader", member_reg="R2"),
+    ]
+    r = _post(staff, event_id, "preview", make_xlsx(rows), fields={"team_name_template": "Team X"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["can_commit"] is False
+    assert any(e["code"] == "TEAM_NAME_COLLISION" for e in body["errors"])
+    # the colliding row is not counted as another team to create
+    assert body["summary"]["teams_to_create"] == 1
+
+
+def test_participant_cap_counts_existing_tenant_users(staff_client, staff_identity_app_session):
+    """An existing tenant account joining the event counts toward max_participants."""
+    event_id = _event_id()
+    existing_email = "existing.person@x.edu"
+    with app_session() as s:
+        tenant_id = s.execute(
+            text("SELECT tenant_id FROM app.events WHERE id = CAST(:e AS uuid)"), {"e": event_id}
+        ).scalar_one()
+        current = s.execute(
+            text(
+                "SELECT count(DISTINCT tm.user_id) FROM app.team_members tm "
+                "JOIN app.teams t ON t.id = tm.team_id WHERE t.event_id = CAST(:e AS uuid)"
+            ),
+            {"e": event_id},
+        ).scalar_one()
+        s.execute(
+            text(
+                "INSERT INTO app.users (id, tenant_id, email, name, role, password_hash) "
+                "VALUES (CAST(:i AS uuid), CAST(:t AS uuid), :e, 'Existing Person', 'participant', NULL)"
+            ),
+            {"i": str(uuid.uuid4()), "t": tenant_id, "e": existing_email},
+        )
+        s.execute(
+            text("UPDATE app.events SET max_participants = :m WHERE id = CAST(:e AS uuid)"),
+            {"m": int(current) + 1, "e": event_id},
+        )
+
+    staff = _staff(staff_client, step_up=True)
+    duo = {
+        1: "46358.0",
+        2: "Existing Person",
+        3: "R1",
+        4: existing_email,
+        5: "Duo (2): ₹119/-",
+        8: "Existing Person",
+        9: "R1",
+        10: "New Person",
+        11: "R2",
+    }
+    r = _post(staff, event_id, "preview", make_xlsx([duo]))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert any(e["code"] == "PARTICIPANT_CAP_EXCEEDED" for e in body["errors"]), body["summary"]
+
+
+def test_closed_event_refused(staff_client, staff_identity_app_session):
+    event_id = _event_id()
+    with app_session() as s:
+        s.execute(text("UPDATE app.events SET status = 'closed' WHERE id = CAST(:e AS uuid)"), {"e": event_id})
+    staff = _staff(staff_client, step_up=True)
+    r = _post(staff, event_id, "preview", _sample_file())
+    assert r.status_code == 422, r.text
+    assert r.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
 def test_invalid_team_name_template(staff_client):
     event_id = _event_id()
     staff = _staff(staff_client, step_up=True)
     r = _post(staff, event_id, "preview", _sample_file(), fields={"team_name_template": "Team {bogus}"})
     assert r.status_code == 422, r.text
+    # an unbounded padding spec would allocate a huge string server-side
+    r = _post(staff, event_id, "preview", _sample_file(), fields={"team_name_template": "Team {n:999999999}"})
+    assert r.status_code == 422, r.text
+
+
+def test_team_cap_enforced(staff_client, staff_identity_app_session):
+    event_id = _event_id()
+    with app_session() as s:
+        current = s.execute(
+            text("SELECT count(*) FROM app.teams WHERE event_id = CAST(:e AS uuid)"), {"e": event_id}
+        ).scalar_one()
+        s.execute(
+            text("UPDATE app.events SET max_teams = :m WHERE id = CAST(:e AS uuid)"),
+            {"m": int(current), "e": event_id},
+        )
+    staff = _staff(staff_client, step_up=True)
+    r = _post(staff, event_id, "preview", _sample_file())
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["can_commit"] is False
+    assert any(e["code"] == "TEAM_CAP_EXCEEDED" for e in body["errors"])
+
+
+def test_non_participant_account_email_blocks(staff_client):
+    event_id = _event_id()
+    staff = _staff(staff_client, step_up=True)
+    row = solo_row("Organizer", "R1", "organizer@example.com", member_name="Organizer", member_reg="R1")
+    r = _post(staff, event_id, "preview", make_xlsx([row]))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["can_commit"] is False
+    assert any(e["code"] == "NON_PARTICIPANT_ACCOUNT" for e in body["errors"])
+
+
+def test_participant_already_in_another_team_blocks(staff_client):
+    event_id = _event_id()
+    with app_session() as s:
+        email = s.execute(
+            text(
+                "SELECT u.email FROM app.users u JOIN app.team_members tm ON tm.user_id = u.id "
+                "JOIN app.teams t ON t.id = tm.team_id WHERE t.event_id = CAST(:e AS uuid) LIMIT 1"
+            ),
+            {"e": event_id},
+        ).scalar_one()
+    staff = _staff(staff_client, step_up=True)
+    row = solo_row("Seeded Participant", "R999", email, member_name="Seeded Participant", member_reg="R999")
+    r = _post(staff, event_id, "preview", make_xlsx([row]))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["can_commit"] is False
+    assert any(e["code"] == "PARTICIPANT_IN_OTHER_TEAM" for e in body["errors"])
 
 
 def test_cli_convert_mode(capsys, tmp_path):

@@ -53,7 +53,6 @@ Never imports ``gt`` or any ground-truth symbol; operates exclusively on the
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import io
 import re
@@ -62,7 +61,6 @@ import zipfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.utils import parseaddr
-from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
@@ -77,6 +75,9 @@ from .flow import init_participant_flow
 from .tenancy import require_event_in_tenant
 
 MAX_XLSX_BYTES = 4 * 1024 * 1024
+# The compressed upload is bounded by MAX_XLSX_BYTES, but XML expands: cap each
+# member we read so a crafted archive cannot exhaust the staff API's memory.
+MAX_XLSX_UNCOMPRESSED_BYTES = 32 * 1024 * 1024
 DEFAULT_TEAM_NAME_TEMPLATE = "Team {n:02d} - {leader}"
 SYNTHETIC_EMAIL_DOMAIN = "import.invalid"
 
@@ -356,11 +357,25 @@ def _parse_declared_team_size(raw_size: str) -> int | None:
     return None
 
 
+def _read_zip_member(zf: zipfile.ZipFile, name: str) -> bytes:
+    """Read one archive member, refusing members that expand past the cap."""
+    info = zf.getinfo(name)
+    if info.file_size > MAX_XLSX_UNCOMPRESSED_BYTES:
+        raise ApiError(
+            "VALIDATION_ERROR",
+            details={
+                "file": f"Workbook member {name} expands to {info.file_size} bytes, over the "
+                f"{MAX_XLSX_UNCOMPRESSED_BYTES // (1024 * 1024)} MiB import limit."
+            },
+        )
+    return zf.read(name)
+
+
 def _read_xlsx_shared_strings(zf: zipfile.ZipFile) -> list[str]:
     """Read xl/sharedStrings.xml if present."""
     if "xl/sharedStrings.xml" not in zf.namelist():
         return []
-    root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+    root = ET.fromstring(_read_zip_member(zf, "xl/sharedStrings.xml"))
     strings: list[str] = []
     for si in root.findall("s:si", _XML_NS):
         parts = [t.text or "" for t in si.findall(".//s:t", _XML_NS)]
@@ -376,7 +391,7 @@ def _read_xlsx_sheet_rows(zf: zipfile.ZipFile, shared_strings: list[str]) -> lis
     if not sheet_paths:
         raise ApiError("VALIDATION_ERROR", details={"file": "No worksheet found in .xlsx archive."})
 
-    sheet_root = ET.fromstring(zf.read(sheet_paths[0]))
+    sheet_root = ET.fromstring(_read_zip_member(zf, sheet_paths[0]))
     parsed_rows: list[tuple[int, dict[int, str]]] = []
     for row_el in sheet_root.findall(".//s:row", _XML_NS):
         r_attr = row_el.attrib.get("r")
@@ -585,7 +600,12 @@ def render_team_name(template: str, index_1based: int, leader_name: str, leader_
 
 
 def validate_team_name_template(template: str) -> str:
-    """Reject templates referencing unknown fields; return the template."""
+    """Reject templates referencing unknown fields or unbounded format specs."""
+    if len(template) > 200:
+        raise ApiError(
+            "VALIDATION_ERROR",
+            details={"team_name_template": "Template is too long (max 200 characters)."},
+        )
     fields = re.findall(r"\{([a-zA-Z_][a-zA-Z0-9_]*)", template)
     unknown = sorted(set(fields) - TEMPLATE_KEYS)
     if unknown:
@@ -595,6 +615,17 @@ def validate_team_name_template(template: str) -> str:
                 "team_name_template": f"Unknown placeholder(s): {', '.join(unknown)}. Use {{n}}, {{leader}}, {{reg_no}}."
             },
         )
+    # A format spec like {n:999999999} would allocate a huge padding string;
+    # the only spec this template needs is zero-padded {n:02d}.
+    for expr in re.findall(r"\{([^{}]*)\}", template):
+        parts = expr.split("!", 1)
+        tail = parts[1] if len(parts) == 2 else parts[0]
+        _, _, spec = tail.partition(":")
+        if spec and not re.fullmatch(r"0?\d{0,2}d", spec):
+            raise ApiError(
+                "VALIDATION_ERROR",
+                details={"team_name_template": "Only zero-padded integer format specs such as {n:02d} are supported."},
+            )
     try:
         template.format(n=1, leader="X", reg_no="Y")
     except (KeyError, IndexError, ValueError) as exc:
@@ -655,7 +686,11 @@ def build_registration_import_preview(
     ).mappings():
         existing_membership_by_user[str(row["user_id"])] = dict(row)
 
-    current_team_count = len(existing_teams_by_lower)
+    current_team_count = int(
+        session.execute(
+            text("SELECT count(*) FROM app.teams WHERE event_id = CAST(:e AS uuid)"), {"e": event_id}
+        ).scalar_one()
+    )
     max_teams = int(event["max_teams"])
     max_participants = int(event["max_participants"])
     max_team_members = int(settings.max_team_members)
@@ -673,7 +708,9 @@ def build_registration_import_preview(
 
     seen_reg_across_teams: dict[str, int] = {}
     seen_email_in_file: dict[str, int] = {}
+    proposed_name_rows: dict[str, int] = {}
     teams_to_create_count = 0
+    teams_existing_count = 0
     participants_to_create_count = 0
     participants_existing_count = 0
     participants_already_in_team_count = 0
@@ -702,6 +739,22 @@ def build_registration_import_preview(
             transaction_id=parsed_row.transaction_id,
         )
 
+        # Two response rows must never render to the same team name: the commit
+        # would create two same-named teams, and a re-run would then match both
+        # rows to the first team and merge the members. The default template
+        # includes {n}, so this only fires on a custom template without it.
+        first_row_with_name = proposed_name_rows.get(norm_proposed)
+        if first_row_with_name is not None:
+            msg = (
+                f"Row {parsed_row.row_number}: proposed team name {proposed_name!r} is also produced by "
+                f"row {first_row_with_name}; make the template unique (for example include {{n}})."
+            )
+            team_prev.team_status = "error"
+            team_prev.errors.append(msg)
+            preview.errors.append({"row_number": parsed_row.row_number, "code": "TEAM_NAME_COLLISION", "message": msg})
+        else:
+            proposed_name_rows[norm_proposed] = parsed_row.row_number
+
         # --- no usable member identity on this row ---
         if not parsed_row.members:
             msg = (
@@ -718,14 +771,12 @@ def build_registration_import_preview(
             continue
 
         if existing_team is None:
-            if not opts.create_teams:
-                msg = (
-                    f"Row {parsed_row.row_number}: team {proposed_name!r} does not exist and create_teams is disabled."
-                )
-                team_prev.errors.append(msg)
-                preview.errors.append({"row_number": parsed_row.row_number, "code": "UNKNOWN_TEAM", "message": msg})
-            else:
-                if current_team_count + teams_to_create_count >= max_teams:
+            if team_prev.team_status != "error":
+                if not opts.create_teams:
+                    msg = f"Row {parsed_row.row_number}: team {proposed_name!r} does not exist and create_teams is disabled."
+                    team_prev.errors.append(msg)
+                    preview.errors.append({"row_number": parsed_row.row_number, "code": "UNKNOWN_TEAM", "message": msg})
+                elif current_team_count + teams_to_create_count >= max_teams:
                     msg = f"Row {parsed_row.row_number}: event team cap ({max_teams}) would be exceeded by {proposed_name!r}."
                     team_prev.errors.append(msg)
                     preview.errors.append(
@@ -733,8 +784,8 @@ def build_registration_import_preview(
                     )
                 else:
                     teams_to_create_count += 1
-        else:
-            existing_teams_by_lower[norm_proposed] = existing_team
+        elif team_prev.team_status != "error":
+            teams_existing_count += 1
 
         if parsed_row.declared_team_size is not None and parsed_row.declared_team_size != len(parsed_row.members):
             note = (
@@ -1007,18 +1058,19 @@ def build_registration_import_preview(
 
         preview.teams.append(team_prev)
 
-    projected_participants = (
-        int(
-            session.execute(
-                text(
-                    "SELECT count(DISTINCT tm.user_id) FROM app.team_members tm "
-                    "JOIN app.teams t ON t.id = tm.team_id WHERE t.event_id = CAST(:e AS uuid)"
-                ),
-                {"e": event_id},
-            ).scalar_one()
-        )
-        + participants_to_create_count
+    current_participant_count = int(
+        session.execute(
+            text(
+                "SELECT count(DISTINCT tm.user_id) FROM app.team_members tm "
+                "JOIN app.teams t ON t.id = tm.team_id WHERE t.event_id = CAST(:e AS uuid)"
+            ),
+            {"e": event_id},
+        ).scalar_one()
     )
+    # Both brand-new accounts AND existing tenant accounts that are not yet in
+    # this event end up as event participants after the import, so both count
+    # toward max_participants (members already in a team are already counted).
+    projected_participants = current_participant_count + participants_to_create_count + participants_existing_count
 
     if projected_participants > max_participants:
         msg = f"Import would bring event participants to {projected_participants}, exceeding cap {max_participants}."
@@ -1029,7 +1081,7 @@ def build_registration_import_preview(
         "blank_rows_skipped": blank_rows_skipped,
         "teams_total": len(preview.teams),
         "teams_to_create": teams_to_create_count,
-        "teams_existing": len(preview.teams) - teams_to_create_count,
+        "teams_existing": teams_existing_count,
         "participants_total": total_parsed_members,
         "participants_to_create": participants_to_create_count,
         "participants_existing": participants_existing_count,
@@ -1042,7 +1094,7 @@ def build_registration_import_preview(
             "current_teams": current_team_count,
             "projected_teams": current_team_count + teams_to_create_count,
             "max_teams": max_teams,
-            "current_participants": projected_participants - participants_to_create_count,
+            "current_participants": current_participant_count,
             "projected_participants": projected_participants,
             "max_participants": max_participants,
         },
@@ -1230,60 +1282,50 @@ def _lookup_tenant_id(session: Session, event_id: str) -> str:
     return str(row[0])
 
 
-def decode_base64_xlsx(content_base64: str) -> bytes:
-    """Decode base64-encoded .xlsx bytes sent over JSON endpoints."""
-    if not content_base64 or not content_base64.strip():
-        raise ApiError("VALIDATION_ERROR", details={"content_base64": "Must be non-empty base64 .xlsx content."})
-    try:
-        raw = base64.b64decode(content_base64.strip(), validate=True)
-    except (ValueError, TypeError):
-        raise ApiError("VALIDATION_ERROR", details={"content_base64": "Invalid base64 encoding."}) from None
-    if len(raw) > MAX_XLSX_BYTES:
-        raise ApiError(
-            "VALIDATION_ERROR",
-            details={"content_base64": f"Decoded file exceeds the {MAX_XLSX_BYTES // (1024 * 1024)} MiB limit."},
-        )
-    return raw
-
-
-def load_xlsx_from_path(file_path: str | Path) -> bytes:
-    """Read ``.xlsx`` bytes from a filesystem path."""
-    p = Path(file_path)
-    if not p.is_file():
-        raise ApiError("VALIDATION_ERROR", details={"file": f"File not found: {p}"})
-    return p.read_bytes()
-
-
-def convert_registration_xlsx(data: bytes, filename: str = "registrations.xlsx") -> dict[str, Any]:
+def convert_registration_xlsx(
+    data: bytes,
+    filename: str = "registrations.xlsx",
+    team_name_template: str = DEFAULT_TEAM_NAME_TEMPLATE,
+) -> dict[str, Any]:
     """Pure converter: parse .xlsx bytes into structured JSON + anomalies (no DB).
 
     Used by the operator CLI in "convert" mode and for inspection. Never
     touches the database or ground truth.
     """
+    validate_team_name_template(team_name_template)
     parsed_rows, blank_rows_skipped = parse_registration_xlsx(data, filename=filename)
     file_sha256 = hashlib.sha256(data).hexdigest()
 
     teams_out: list[dict[str, Any]] = []
     anomalies: list[dict[str, Any]] = []
     seen_reg: dict[str, int] = {}
+    seen_email: dict[str, int] = {}
     total_members = 0
     for idx, parsed_row in enumerate(parsed_rows, start=1):
         leader = parsed_row.members[0] if parsed_row.members else None
         proposed_name = render_team_name(
-            DEFAULT_TEAM_NAME_TEMPLATE, idx, leader.name if leader else "", leader.registration_id if leader else ""
+            team_name_template, idx, leader.name if leader else "", leader.registration_id if leader else ""
         )
         members_out: list[dict[str, Any]] = []
         for member in parsed_row.members:
             total_members += 1
             has_email = bool(member.email.strip())
+            valid_email = has_email and is_valid_email(member.email.strip().lower())
             synthetic = (
-                ""
-                if has_email and is_valid_email(member.email.strip().lower())
-                else synthetic_email_for(member.registration_id, member.name, len(members_out))
+                "" if valid_email else synthetic_email_for(member.registration_id, member.name, len(members_out))
             )
             resolved = member.email.strip().lower() if synthetic == "" else synthetic
             reg_key = member.registration_id.lower()
-            if reg_key and reg_key in seen_reg and seen_reg[reg_key] != parsed_row.row_number:
+            if not reg_key:
+                anomalies.append(
+                    {
+                        "row_number": parsed_row.row_number,
+                        "code": "MISSING_REG_NO",
+                        "member_name": member.name,
+                        "message": "Member has no registration number.",
+                    }
+                )
+            elif reg_key in seen_reg and seen_reg[reg_key] != parsed_row.row_number:
                 anomalies.append(
                     {
                         "row_number": parsed_row.row_number,
@@ -1292,8 +1334,18 @@ def convert_registration_xlsx(data: bytes, filename: str = "registrations.xlsx")
                         "message": f"Registration ID {member.registration_id!r} already appeared in row {seen_reg[reg_key]}.",
                     }
                 )
-            elif reg_key:
+            else:
                 seen_reg[reg_key] = parsed_row.row_number
+            if has_email and not valid_email:
+                anomalies.append(
+                    {
+                        "row_number": parsed_row.row_number,
+                        "code": "INVALID_EMAIL",
+                        "member_name": member.name,
+                        "email": member.email,
+                        "message": "Member email is invalid; synthetic @import.invalid address assigned.",
+                    }
+                )
             if not has_email:
                 anomalies.append(
                     {
@@ -1304,6 +1356,17 @@ def convert_registration_xlsx(data: bytes, filename: str = "registrations.xlsx")
                         "message": "Member has no email; synthetic @import.invalid address assigned.",
                     }
                 )
+            if resolved in seen_email and seen_email[resolved] != parsed_row.row_number:
+                anomalies.append(
+                    {
+                        "row_number": parsed_row.row_number,
+                        "code": "DUPLICATE_EMAIL_IN_FILE",
+                        "email": resolved,
+                        "message": f"Email {resolved!r} already appeared in row {seen_email[resolved]}.",
+                    }
+                )
+            else:
+                seen_email[resolved] = parsed_row.row_number
             members_out.append(
                 {
                     "name": member.name,
