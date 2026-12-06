@@ -31,9 +31,11 @@ from sqlalchemy import text  # noqa: E402
 def main() -> None:
     now = datetime.now(UTC)
     with app_session() as s:
-        event = s.execute(
-            text("SELECT id, name, status FROM app.events WHERE slug='fall-back-2026' LIMIT 1")
-        ).mappings().first()
+        event = (
+            s.execute(text("SELECT id, name, status FROM app.events WHERE slug='fall-back-2026' LIMIT 1"))
+            .mappings()
+            .first()
+        )
         if not event:
             raise SystemExit("Event fall-back-2026 not found. Run the seed first (python seed.py --reset).")
         event_id = str(event["id"])
@@ -54,14 +56,18 @@ def main() -> None:
         )
 
         # 3) Locate Level 3 stage.
-        level3 = s.execute(
-            text(
-                "SELECT id, name, status, ordinal FROM app.stages "
-                "WHERE event_id = CAST(:e AS uuid) AND (lower(name) LIKE '%level 3%' OR ordinal = 3) "
-                "ORDER BY CASE WHEN lower(name) LIKE '%level 3%' THEN 0 ELSE 1 END, ordinal DESC LIMIT 1"
-            ),
-            {"e": event_id},
-        ).mappings().first()
+        level3 = (
+            s.execute(
+                text(
+                    "SELECT id, name, status, ordinal FROM app.stages "
+                    "WHERE event_id = CAST(:e AS uuid) AND (lower(name) LIKE '%level 3%' OR ordinal = 3) "
+                    "ORDER BY CASE WHEN lower(name) LIKE '%level 3%' THEN 0 ELSE 1 END, ordinal DESC LIMIT 1"
+                ),
+                {"e": event_id},
+            )
+            .mappings()
+            .first()
+        )
         if not level3:
             raise SystemExit("No Level 3 stage found. Run the level-stage seed first.")
         level3_id = str(level3["id"])
@@ -97,11 +103,16 @@ def main() -> None:
         ).first()
         if challenge:
             challenge_id = str(challenge[0])
-            teams = s.execute(
-                text("SELECT id, name FROM app.teams WHERE event_id = CAST(:e AS uuid) ORDER BY name"),
-                {"e": event_id},
-            ).mappings().all()
+            teams = (
+                s.execute(
+                    text("SELECT id, name FROM app.teams WHERE event_id = CAST(:e AS uuid) ORDER BY name"),
+                    {"e": event_id},
+                )
+                .mappings()
+                .all()
+            )
             from app.db import uuid7
+
             for team in teams:
                 exists = s.execute(
                     text(
@@ -119,20 +130,28 @@ def main() -> None:
                     )
 
         # 7) Report.
-        stages = s.execute(
-            text(
-                "SELECT name, ordinal, status, starts_at, ends_at FROM app.stages "
-                "WHERE event_id = CAST(:e AS uuid) ORDER BY ordinal, name"
-            ),
-            {"e": event_id},
-        ).mappings().all()
-        users = s.execute(
-            text(
-                "SELECT email, role FROM app.users WHERE tenant_id = (SELECT tenant_id FROM app.events WHERE id=CAST(:e AS uuid)) "
-                "AND role IN ('participant','organizer','admin') ORDER BY role, email"
-            ),
-            {"e": event_id},
-        ).mappings().all()
+        stages = (
+            s.execute(
+                text(
+                    "SELECT name, ordinal, status, starts_at, ends_at FROM app.stages "
+                    "WHERE event_id = CAST(:e AS uuid) ORDER BY ordinal, name"
+                ),
+                {"e": event_id},
+            )
+            .mappings()
+            .all()
+        )
+        users = (
+            s.execute(
+                text(
+                    "SELECT email, role FROM app.users WHERE tenant_id = (SELECT tenant_id FROM app.events WHERE id=CAST(:e AS uuid)) "
+                    "AND role IN ('participant','organizer','admin') ORDER BY role, email"
+                ),
+                {"e": event_id},
+            )
+            .mappings()
+            .all()
+        )
 
     print("=== Level 3 access ready ===")
     print(f"Event: {event['name']} ({event['status']} -> live)")
