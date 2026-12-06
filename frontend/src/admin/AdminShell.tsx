@@ -7,7 +7,7 @@ import { useAuth } from '../lib/auth'
 import { Wordmark } from '../components/chrome'
 import { Button, Chip } from '../ui/components'
 import { ToastProvider } from './ui'
-import { BellIcon, ClipboardCheckIcon, GridIcon, IncidentIcon, KeyIcon, LogoutIcon, MenuIcon, ServerIcon, SlidersIcon, TrophyIcon, UsersIcon } from './icons'
+import { BellIcon, ClipboardCheckIcon, GridIcon, IncidentIcon, KeyIcon, LogoutIcon, MenuIcon, PlusIcon, ServerIcon, SlidersIcon, TrophyIcon, UploadIcon, UsersIcon } from './icons'
 import { SettingsIcon as GearIcon, ShieldIcon, SidequestIcon } from '../ui/icons'
 import { fmtDateTime } from '../lib/format'
 import { loadReadAnnouncementIds, markAllAnnouncementsRead, markAnnouncementRead, useStaffAnnouncements, type StaffAnnouncement } from './useStaffAnnouncements'
@@ -24,6 +24,8 @@ interface NavItem {
 const NAV: NavItem[] = [
   { to: '/admin', label: 'Overview', end: true, icon: GridIcon },
   { to: '/admin/participants', label: 'Participants', icon: UsersIcon },
+  { to: '/admin/registration-import', label: 'Registration import', icon: UploadIcon },
+  { to: '/walkin', label: 'Walk-in registration', icon: PlusIcon },
   { to: '/admin/evaluations', label: 'Evaluations', icon: ClipboardCheckIcon },
   { to: '/admin/scoreboard', label: 'Scoreboard', icon: TrophyIcon },
   { to: '/admin/malpractice', label: 'Malpractice & Activity', icon: IncidentIcon },

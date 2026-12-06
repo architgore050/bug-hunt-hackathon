@@ -36,8 +36,14 @@ test('policyDomEvents: blocked levels guard the clipboard/drop classes plus the 
     // The restrictive pre-server policy blocks everything, menu included.
     const restrictive = p.policyDomEvents(p.restrictiveClipboardPolicy())
     assert.ok(restrictive.includes(p.CONTEXT_MENU_EVENT))
-    // Level 3 attaches nothing: normal copy/cut/paste and text drop.
-    assert.deepEqual(p.policyDomEvents(p.resolveClipboardPolicy(3)), [])
+    // Without a server opt-in nothing is allowed; with a server-recorded
+    // per-level opt-in, copy + paste are not intercepted (cut/drop remain).
+    const blocked3 = p.policyDomEvents(p.resolveClipboardPolicy(3))
+    assert.ok(blocked3.includes('copy') && blocked3.includes('paste'), 'copy/paste blocked without opt-in')
+    const opted3 = p.policyDomEvents(p.resolveClipboardPolicy(3, { copyPasteOptedIn: true, copyPastePenaltyPercent: 25 }))
+    assert.ok(!opted3.includes('copy'), 'copy not blocked once opted in')
+    assert.ok(!opted3.includes('paste'), 'paste not blocked once opted in')
+    assert.ok(opted3.includes('cut') && opted3.includes('drop'), 'cut/drop still blocked')
   })
 })
 

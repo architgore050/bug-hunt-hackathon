@@ -415,13 +415,15 @@ Participants without a password choose one at first sign-in. Staff receive an ad
                     </select>
                   </Field>
                   <Field label="Filter by email" htmlFor="roster-email-filter">
+                    {/* No aria-describedby: the roster-filter-note id this
+                        input once referenced never rendered anywhere on this
+                        page, so the reference was dangling. */}
                     <input
                       id="roster-email-filter"
                       className="input mono-input"
                       type="search"
                       value={emailFilter}
                       placeholder="e.g. vitstudent"
-                      aria-describedby="roster-filter-note"
                       onChange={(e) => setEmailFilter(e.target.value)}
                     />
                   </Field>
@@ -443,7 +445,7 @@ Participants without a password choose one at first sign-in. Staff receive an ad
                           <td className="mono small">{participant.email}</td>
                           <td>{participant.name}</td>
                           <td>{participant.team_name}</td>
-                          <td><Chip tone={participant.password_set ? 'ok' : 'warn'}>{participant.password_set ? 'set' : 'first sign-in pending'}</Chip></td>
+                          <td><Chip tone={participant.password_set ? 'ok' : 'warn'}>{participant.password_set ? 'active' : 'invited (no password)'}</Chip></td>
                           {isAdmin && (
                             <td style={{ minWidth: 280 }}>
                               <div className="stack" style={{ gap: 8 }}>

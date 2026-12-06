@@ -167,7 +167,7 @@ current tree before starting.
   and the requeue endpoint's attempts/lease/error reset
   (`test_requeue_resets_attempts_lease_and_error_fields`, endpoint also clears
   `lease_owner` now) are covered in the same file.
-- [ ] **DB-4. Constraint and index hardening.** **Devansh's DB-4 remainder implemented in PR #103 (upstream — closed; the living DB-4 PR is devansh1012007#72 — DB-4 complete incl. Wave 3 tenant-scoped email + the minor-bug sweep — OPEN; not yet in `main`):** participant pointer/progress/draft reads, writes, locks, joins and conflict paths are keyed on trusted `(event_id, user)`, and migration `0026_db4_constraint_hardening.sql` adds the `gt.gt_revisions` FK + `(challenge_version_id, revision_no)` unique, the two verified-missing execution-plane FKs, a partial `review_items` status index, a seed reset-order fix and a grant-drift REVOKE. Archit retains the migration-0003 event-ID uniqueness DDL (his PRs #93/#99, already in `main`). Wave 3 (tenant-local email uniqueness) was gated on owner answers and is now implemented in devansh1012007#72 (migration `0028` + slug-based tenant login), pending owner ratification (DECISIONS.md D-6). See PR #103 body (living PR: devansh1012007#72). **Does not close DB-4 in `main` until devansh1012007#72 merges.** Tenant-scope `app.users.email`
+- [ ] **DB-4. Constraint and index hardening.** **Devansh's DB-4 remainder implemented in PR #103 (upstream — closed; the living DB-4 PR is devansh1012007#72 — DB-4 complete incl. Wave 3 tenant-scoped email + the minor-bug sweep — OPEN; not yet in `main`):** participant pointer/progress/draft reads, writes, locks, joins and conflict paths are keyed on trusted `(event_id, user)`, and migration `0030_db4_constraint_hardening.sql` adds the `gt.gt_revisions` FK + `(challenge_version_id, revision_no)` unique, the two verified-missing execution-plane FKs, a partial `review_items` status index, a seed reset-order fix and a grant-drift REVOKE. Archit retains the migration-0003 event-ID uniqueness DDL (his PRs #93/#99, already in `main`). Wave 3 (tenant-local email uniqueness) was gated on owner answers and is now implemented in devansh1012007#72 (migration `0028` + slug-based tenant login), pending owner ratification (DECISIONS.md D-6). See PR #103 body (living PR: devansh1012007#72). **Does not close DB-4 in `main` until devansh1012007#72 merges.** Tenant-scope `app.users.email`
   uniqueness; add FK + `(challenge_version_id, revision_no)` unique to
   `gt.gt_revisions`; add missing FKs on the 0019 execution plane
   (`execution_jobs.team_id`/`worker_id`, `execution_leases.worker_id`,
@@ -182,6 +182,30 @@ current tree before starting.
   generic 401 with no UI indication of the culprit. The backend
   `LoginIn.tenant` API, the 0031/0032 indexes and the fail-closed ambiguity
   behavior stay; the SPA login now sends exactly the credential pair.
+  **2026-12-05 review follow-up (D-9 pass):** a three-reviewer pass over the
+  merged PR #158 found the Field describedby linkage silently skipped
+  multi-child controls (Challenges' upload form `input` + `datalist` pair:
+  `describeControl` returned an array unchanged under its `isValidElement`
+  guard). Fixed in `describeControl` (array children mapped; merged
+  describedby tokens deduped) with two regression tests in
+  `frontend/tests/render/field_hint_linkage.test.mjs`. The same pass synced
+  D-9 remnants: the `auth.py` count-probe comment still describing the
+  removed organization field, the staff sign-in page's signed-in note
+  comment, the API_REFERENCE login Body column (now shows the optional
+  API-level `tenant` key), and the pre-existing dangling
+  `aria-describedby="roster-filter-note"` on the roster email filter
+  (removed; the referenced id never rendered).
+  **2026-12-06 review follow-up (second pass over this PR):** the review of
+  the follow-up branch itself found the synthesized control key was
+  conditional on a description existing, so the control remounted (and lost
+  focus) the moment a validation error cleared - FlagPanel's Category select
+  across the invalid-to-valid transition. Fixed: `describeControl` now clones
+  the matched control with the SAME stable key in both states and only
+  attaches the merged describedby when there is one, pinned by two identity
+  regression tests (select-wrap and keyless sibling-pair shapes) plus a
+  hardened datalist assertion (the opening tag itself is checked for
+  aria-describedby; the pair's children are keyless, matching the production
+  call site).
   **Landed 2026-12-02, the migration-0003 slice only:**
   `0025_event_scoped_flow_uniqueness.sql` (constraint/concurrency tests in
   `tests/test_flow_uniqueness_event_scope.py`); the other DB-4 sub-items above
@@ -364,8 +388,8 @@ Underway by: Archit (in progress; cloud-agent one-shot): L3 side-quest structure
 - [ ] **Event-scoped flow helpers** (`backend/app/flow.py`): `get_pointer`, `get_pointer_for_update`, `advance_pointer`, `set_level_status`, `get_level_status`, `get_all_progress` re-keyed on `(event_id, user_id)`; `init_participant_flow` raises `FlowError("NOT_FOUND")`; `compute_gate`/`teammate_view` joins event-keyed.
 - [ ] **Event-scoped call sites** (`backend/app/routers/levels.py` ~24 sites, `auto_submit.py`, `workspace_submissions.py`, `jobs.py`, `routers/admin_levels.py`): thread `event_id`; 7 raw SQL statements event-keyed; missing-pointer `assert` -> 4xx `NOT_FOUND`.
 - [ ] **D-2 interim membership resolution**: deterministic `ORDER BY (e.status='live') DESC, e.created_at DESC, t.event_id, tm.team_id LIMIT 1` at 9 sites (`levels.py`, `routers/workspace.py`, `workspace_submissions.py`, `auth.py /v1/me`, `workspace.py lease issue/renew`, `submissions.py`, `challenges.py`, `auto_submit.py`). Interim pending owner Q3.
-- [ ] **Migration `backend/migrations/0027_db4_constraint_hardening.sql`**: `gt.gt_revisions` FK -> `app.challenge_versions(id) ON DELETE RESTRICT` + `UNIQUE(challenge_version_id, revision_no)`; `execution_leases.worker_id` FK -> `execution_workers`; `execution_results.lease_id` FK -> `execution_leases` (both RESTRICT, nullable preserved); partial index `ix_app_review_items_active_queue (priority, created_at, id) WHERE status IN ('open','claimed')`; `REVOKE TRUNCATE, REFERENCES, TRIGGER ON app.level_ticket_results FROM app_api`; fail-closed orphan/duplicate preflight.
-- [ ] **Seed/reset** (`backend/seed.py`): reset deletes `gt.*` before `app.*` (0027 RESTRICT order); deletes `app.level_ticket_results`; freezes `repair_tickets` + `sidequest` config.
+- [ ] **Migration `backend/migrations/0030_db4_constraint_hardening.sql`** (authored as 0027, renumbered twice before merge): `gt.gt_revisions` FK -> `app.challenge_versions(id) ON DELETE RESTRICT` + `UNIQUE(challenge_version_id, revision_no)`; `execution_leases.worker_id` FK -> `execution_workers`; `execution_results.lease_id` FK -> `execution_leases` (both RESTRICT, nullable preserved); partial index `ix_app_review_items_active_queue (priority, created_at, id) WHERE status IN ('open','claimed')`; `REVOKE TRUNCATE, REFERENCES, TRIGGER ON app.level_ticket_results FROM app_api`; fail-closed orphan/duplicate preflight.
+- [ ] **Seed/reset** (`backend/seed.py`): reset deletes `gt.*` before `app.*` (0030 RESTRICT order); deletes `app.level_ticket_results`; freezes `repair_tickets` + `sidequest` config.
 - [ ] **Tests**: `test_db4_catalog_integrity.py` (11, PG-gated), `test_db4_multi_event_isolation.py` (6, skips until Archit's 0025 keys), `test_db4_transitional_premerge.py` (4, self-retiring).
 - [ ] **Docs**: new `docs/implementation/DB-4/*` (STATUS, WAVE_LOG, DECISIONS, QUERY_MAP, SCHEMA_MAP, SOURCE_MATRIX, MIGRATION_RUNBOOK, 24 review records) + DATA_MODEL/API_REFERENCE/SCORING_MODEL sync.
 

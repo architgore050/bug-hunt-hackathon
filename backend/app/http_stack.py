@@ -164,6 +164,12 @@ def _route_body_limit(path: str, method: str) -> int:
         return settings.workspace_max_bytes
     if method == "POST" and path.startswith("/v1/admin/challenges/") and path.endswith("/files"):
         return settings.max_admin_file_body_bytes
+    if (
+        method == "POST"
+        and path.startswith("/v1/admin/events/")
+        and path.endswith(("/registration-import/preview", "/registration-import/commit"))
+    ):
+        return settings.max_registration_import_body_bytes
     return settings.max_body_bytes
 
 

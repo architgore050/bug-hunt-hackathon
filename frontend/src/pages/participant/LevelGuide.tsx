@@ -7,7 +7,7 @@ import { useMemo } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { fetchLevelContent } from '../../lib/api-levels'
-import { guardRedirect } from '../../lib/guards'
+import { guardRedirect, revisitLevelNumbers } from '../../lib/guards'
 import { useProgressQuery, useLevelsQuery, useServerNow, useTeamQuery } from '../../lib/event-session'
 import { EventProgressBar } from '../../components/event/ProgressBar'
 import { EmptyState, ErrorBanner, LoadingShell, PageHeader, Panel } from '../../ui/components'
@@ -30,7 +30,11 @@ export default function LevelGuide() {
   })
 
   const pointer = progressQ.data?.pointer ?? null
-  const redirect = useMemo(() => guardRedirect(pointer, n, 'explain'), [pointer, n])
+  const revisitLevels = useMemo(() => revisitLevelNumbers(progressQ.data?.levels), [progressQ.data])
+  const redirect = useMemo(
+    () => guardRedirect(pointer, n, 'explain', revisitLevels),
+    [pointer, n, revisitLevels],
+  )
 
   if (!Number.isInteger(n) || n < 1 || n > 4 || redirect) return <Navigate to={redirect ?? '/dashboard'} replace />
 

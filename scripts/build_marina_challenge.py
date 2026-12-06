@@ -308,9 +308,6 @@ def generate_level1_files(manifest: dict, output: Path = OUTPUT, lang: str = "js
     if not write_brief:
         return
     repair = [entry for entry in manifest["entries"] if entry.get("repair_set")]
-    rules = (REFERENCE / "agent" / "AGENT_RULES.md").read_text(encoding="utf-8")
-    prompt = (REFERENCE / "agent" / "PROMPT_TEMPLATE.md").read_text(encoding="utf-8")
-    draft = (REFERENCE / "agent" / "DRAFT_NOTES.md").read_text(encoding="utf-8")
     brief = [
         "# Level 3 workspace brief",
         "",
@@ -318,23 +315,14 @@ def generate_level1_files(manifest: dict, output: Path = OUTPUT, lang: str = "js
         "the documented behaviour (README.md, docs/API.md) before you submit. The side quest",
         "pack is optional, is not part of this repository, and awards capped bonus points.",
         "",
+        "No coding agent is provided or permitted by this platform. Work directly;",
+        "everything in your submission is yours to verify.",
+        "",
         "## Repair set R",
         "",
     ]
     for entry in repair:
         brief.append(f"- {entry['ticket']} - {entry['participant_title']} ({entry['points']} points)")
-    brief += [
-        "",
-        "## Agent rules",
-        "",
-        rules,
-        "## Agent prompt template",
-        "",
-        prompt,
-        "## Draft notes from the previous engineer",
-        "",
-        draft,
-    ]
     (ORGANIZER / "l3-workspace-brief.md").write_text("\n".join(brief) + "\n", encoding="utf-8")
 
 

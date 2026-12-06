@@ -250,6 +250,9 @@ GRANT UPDATE (password_hash) ON TABLE app.users TO app_api;
 REVOKE DELETE ON TABLE app.refresh_tokens FROM app_api;
 REVOKE DELETE ON TABLE app.sessions FROM app_api;
 REVOKE INSERT, UPDATE, DELETE ON TABLE app.feature_flags FROM app_api;
+REVOKE INSERT, UPDATE, DELETE ON TABLE app.copy_paste_settings FROM app_api;
+-- copy/paste opt-ins are append-only; the participant role only appends.
+REVOKE UPDATE, DELETE ON TABLE app.copy_paste_optins FROM app_api;
 REVOKE INSERT, UPDATE, DELETE ON TABLE app.schema_migrations FROM app_api;
 -- Default privileges for app_api stay schema-wide (Postgres cannot scope them
 -- per table), so future migration-created tables still receive the quartet
@@ -278,7 +281,9 @@ GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA app TO admin_api;
 -- Derived from the shipped SQL, not invented (spec section 4.6); a migration
 -- that adds a write-set table must extend the explicit list here.
 -- UPDATE on app.stages/app.teams exists for the row locks
--- (SELECT ... FOR UPDATE) in the flag/claim paths, not for data mutation.
+-- (SELECT ... FOR UPDATE) in the flag/claim paths; app.teams UPDATE also backs
+-- the team leader's one-time provisional-name confirmation (PATCH /v1/team,
+-- routers/levels.py), which is audited and leader-only.
 -- DELETE exists exactly once in the trace: the REM-011 award-claim release
 -- on review rejection (evaluator.py). Append-only tables
 -- (score_ledger_entries, judging_passes, execution_results, ...) get INSERT

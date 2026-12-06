@@ -412,10 +412,18 @@ export function createPublicAuthRouter() {
     }
     const runnerFlag = store.featureFlags.get('flag_runner_enabled')
     const runnerEnabled = Boolean(ev.config?.features?.runner_enabled) && Boolean(runnerFlag?.effectiveEnabled)
+    // Gate parity with the Python backend: the /v1/execution/* practice
+    // endpoints gate on flag_execution_enabled alone (a separate capability
+    // from the legacy runner flag), so the config read reports the effective
+    // execution-plane state the terminal panel binds to. The mock's flag is
+    // the only gate here; there is no event-config feature to AND with.
+    const execFlag = store.featureFlags.get('flag_execution_enabled')
+    const executionEnabled = Boolean(execFlag?.effectiveEnabled)
     res.json({
       stage_id: stage.id,
       grace_seconds: stage.graceSeconds,
       runner_enabled: runnerEnabled,
+      execution_enabled: executionEnabled,
       ai_assessment_enabled: Boolean(ev.config?.features?.ai_assessment_enabled),
       scoring_weights: ev.config?.scoring?.weights ?? { functional_test: 0.5, code_review: 0.3, evidence_report: 0.2 },
       ctf_bonus_cap_points: ev.config?.scoring?.ctf_bonus_cap_points ?? 100,

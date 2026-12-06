@@ -208,6 +208,13 @@ def round_state(
     return payload
 
 
+def _copy_paste_penalty_percent(session) -> float:
+    """Runtime copy/paste penalty % from the single source of truth."""
+    from ..copy_paste import penalty_percent
+
+    return penalty_percent(session)
+
+
 @router.get("/config")
 def participant_config(
     p: Principal = Depends(get_principal),
@@ -261,9 +268,22 @@ def participant_config(
         # while the runner endpoints answer RUNNER_UNAVAILABLE.
         "runner_enabled": bool(ev.get("features", {}).get("runner_enabled", False))
         and _flag_enabled("flag_runner_enabled"),
+        # Gate parity: runner_enabled above is the legacy runner UI gate, but
+        # the /v1/execution/* practice endpoints (sessions, lease, dispatch,
+        # cancel in routers/execution.py) gate on flag_execution_enabled via
+        # flag_enabled(), a separate capability. The terminal panel binds to
+        # THIS field so the shown/hidden state matches what actually governs
+        # dispatch (EXECUTION_DISABLED), instead of showing a panel whose
+        # commands the API rejects (or hiding one that works).
+        "execution_enabled": _flag_enabled("flag_execution_enabled"),
         "ai_assessment_enabled": bool(ev.get("features", {}).get("ai_assessment_enabled", False)),
         "scoring_weights": ev.get("scoring", {}).get("weights", {}),
         "ctf_bonus_cap_points": ev.get("scoring", {}).get("ctf_bonus_cap_points"),
+        # Copy/paste policy (server-owned; no platform-provided coding agent).
+        # Copy/paste is blocked per level; accepting the per-level opt-in
+        # reduces that level's points by this percent (single source of truth:
+        # app.copy_paste_settings; NOT hardcoded; admin-configurable at runtime).
+        "copy_paste_penalty_percent": _copy_paste_penalty_percent(s),
         "limits": {k: cfg.get(k) for k in safe_keys if cfg.get(k) is not None},
         "schedule": ev.get("schedule", []),
     }

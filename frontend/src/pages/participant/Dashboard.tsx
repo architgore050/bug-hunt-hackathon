@@ -48,7 +48,7 @@ import {
 } from '../../ui/icons'
 
 export default function Dashboard() {
-  const { acceptRules } = useAuth()
+  const { user, acceptRules } = useAuth()
   const navigate = useNavigate()
   const nowMs = useServerNow()
   const levelsQ = useLevelsQuery()
@@ -91,6 +91,12 @@ export default function Dashboard() {
           lede="Your team, your position, and the work still ahead. Progression, points, and standings all come from the server."
           chips={teamQ.data ? <Chip tone="info" size="lg">{teamQ.data.team_name}</Chip> : undefined}
         />
+
+        {user?.team?.name_provisional && user.team.is_lead && (
+          <p className="small" role="note">
+            Your team name is still provisional. <Link to="/welcome">Confirm or change it</Link>.
+          </p>
+        )}
 
         {teamQ.data?.repo_option && (
           <p className="small muted" style={{ marginTop: -8 }}>
@@ -202,14 +208,15 @@ export default function Dashboard() {
 const RECOVER_BLOCKED_STAGE_STATUSES = new Set(['ended', 'evaluating', 'released', 'final'])
 
 /**
- * Frontend mirror of the recover endpoint's ROUND_ENDED gate: the stage must
+ * Frontend mirror of the level-window gate used by the recover endpoint's
+ * ROUND_ENDED check and by the walk-in Level 1 revisit action: the stage must
  * not have moved past its window, and the participant's own effective end
  * (ends_at_effective, computed server-side with the same flow._effective_end
  * the endpoint compares) plus grace must still cover the server-corrected
  * now. Advisory only: the server stays authoritative; an unknown clock or a
  * window-less stage keeps the action offered so server truth can decide.
  */
-function recoverWindowPlausiblyOpen(row: LevelSummary, nowMs: number | null): boolean {
+function levelWindowPlausiblyOpen(row: LevelSummary, nowMs: number | null): boolean {
   if (RECOVER_BLOCKED_STAGE_STATUSES.has(row.status)) return false
   if (row.ends_at_effective === null || nowMs === null) return true
   const effEndMs = new Date(row.ends_at_effective).getTime()
@@ -284,6 +291,10 @@ function LevelListCard({
             const isCurrent = pointer !== null && pointer.level_no === l.level_no && pointer.node !== 'done'
             const done = isDoneStatus(l.participant_status)
             const missed = l.participant_status === 'missed'
+            // Walk-in head start: the team starts at Level 2 but Level 1 stays
+            // open behind the pointer until it is finished (server flag).
+            const revisitable = Boolean(l.revisitable) && !isCurrent && !done
+            const revisitActionable = revisitable && levelWindowPlausiblyOpen(l, nowMs)
             // The recover gate is enforced server-side; this mirror only
             // decides whether offering the action makes sense. It reuses the
             // row's ends_at_effective, which the backend computes with the
@@ -293,7 +304,7 @@ function LevelListCard({
             // clock (nowMs null) keeps the button: server truth stays the
             // fallback for every case the mirror cannot see (personal time
             // adjustments added after the auto-submit sweep ran, for one).
-            const recoverOffered = missed && recoverWindowPlausiblyOpen(l, nowMs)
+            const recoverOffered = missed && levelWindowPlausiblyOpen(l, nowMs)
             return (
               <div
                 key={l.level_no}
@@ -305,6 +316,14 @@ function LevelListCard({
                     <strong>{l.name}</strong>
                     <StatusChip value={l.participant_status} />
                     {isCurrent && <span className="level-row__now">NOW</span>}
+                    {revisitable && (
+                      <Chip
+                        tone="info"
+                        title="Walk-in head start: your team starts at Level 2 and can still finish this level"
+                      >
+                        walk-in
+                      </Chip>
+                    )}
                   </span>
                   <span className="level-row__meta">
                     {l.gate_reason || (l.max_points !== null ? `Max ${fmtPoints(l.max_points)} points` : '')}
@@ -329,6 +348,11 @@ function LevelListCard({
                   {isCurrent && pointer?.node === 'explain' && (
                     <Button size="sm" onClick={() => navigate(`/level/${l.level_no}/explain`)}>
                       Open
+                    </Button>
+                  )}
+                  {revisitActionable && (
+                    <Button size="sm" onClick={() => navigate(`/level/${l.level_no}/explain`)}>
+                      Finish level {l.level_no}
                     </Button>
                   )}
                   {done && <Chip tone="ok">done</Chip>}
@@ -431,6 +455,9 @@ function PointsCard({
               <div key={level.level_no} className="stack" style={{ gap: 6 }}>
                 <div className="kv-row">
                   <span className="kv-key">L{level.level_no}</span>
+                  {result && (result.copy_paste_penalty_percent ?? 0) > 0 && (
+                    <Chip tone="warn">{`copy/paste -${result.copy_paste_penalty_percent}%`}</Chip>
+                  )}
                   <span className="kv-val">{value}</span>
                 </div>
                 {result?.evaluation_status === 'complete' && maxPoints !== null && (

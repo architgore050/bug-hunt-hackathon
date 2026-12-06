@@ -285,9 +285,10 @@ def require_organizer(p: Principal = Depends(get_principal)) -> Principal:
 # --- DEC-6: data-driven role matrix ----------------------------------------
 #
 # Per DEC-6 the matrix in role_matrix.json next to this file governs the
-# review-queue actions ONLY (review.claim/decide/release/view). Other
-# privileged routes use the dedicated dependencies above (require_organizer,
-# admin_step_up_verified, require_staff); the JSON format itself carries no
+# review-queue actions (review.claim/decide/release/view) and the walk-in
+# registration action (participant.register). Other privileged routes use the
+# dedicated dependencies above (require_organizer, admin_step_up_verified,
+# require_staff); the JSON format itself carries no
 # comment syntax, so the scope note lives here. The file is
 # read and validated exactly once, at module import - i.e. at process boot -
 # and a malformed matrix (bad JSON, duplicate action, unknown role, empty
@@ -442,6 +443,29 @@ def require_rules_accepted(p: Principal) -> None:
 STEP_UP_WINDOW_S = 300
 
 
+def _require_recent_step_up(p: Principal) -> None:
+    """Reject unless the caller's session has a fresh step-up (<= STEP_UP_WINDOW_S).
+
+    The proof time is read from the session row (app.sessions.step_up_at) on
+    every call and compared against the DB clock, so a grant can never outlive
+    the session it was issued on or be widened by app/DB clock skew
+    (REM-003 / TIM-01/02). Shared by every step-up-gated dependency below.
+    """
+    from datetime import timedelta
+
+    with app_session() as s:
+        row = s.execute(
+            text("SELECT step_up_at FROM app.sessions WHERE id = CAST(:sid AS uuid)"),
+            {"sid": p.session_id},
+        ).first()
+        step_up_at = row[0] if row else None
+        # PDF-Q5: step_up_at is written by PostgreSQL now(); compare it against
+        # the DB clock so app/DB skew cannot widen the step-up window.
+        now = db_now(s)
+    if step_up_at is None or step_up_at < now - timedelta(seconds=STEP_UP_WINDOW_S):
+        raise ApiError("ADMIN_STEP_UP_REQUIRED")
+
+
 def step_up_verified(request: Request, p: Principal = Depends(get_principal)) -> Principal:
     """ADMIN_STEP_UP_REQUIRED: sensitive routes require recent step-up (AUTH-09).
 
@@ -453,20 +477,23 @@ def step_up_verified(request: Request, p: Principal = Depends(get_principal)) ->
     """
     if p.role not in ("organizer", "admin"):
         raise ApiError("AUTH_FORBIDDEN")
-    from datetime import timedelta
+    _require_recent_step_up(p)
+    return p
 
-    with app_session() as s:
-        row = s.execute(
-            text("SELECT step_up_at FROM app.sessions WHERE id = CAST(:sid AS uuid)"),
-            {"sid": p.session_id},
-        ).first()
-        step_up_at = row[0] if row else None
-        # PDF-Q5: step_up_at is written by PostgreSQL now(); compare it against
-        # the DB clock (TIM-01/02) so app/DB skew cannot widen the step-up
-        # window. Same alignment as review.claim_item's claim-freshness check.
-        now = db_now(s)
-    if step_up_at is None or step_up_at < now - timedelta(seconds=STEP_UP_WINDOW_S):
-        raise ApiError("ADMIN_STEP_UP_REQUIRED")
+
+# Walk-in registration (DEC-6): the roles allowed to register a last-minute
+# participant/team are data-driven in role_matrix.json under
+# "participant.register". The action is resolved at import (route
+# registration), so a matrix that omits it fails closed at process boot. Any
+# staff role the matrix lists may register, but only with a fresh step-up on
+# the caller's own session (REM-003); the per-request check trusts the
+# server-resolved Principal role, never request input.
+_WALKIN_REGISTER = require_matrix_action("participant.register")
+
+
+def walkin_step_up_verified(request: Request, p: Principal = Depends(_WALKIN_REGISTER)) -> Principal:
+    """Matrix-authorized walk-in registration with a fresh step-up (any staff role)."""
+    _require_recent_step_up(p)
     return p
 
 

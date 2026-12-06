@@ -275,6 +275,12 @@ export function ChevronRightIcon(props: IconProps) {
   return svg(<path d="M9.5 5.5L16 12l-6.5 6.5" />, props)
 }
 
+// Collapsed-state disclosure chevron for tree rows (points down when the
+// node is expanded via a 90deg CSS rotation on .filetree-chevron-open).
+export function ChevronDownIcon(props: IconProps) {
+  return svg(<path d="M6 9.5L12 15.5 18 9.5" />, props)
+}
+
 export function LockIcon(props: IconProps) {
   return svg(
     <>

@@ -18,8 +18,14 @@ const IS_PROD = process.env.NODE_ENV === 'production'
 
 // Double-submit CSRF check: when the client holds a csrf-token cookie it must echo
 // the same value in the x-csrf-token header. Requests without the cookie pass
-// through so first visits bootstrap cleanly.
+// through so first visits bootstrap cleanly. Scoped to the /v1 API surface:
+// browser page loads (SPA navigations, deep links into /level/3/run) cannot
+// attach custom headers, so the check only guards XHR/fetch API calls.
 function csrfProtect(req: express.Request, res: express.Response, next: express.NextFunction): void {
+  if (!req.path.startsWith('/v1')) {
+    next()
+    return
+  }
   const cookieToken = req.cookies?.['csrf-token']
   if (typeof cookieToken === 'string' && cookieToken.length > 0) {
     const headerToken = String(req.headers['x-csrf-token'] ?? '')

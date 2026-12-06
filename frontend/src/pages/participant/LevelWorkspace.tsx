@@ -50,7 +50,7 @@ import {
   fetchProgress,
 } from '../../lib/api-levels'
 import type { ArtifactSummary, FlagDraft, LevelSubmitBody } from '../../lib/api-levels'
-import { guardRedirect, nodePath } from '../../lib/guards'
+import { guardRedirect, nodePath, revisitLevelNumbers } from '../../lib/guards'
 import { useLevelsQuery, useProgressQuery, useServerNow } from '../../lib/event-session'
 import { api, ApiRequestError, newIdempotencyKey } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
@@ -75,7 +75,10 @@ import { FlagPanel } from '../../components/workspace/FlagPanel'
 import type { FlagSelection } from '../../components/workspace/FlagPanel'
 import { CodeViewer } from '../../components/workspace/CodeViewer'
 import { WorkspaceEditor } from '../../components/workspace/editor/WorkspaceEditor'
-import { resolveClipboardPolicy, restrictiveClipboardPolicy } from '../../lib/workspace-sync/clipboard-policy'
+import { resolveClipboardPolicy, restrictiveClipboardPolicy, shouldOpenOptInModal } from '../../lib/workspace-sync/clipboard-policy'
+import type { ClipboardAction } from '../../lib/workspace-sync/clipboard-policy'
+import { ClipboardOptInModal } from '../../components/workspace/editor/ClipboardOptInModal'
+import { acceptCopyPasteOptIn } from '../../lib/api-levels'
 import type { LeaseSnapshot } from '../../lib/workspace-sync/clipboard-policy'
 import { reportMalpractice } from '../../lib/malpractice-reporter'
 import { useWorkspaceLease, workspaceFrozenFromView } from '../../lib/workspace-sync/useWorkspaceLease'
@@ -84,7 +87,9 @@ import {
   createDraftAutosave,
 } from '../../lib/workspace-sync/legacy-draft'
 import type { DraftAutosaveStatus } from '../../lib/workspace-sync/legacy-draft'
-import { BuildPanel } from '../../components/workspace/BuildPanel'
+import { CommandPanel } from '../../components/workspace/editor/CommandPanel'
+import { TerminalPanel } from '../../components/workspace/editor/TerminalPanel'
+import { useTerminalConsole } from '../../lib/terminal-jobs'
 import { ArtifactsPanel } from '../../components/workspace/ArtifactsPanel'
 import { UploadDialog } from '../../components/workspace/UploadDialog'
 import type { StagedArtifact } from '../../components/workspace/UploadDialog'
@@ -143,7 +148,10 @@ export default function LevelWorkspace() {
     queryKey: ['config'],
     queryFn: async () => {
       try {
-        return await api<{ runner_enabled: boolean }>('/v1/config')
+        // execution_enabled is a NEW /v1/config field (the practice-command
+        // runner gate); runner_enabled is the legacy flag other pages read.
+        // Optional here because the API adds it in parallel.
+        return await api<{ runner_enabled: boolean; execution_enabled?: boolean }>('/v1/config')
       } catch {
         return null
       }
@@ -157,13 +165,18 @@ export default function LevelWorkspace() {
   const [activePath, setActivePath] = useState<string | null>(null)
   const [selection, setSelection] = useState<FlagSelection | null>(null)
   const [editedFiles, setEditedFiles] = useState<Record<string, string>>({})
+  const [roClipboardModal, setRoClipboardModal] = useState<{ open: boolean; action: string; level: number | null }>({
+    open: false,
+    action: 'copy',
+    level: null,
+  })
+  const [roClipboardBusy, setRoClipboardBusy] = useState(false)
   const [baseFiles, setBaseFiles] = useState<Record<string, string>>({})
   const [artifact, setArtifact] = useState<StagedArtifact | null>(null)
   const [artifactsTick, setArtifactsTick] = useState(0)
   const [uploadOpen, setUploadOpen] = useState(false)
   const [submitOpen, setSubmitOpen] = useState(false)
   const [submitConfirmEmpty, setSubmitConfirmEmpty] = useState(false)
-  const [submitMode, setSubmitMode] = useState<'compute_diff' | 'artifact'>('compute_diff')
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<ApiRequestError | null>(null)
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle')
@@ -192,7 +205,11 @@ export default function LevelWorkspace() {
 
   const ws = workspaceQ.data ?? null
   const pointer = progressQ.data?.pointer ?? null
-  const redirect = useMemo(() => guardRedirect(pointer, n, 'run'), [pointer, n])
+  const revisitLevels = useMemo(() => revisitLevelNumbers(progressQ.data?.levels), [progressQ.data])
+  const redirect = useMemo(
+    () => guardRedirect(pointer, n, 'run', revisitLevels),
+    [pointer, n, revisitLevels],
+  )
 
   const files = ws?.files ?? []
   const limits = ws
@@ -492,7 +509,6 @@ export default function LevelWorkspace() {
     if (wsFrozen) return
     setSubmitConfirmEmpty(confirmEmpty)
     idemKeyRef.current = newIdempotencyKey()
-    if (editable) setSubmitMode(artifact ? 'artifact' : 'compute_diff')
     setSubmitOpen(true)
   }
 
@@ -502,8 +518,12 @@ export default function LevelWorkspace() {
     setSubmitting(true)
     setSubmitError(null)
     setSaveStatus('submit-queued')
+    // The submit target is chosen automatically: a staged artifact wins,
+    // otherwise the server computes the diff from the saved draft. The client
+    // never offers a manual choice; it only mirrors the rule the server
+    // enforces (artifact_id when present, else compute_diff).
     const body: LevelSubmitBody = editable
-      ? submitMode === 'artifact' && artifact
+      ? artifact
         ? { artifact_id: artifact.artifact_id }
         : { compute_diff: true }
       : { flags, confirm_empty: submitConfirmEmpty }
@@ -594,7 +614,17 @@ export default function LevelWorkspace() {
   // response (gate-validated level_no). Until that payload arrives the MOST
   // restrictive policy applies; a tampered route cannot widen it, and the
   // route level is never used as a policy input.
-  const policy = useMemo(() => (ws ? resolveClipboardPolicy(ws.level_no) : restrictiveClipboardPolicy()), [ws])
+  const policy = useMemo(
+    () =>
+      ws
+        ? resolveClipboardPolicy(ws.level_no, {
+            copyPasteOptedIn: ws.copy_paste_opted_in === true,
+            copyPastePenaltyPercent: typeof ws.copy_paste_penalty_percent === 'number' ? ws.copy_paste_penalty_percent : null,
+            readOnly: ws.editable === false,
+          })
+        : restrictiveClipboardPolicy(),
+    [ws],
+  )
 
   // Malpractice telemetry: a capture-phase keydown reports the devtools
   // shortcut (Ctrl+Shift+I) inside the workspace. Blocked copy/cut/paste and
@@ -656,6 +686,23 @@ export default function LevelWorkspace() {
         expires_at: activeLease.lease_expires_at,
       }
     : wsLease
+
+  /* ---------- multi-job terminal console (page scope, v3.6 section 10) ----------
+   * Instantiated OUTSIDE the bottom-tab conditional on purpose: the build
+   * tab body unmounts on every tab switch, and the console must survive
+   * those switches so dispatched jobs keep polling and their output keeps
+   * accumulating. The /v1/config execution_enabled gate feeds it: the
+   * allowlist load and dispatches stay dormant while the config query is
+   * unresolved (null) or reports the runner disabled. */
+  const executionEnabled = configQ.data?.execution_enabled ?? null
+  const terminalConsole = useTerminalConsole({
+    workspaceId: syncWorkspaceId,
+    levelNo: ws?.level_no ?? n,
+    challengeVersionId: ws?.challenge_id ?? null,
+    disabled: !editable,
+    executionEnabled,
+    allowedCommands: ws?.allowed_commands ?? null,
+  })
 
   // "Take server" adoption: the server document becomes the base; files that
   // match the (new) base stop counting as local edits.
@@ -991,15 +1038,27 @@ export default function LevelWorkspace() {
                     selection={selection}
                     onSelectionChange={setSelection}
                     clipboardPolicy={policy}
+                    onBlocked={(action: ClipboardAction) => {
+                      // Per-level copy/paste opt-in modal (server owns truth).
+                      if (shouldOpenOptInModal(policy, action)) {
+                        setRoClipboardModal({ open: true, action, level: ws.level_no })
+                      }
+                    }}
                   />
                 )}
                 {activePath && editable && (
                   /* v3.6 component 3: CodeMirror lifecycle editor + durable
-                     revision autosave + level clipboard policy + bounded
-                     command runner. doc state lives in CodeMirror; the page
-                     keeps its diff/submit flow through onDocChange. */
+                     revision autosave + level clipboard policy. doc state lives
+                     in CodeMirror; the page keeps its diff/submit flow through
+                     onDocChange. The bounded command runner is composed into
+                     the bottom "Build and run" panel. */
                   <WorkspaceEditor
                     serverLevel={ws.level_no}
+                    copyPasteOptedIn={ws.copy_paste_opted_in === true}
+                    copyPastePenaltyPercent={
+                      typeof ws.copy_paste_penalty_percent === 'number' ? ws.copy_paste_penalty_percent : null
+                    }
+                    onCopyPasteOptedIn={() => void queryClient.invalidateQueries({ queryKey: ['level-workspace', n] })}
                     workspaceId={syncWorkspaceId}
                     revision={syncRevision}
                     stateHash={syncStateHash}
@@ -1010,10 +1069,6 @@ export default function LevelWorkspace() {
                     leaseToken={activeLease?.lease_token ?? null}
                     deadlineMs={ws?.ends_at_effective ? Date.parse(ws.ends_at_effective) : null}
                     frozen={wsFrozen || fileLoadBlocked}
-                    allowedCommands={ws?.allowed_commands ?? null}
-                    /* The server challenge_version_id keys the execution
-                       allowlist + practice dispatch (CommandPanel). */
-                    challengeVersionId={ws.challenge_id}
                     onDocChange={(path, content) => {
                       if (path === activePath) onEdit(content)
                     }}
@@ -1023,6 +1078,28 @@ export default function LevelWorkspace() {
                       nowMs === null ? { status: 'failed', attempts: 1 } : { status: 'idle', attempts: 0 }
                     }
                     onRetryDeadline={() => window.location.reload()}
+                  />
+                )}
+                {!editable && (
+                  <ClipboardOptInModal
+                    open={roClipboardModal.open && roClipboardModal.level === ws.level_no}
+                    level={policy.level}
+                    action={roClipboardModal.action}
+                    penaltyPercent={policy.copyPastePenaltyPercent}
+                    busy={roClipboardBusy}
+                    onAccept={() => {
+                      setRoClipboardBusy(true)
+                      void acceptCopyPasteOptIn(ws.level_no)
+                        .then(() => {
+                          setRoClipboardModal({ open: false, action: 'copy', level: null })
+                          return queryClient.invalidateQueries({ queryKey: ['level-workspace', n] })
+                        })
+                        .catch(() => {
+                          // server refused: stay blocked, keep modal open
+                        })
+                        .finally(() => setRoClipboardBusy(false))
+                    }}
+                    onDecline={() => setRoClipboardModal({ open: false, action: 'copy', level: null })}
                   />
                 )}
               </div>
@@ -1099,7 +1176,30 @@ export default function LevelWorkspace() {
             onTab={(id) => setBottomTab(id as BottomTabId)}
           >
             {editable && bottomTab === 'build' && (
-              <BuildPanel runnerEnabled={configQ.data ? configQ.data.runner_enabled : null} />
+              /* v3.6 component 3: the bottom "Build and run" tab is the
+                 terminal panel - a terminal-style front-end over the SAME
+                 shipped execution flow CommandPanel drives (session ->
+                 lease -> practice dispatch 202 -> 2 s poller). The console
+                 state is owned at PAGE scope (useTerminalConsole above), so
+                 switching bottom tabs never stops the pollers. Gating: the
+                 panel mounts only when /v1/config reports
+                 execution_enabled === true; the legacy runner_enabled flag
+                 is NOT a substitute (it covers the editor-side command
+                 surface, not the practice runner). While the execution
+                 runner is off or the config query is unresolved, the
+                 shipped CommandPanel renders (main's dropdown-first runner
+                 surface) with the server-published allowlist. */
+              configQ.data?.execution_enabled === true ? (
+                <TerminalPanel console={terminalConsole} disabled={!editable} />
+              ) : (
+                <CommandPanel
+                  workspaceId={syncWorkspaceId}
+                  levelNo={ws.level_no}
+                  challengeVersionId={ws.challenge_id}
+                  allowedCommands={ws.allowed_commands ?? null}
+                  disabled={false}
+                />
+              )
             )}
             {editable && bottomTab === 'artifacts' && (
               <ArtifactsPanel
@@ -1189,25 +1289,13 @@ export default function LevelWorkspace() {
         {editable ? (
           <div style={{ display: 'grid', gap: 8 }}>
             <p style={{ margin: 0 }}>You cannot return to this level after submitting.</p>
-            <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <input
-                type="radio"
-                name="bhctf-submit-mode"
-                checked={submitMode === 'compute_diff'}
-                onChange={() => setSubmitMode('compute_diff')}
-              />
-              Submit the computed diff of my saved edits (recommended)
-            </label>
-            <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <input
-                type="radio"
-                name="bhctf-submit-mode"
-                checked={submitMode === 'artifact'}
-                onChange={() => setSubmitMode('artifact')}
-                disabled={!artifact}
-              />
-              Submit the staged artifact{artifact ? `: ${artifact.filename}` : ' (stage one via Upload artifact)'}
-            </label>
+            <div className="notice-inline small" role="status">
+              {artifact ? (
+                <span>{`This submits your staged artifact: ${artifact.filename} (${artifact.kind}).`}</span>
+              ) : (
+                <span>This submits your current saved changes as a diff.</span>
+              )}
+            </div>
           </div>
         ) : (
           <p style={{ margin: 0 }}>

@@ -10,6 +10,12 @@ export default function Login() {
   const location = useLocation()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  // Guidance only: the server decides whether a password is claimed. The
+  // toggle never changes the request body, so it cannot become an account
+  // existence oracle (the login error stays generic either way).
+  const [firstTime, setFirstTime] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<ApiRequestError | null>(null)
 
@@ -23,6 +29,11 @@ export default function Login() {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
+    setFormError(null)
+    if (firstTime && password !== confirmPassword) {
+      setFormError('The two passwords do not match.')
+      return
+    }
     setBusy(true)
     setError(null)
     try {
@@ -32,6 +43,13 @@ export default function Login() {
       // organization slug to collect.
       const res = await login(email.trim(), password)
       const from = (location.state as { from?: string } | null)?.from
+      if (res.first_password_claimed) {
+        // First sign-in: the password just chosen is now set. Guide the
+        // student through the rest (team name if they lead the team) and keep
+        // the original destination for the welcome page's continue action.
+        navigate('/welcome', { replace: true, state: { firstLogin: true, from } })
+        return
+      }
       navigate(from ?? homePathFor(res.user.role), { replace: true })
     } catch (err) {
       setError(err instanceof ApiRequestError ? err : new ApiRequestError({ code: 'UNKNOWN', serverMessage: 'Sign in failed. Try again.' }))
@@ -77,22 +95,59 @@ export default function Login() {
                 placeholder="you@vitbhopal.ac.in"
               />
             </Field>
-            <Field label="Password" htmlFor="login-password" required>
+            <Field
+              label={firstTime ? 'Choose a password' : 'Password'}
+              htmlFor="login-password"
+              required
+              hint={firstTime ? 'At least 12 characters. It becomes your account password, stored only as a hash.' : undefined}
+            >
               <input
                 id="login-password"
                 className="input mono"
                 type="password"
-                autoComplete="current-password"
+                autoComplete={firstTime ? 'new-password' : 'current-password'}
                 minLength={12}
                 maxLength={200}
                 required
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Your account password"
+                placeholder={firstTime ? 'Your new password' : 'Your account password'}
               />
             </Field>
-            <Button type="submit" variant="primary" disabled={busy || !email || !password}>
-              {busy ? 'Signing in' : 'Sign in'}
+            {firstTime && (
+              <Field label="Confirm password" htmlFor="login-password-confirm" required>
+                <input
+                  id="login-password-confirm"
+                  className="input mono"
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={12}
+                  maxLength={200}
+                  required
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Repeat the password"
+                />
+              </Field>
+            )}
+            <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+              <input
+                type="checkbox"
+                checked={firstTime}
+                onChange={(e) => {
+                  setFirstTime(e.target.checked)
+                  setFormError(null)
+                }}
+              />
+              First sign-in: I have no password yet (the one I type becomes mine)
+            </label>
+            {formError && <p className="field-error" role="alert">{formError}</p>}
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={busy || !email || !password || (firstTime && confirmPassword.length < 12)}
+            >
+              {busy ? 'Signing in' : firstTime ? 'Set password and sign in' : 'Sign in'}
             </Button>
           </form>
         </Panel>

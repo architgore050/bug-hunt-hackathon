@@ -44,6 +44,23 @@ test('guard redirects future or locked levels back to the current node', async (
   assert.equal(guardRedirect({ level_no: 1, node: 'explain' }, 4, 'run'), '/level/1/explain')
 })
 
+test('walk-in revisit keeps an earlier revisitable level reachable', async () => {
+  const { guardRedirect, revisitLevelNumbers } = await loadGuards()
+  assert.deepEqual(
+    revisitLevelNumbers([
+      { level_no: 1, revisitable: true },
+      { level_no: 2, revisitable: false },
+    ]),
+    [1],
+  )
+  assert.deepEqual(revisitLevelNumbers(undefined), [])
+  // pointer at Level 2, walk-in member pastes /level/1/explain or /run
+  assert.equal(guardRedirect({ level_no: 2, node: 'explain' }, 1, 'explain', [1]), null)
+  assert.equal(guardRedirect({ level_no: 2, node: 'exec' }, 1, 'run', [1]), null)
+  // without the server flag the earlier level still redirects forward
+  assert.equal(guardRedirect({ level_no: 2, node: 'explain' }, 1, 'explain', [2]), '/level/2/explain')
+})
+
 test('run route is reachable within the current level; the server gates entry', async () => {
   const { guardRedirect } = await loadGuards()
   // pointer L2 explain, /level/2/run is allowed: workspace entry performs the

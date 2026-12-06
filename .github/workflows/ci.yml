@@ -169,6 +169,7 @@ jobs:
             tests: >-
               tests/test_participant_challenges.py
               tests/test_participant_surface.py
+              tests/test_participant_team_name.py
               tests/test_participant_leaderboard_results.py
               tests/test_participant_public_state.py
               tests/test_participant_review_announcements.py
@@ -188,8 +189,10 @@ jobs:
               tests/test_storage_sessions.py
               tests/test_rules_version_bump.py
               tests/test_staff_readiness.py
+              tests/test_registration_import.py
           - group: flow-and-workers
             tests: >-
+              tests/test_copy_paste_optin.py
               tests/test_flow_uploads.py tests/test_flow_gates.py
               tests/test_flow_submissions.py tests/test_flow_repo_lock.py
               tests/test_level_submission_flag_contract.py
@@ -198,6 +201,7 @@ jobs:
               tests/test_seed_reset_safety.py tests/test_db_role_grants.py
               tests/test_flow_uniqueness_event_scope.py
               tests/test_flow_event_scoping.py
+              tests/test_walkin_level1.py
               tests/test_worker_jobs.py tests/test_worker_flow.py
               tests/test_worker_auto_submit.py
               tests/test_artifact_quota_cleanup.py
@@ -684,6 +688,10 @@ jobs:
         run: python scripts/flag_hygiene_lint.py
       - name: Participant docs consistency (AUD-007 / DEC-3)
         run: python scripts/docs_consistency_lint.py
+      - name: Codespace builder tests (offline)
+        run: python scripts/tests/test_codespace_builder.py
+      - name: Agent container runner tests (offline)
+        run: python scripts/tests/test_agent_containers.py
 
   # -------------------------------------------------------- container smoke ---
   # PR #84 review follow-up (TODO section 4): the container path used to be

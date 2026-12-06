@@ -212,8 +212,9 @@ def login(body: LoginIn, request: Request, response: Response):
             # when the email matches more than one account — never pick an
             # arbitrary row (AEB §7: that would be a cross-tenant account
             # takeover). The generic error never reveals which tenants hold the
-            # email; the login page ships an optional organization field
-            # (AEB §5.5) a user can fill to disambiguate on the next attempt.
+            # email; the optional LoginIn.tenant slug stays an API-level
+            # disambiguation contract for non-SPA clients (the SPA sign-in
+            # pages no longer ship an organization field - DECISIONS.md D-9).
             #
             # Review round 3 (M2): ONE statement, LIMIT 2. The previous
             # count-then-fetch pair was two separate snapshots under READ
@@ -280,6 +281,7 @@ def login(body: LoginIn, request: Request, response: Response):
         # passwordless participant at the STAFF portal is a wrong-portal sign-in
         # that has proven nothing, so it joins the dummy-Argon2 generic 401
         # (never AUTH_WRONG_PORTAL, which would leak that the email exists).
+        first_password_claimed = False
         if not user["password_hash"]:
             if user["role"] != "participant" or user["role"] not in roles_served:
                 security.verify_password(body.password, None)
@@ -319,6 +321,7 @@ def login(body: LoginIn, request: Request, response: Response):
                     details={"email": user["email"]},
                 )
                 user = {**user, "password_hash": pw_hash}
+                first_password_claimed = True
         elif not security.verify_password(body.password, user["password_hash"]):
             raise ApiError("AUTH_INVALID_CREDENTIALS")
 
@@ -456,6 +459,10 @@ def login(body: LoginIn, request: Request, response: Response):
         "access_token": token,
         "expires_at": exp.isoformat(),
         "server_time": datetime.now(UTC).isoformat(),
+        # Additive, post-authentication only: tells the SPA that this sign-in
+        # also claimed the account's first password, so it can guide the
+        # student through the first-login setup. Failure paths never carry it.
+        "first_password_claimed": first_password_claimed,
         "user": {
             "id": str(user["id"]),
             "email": user["email"],
@@ -838,7 +845,8 @@ def me(p: Principal = Depends(get_principal)):
         team = (
             s.execute(
                 text(
-                    "SELECT t.id, t.name, t.join_code, e.id AS event_id, e.slug, e.status AS event_status "
+                    "SELECT t.id, t.name, t.join_code, t.name_provisional, tm.is_lead, "
+                    "e.id AS event_id, e.slug, e.status AS event_status "
                     "FROM app.team_members tm JOIN app.teams t ON t.id = tm.team_id "
                     "JOIN app.events e ON e.id = t.event_id "
                     "LEFT JOIN app.participant_event_selections sel ON sel.user_id = tm.user_id "

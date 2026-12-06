@@ -15,10 +15,11 @@
 // The command selector is populated ONLY from the server's per-challenge
 // allowlist; the API validates allowlist membership again server-side. Output
 // renders as PLAIN TEXT nodes inside a <pre>, never as HTML or markdown.
-// There is no terminal emulator here: output arrives through this capped
-// panel. Offline degradation applies only while the network is genuinely
-// absent (navigator.onLine === false); a backend rejection is surfaced,
-// never faked.
+// Output arrives through this capped poller: the terminal UI (TerminalPanel)
+// is a front-end over the same allowlisted command flow, not a shell. The
+// selector here stays the dropdown-first affordance for the editor surface;
+// offline degradation applies only while the network is genuinely absent
+// (navigator.onLine === false); a backend rejection is surfaced, never faked.
 
 import { useCallback, useEffect, useState } from 'react'
 import type { JSX } from 'react'
@@ -195,13 +196,20 @@ export function CommandPanel(props: {
   }, [workspaceId, selectedKey, challengeVersionId, levelNo, disabled, dispatching])
 
   if (disabled || !canUseRunner) {
+    // Distinguish the transient "lease still being issued" state (level is
+    // editable and the challenge is linked, only the workspace id is pending)
+    // from a genuine "no editable workspace" so the panel never claims the
+    // terminal is gone while it is merely warming up.
+    const pendingLease = !disabled && levelNo >= 3 && challengeVersionId !== null && workspaceId === null
     return (
       <EmptyState
-        title="Commands are unavailable here"
+        title={pendingLease ? 'Preparing the command runner…' : 'Commands are unavailable here'}
         note={
-          workspaceId === null || levelNo < 3
-            ? 'This level has no editable workspace; practice runs open with the editable levels.'
-            : 'The challenge version is not linked yet, so the command allowlist cannot be loaded.'
+          pendingLease
+            ? 'The workspace lease is being issued. The approved-command terminal appears as soon as it is ready.'
+            : workspaceId === null || levelNo < 3
+              ? 'This level has no editable workspace; practice runs open with the editable levels.'
+              : 'The challenge version is not linked yet, so the command allowlist cannot be loaded.'
         }
       />
     )

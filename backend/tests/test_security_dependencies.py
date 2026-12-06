@@ -234,7 +234,11 @@ def test_http_role_boundaries_cover_participant_staff_organizer_and_admin(client
     _assert_error(client.get("/v1/admin/events", headers=_auth(participant)), 401, "AUTH_SESSION_REVOKED")
     _assert_error(client.get("/v1/review/queue", headers=_auth(participant)), 401, "AUTH_SESSION_REVOKED")
     assert client.get("/v1/review/queue", headers=_auth(reviewer)).status_code == 200
-    _assert_error(client.get("/v1/admin/events", headers=_auth(reviewer)), 403, "AUTH_FORBIDDEN")
+    # Walk-in registration (DEC-6 participant.register) opens the tenant event
+    # list to every staff role so the registration desk can pick an event.
+    # Reviewers gain no admin mutation: the organizer-only adjustment below
+    # still refuses, and the admin console routes stay organizer/admin.
+    assert client.get("/v1/admin/events", headers=_auth(reviewer)).status_code == 200
     assert client.get("/v1/admin/events", headers=_auth(organizer)).status_code == 200
     assert client.get("/v1/review/queue", headers=_auth(organizer)).status_code == 200
     _assert_error(
