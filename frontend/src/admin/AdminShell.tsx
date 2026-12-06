@@ -13,6 +13,7 @@ import { fmtDateTime } from '../lib/format'
 import { loadReadAnnouncementIds, markAllAnnouncementsRead, markAnnouncementRead, useStaffAnnouncements, type StaffAnnouncement } from './useStaffAnnouncements'
 import { SelectedEventErrorBanner, SelectedEventProvider, useSelectedEvent } from './SelectedEvent'
 import './admin.css'
+import ThemeToggle from '../ui/ThemeToggle'
 
 interface NavItem {
   to: string
@@ -251,6 +252,7 @@ function ShellInner({ children }: { children: ReactNode }) {
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             {event && <Chip tone={eventTone} size="lg">{event.status}</Chip>}
+            <ThemeToggle />
             <NotificationsBell />
             <Link to="/admin/event-config" className="btn btn-sm"><GearIcon size={14} /> Setup</Link>
           </span>
