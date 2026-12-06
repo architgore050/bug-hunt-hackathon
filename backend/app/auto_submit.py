@@ -130,7 +130,7 @@ def _pending_participants(session, stage_id: str, level_no: int) -> list[str]:
             "AND ptr.event_id = (SELECT event_id FROM app.stages WHERE id = CAST(:s AS uuid)) "
             "JOIN app.team_members tm ON tm.user_id = pp.user_id "
             "JOIN app.teams t ON t.id = tm.team_id AND t.event_id = pp.event_id "
-            "WHERE :l = 1 AND pp.level_no = 1 AND pp.status IN ('available', 'in_progress') "
+            "WHERE :l = 1 AND pp.level_no = 1 AND pp.status IN ('locked', 'available', 'in_progress') "
             "AND ptr.level_no > 1 AND ptr.node <> 'done' "
             "AND EXISTS (SELECT 1 FROM app.score_ledger_entries le "
             "            WHERE le.team_id = tm.team_id AND le.event_id = pp.event_id "
