@@ -423,20 +423,21 @@ def test_review_outcome_scores_once_across_sequential_delivery(evaluation_case, 
     assert entries[0]["award_unit_id"] == bug_code
 
 
-def test_bug_report_unplanned_valid_still_scores_synthetic_unit(evaluation_case):
-    """Legacy bug_report behavior (REM-012) is untouched: unplanned_valid
-    pays code_review + evidence_report once on the synthetic severity-based
+def test_bug_report_unplanned_valid_scores_reviewer_severity_not_payload(evaluation_case):
+    """unplanned_valid pays code_review + evidence_report once on the synthetic
     unit, terminalizes the submission and its review item, and duplicate
-    delivery adds no rows."""
-    submission_id = _insert_submission(evaluation_case, "bug_report", {"claimed_severity": "high"})
+    delivery adds no rows. The base points come from the reviewer's persisted
+    severity band (migration 0039), never from the participant's claimed
+    severity: the payload asks for critical while the reviewer recorded high."""
+    submission_id = _insert_submission(evaluation_case, "bug_report", {"claimed_severity": "critical"})
     evaluator.create_review_item({"submission_id": submission_id, "priority": 5, "reason": "borderline"})
     review_id = uuid.uuid4()
     with app_session() as session:
         session.execute(
             text(
-                "INSERT INTO app.reviews (id, submission_id, reviewer_id, decision, rubric, quality) "
+                "INSERT INTO app.reviews (id, submission_id, reviewer_id, decision, rubric, unplanned_severity, quality) "
                 "VALUES (CAST(:id AS uuid), CAST(:submission AS uuid), CAST(:reviewer AS uuid), "
-                "'unplanned_valid', CAST(:rubric AS jsonb), 0.0)"
+                "'unplanned_valid', CAST(:rubric AS jsonb), 'high', 0.0)"
             ),
             {
                 "id": str(review_id),
@@ -479,8 +480,46 @@ def test_bug_report_unplanned_valid_still_scores_synthetic_unit(evaluation_case)
             .scalars()
             .all()
         )
+        member_total = session.execute(
+            text("SELECT total_points FROM app.submission_scores WHERE submission_id = CAST(:id AS uuid)"),
+            {"id": submission_id},
+        ).scalar_one()
     assert claims == [unit_id]
     assert item_status == ["decided"]
+    # The unplanned award path refreshes the member score row it just ledgered.
+    assert float(member_total) == 11.1
+
+
+def test_unplanned_valid_without_reviewer_severity_defaults_to_medium(evaluation_case):
+    """A review row with no severity band (older row or an API caller that
+    omitted it) falls back to medium; the payload's claimed severity is still
+    ignored, so critical in the report cannot raise the award."""
+    submission_id = _insert_submission(evaluation_case, "bug_report", {"claimed_severity": "critical"})
+    evaluator.create_review_item({"submission_id": submission_id, "priority": 5, "reason": "borderline"})
+    review_id = uuid.uuid4()
+    with app_session() as session:
+        session.execute(
+            text(
+                "INSERT INTO app.reviews (id, submission_id, reviewer_id, decision, rubric, quality) "
+                "VALUES (CAST(:id AS uuid), CAST(:submission AS uuid), CAST(:reviewer AS uuid), "
+                "'unplanned_valid', CAST(:rubric AS jsonb), 0.0)"
+            ),
+            {
+                "id": str(review_id),
+                "submission": submission_id,
+                "reviewer": evaluation_case["reviewer_id"],
+                "rubric": json.dumps({"code_quality": 1.0, "root_cause": 0.5, "evidence": 0.8}),
+            },
+        )
+
+    evaluator.apply_review_outcome(
+        {"submission_id": submission_id, "review_id": str(review_id), "decision": "unplanned_valid"}
+    )
+
+    by_component = {e["component"]: e for e in _ledger(submission_id)}
+    # medium = 20 base points: review_quality 0.7, evidence 0.8
+    assert float(by_component["code_review"]["points"]) == 4.2
+    assert float(by_component["evidence_report"]["points"]) == 3.2
 
 
 def test_persisted_rejection_overrides_queue_payload_and_remains_invalid(evaluation_case):
@@ -700,6 +739,56 @@ def test_level_same_family_match_routes_to_review_without_scoring(level_case):
     jobs = _jobs()
     assert len(jobs) == 1
     assert jobs[0]["payload"]["reason"] == "level1_needs_review"
+
+
+def test_level_unmatched_flag_opens_review_item_for_unplanned_triage(level_case):
+    """A plausible report with no credible ground-truth candidate may be a real
+    unplanted defect. It must reach the review queue: the submission blocks
+    stage release while it is needs_review, so a missing review item would
+    strand it forever."""
+    _insert_bug(level_case)
+    submission_id = _insert_submission(
+        level_case,
+        "level_report",
+        {
+            "level_no": 1,
+            "flags": [
+                {
+                    "title": "Unlisted crash in comment rendering",
+                    "category": "logic",
+                    "description": (
+                        "Rendering a comment whose author record was removed raises an unhandled "
+                        "exception instead of showing a placeholder."
+                    ),
+                    "evidence": "Reproduced by deleting the author and opening the comment.",
+                    "locations": [{"file_path": "routes/comments.js", "line_start": 10, "line_end": 12}],
+                }
+            ],
+        },
+    )
+
+    evaluator_level.evaluate_level_submission({"submission_id": submission_id, "level_no": 1})
+
+    assert _submission_row(submission_id)["status"] == "needs_review"
+    assert _ledger(submission_id) == []
+    jobs = _jobs()
+    assert len(jobs) == 1
+    assert jobs[0]["kind"] == "create_review_item"
+    assert jobs[0]["payload"]["reason"] == "level1_unmatched"
+    with app_session() as session:
+        flag_row = (
+            session.execute(
+                text(
+                    "SELECT outcome, matched_bug_code FROM app.submission_flag_results "
+                    "WHERE submission_id = CAST(:id AS uuid)"
+                ),
+                {"id": submission_id},
+            )
+            .mappings()
+            .one()
+        )
+    assert flag_row["outcome"] == "needs_review"
+    assert flag_row["matched_bug_code"] is None
 
 
 def test_level2_decoy_site_report_cannot_auto_accept_the_chain(seeded_db):

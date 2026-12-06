@@ -455,6 +455,10 @@ class Review(AppBase):
     decision: Mapped[str] = mapped_column(String(30), nullable=False)
     # rubric scores 0.0-1.0: functionality, root_cause, code_quality, testing, evidence
     rubric: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"), nullable=False)
+    # Reviewer-owned severity band for an unplanned_valid award (migration
+    # 0039). The evaluator uses this, never the participant payload, for the
+    # synthetic unplanned unit's base points; NULL falls back to medium.
+    unplanned_severity: Mapped[str | None] = mapped_column(String(10))
     quality: Mapped[float] = mapped_column(Numeric(3, 2), default=1.0, server_default=text("1.0"), nullable=False)
     notes: Mapped[str | None] = mapped_column(Text)
     is_double_review: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"), nullable=False)

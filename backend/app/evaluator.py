@@ -264,8 +264,11 @@ def evaluate_submission(payload: dict) -> None:
                 text("UPDATE app.submissions SET status='needs_review' WHERE id = CAST(:sid AS uuid)"),
                 {"sid": submission_id},
             )
+            # An unnamed candidate is not a borderline match: it may be a real
+            # unplanted finding, so the queue reason says so for the reviewer.
+            reason = "unmatched" if decision.bug is None else "borderline"
             jobs.enqueue(
-                session, "create_review_item", {"submission_id": submission_id, "reason": "borderline", "priority": 5}
+                session, "create_review_item", {"submission_id": submission_id, "reason": reason, "priority": 5}
             )
 
 
@@ -755,7 +758,10 @@ def apply_review_outcome(payload: dict) -> None:
             return
         review = (
             session.execute(
-                text("SELECT submission_id, decision, rubric, quality FROM app.reviews WHERE id = CAST(:r AS uuid)"),
+                text(
+                    "SELECT submission_id, decision, rubric, unplanned_severity, quality "
+                    "FROM app.reviews WHERE id = CAST(:r AS uuid)"
+                ),
                 {"r": review_id},
             )
             .mappings()
@@ -953,8 +959,10 @@ def apply_review_outcome(payload: dict) -> None:
             # path re-enqueued create_review_item for the same submission forever.
             weights = (sub["event_config"] or {}).get("scoring", {}).get("weights", DEFAULT_COMPONENT_WEIGHTS)
             severity_points = {"low": 10, "medium": 20, "high": 30, "critical": 50}
-            report = sub["payload"] or {}
-            bug_points = float(severity_points.get(str(report.get("claimed_severity") or "medium"), 20))
+            # Server-owned base points: the reviewer's persisted severity band
+            # (migration 0039), never the participant's claimed severity.
+            review_severity = str(review["unplanned_severity"] or "medium")
+            bug_points = float(severity_points.get(review_severity, severity_points["medium"]))
             review_quality = max(_rubric_review_quality(rubric), 0.5)
             evidence_quality = max(float(rubric.get("evidence", 0)), 0.6)
             pts = compute_award_points(
@@ -1029,6 +1037,23 @@ def apply_review_outcome(payload: dict) -> None:
                     "WHERE submission_id = CAST(:sid AS uuid) AND status <> :decided"
                 ),
                 {"sid": submission_id, "decided": REVIEW_ITEM_DECIDED_STATUS},
+            )
+            # The unplanned award is written straight to the ledger, so the
+            # per-member submission_scores row must be refreshed here like
+            # every other award path; without it the participant view and the
+            # best-member aggregation keep the pre-award total.
+            from .scoring import finalize_submission_score
+
+            finalize_submission_score(
+                session,
+                submission_id=submission_id,
+                stage_id=str(sub["stage_id"]),
+                team_id=str(sub["team_id"]),
+                event_id=str(sub["event_id"]),
+                author_id=str(sub["author_id"]),
+                tenant_id=str(sub["tenant_id"]),
+                received_at=sub["received_at"],
+                kind=sub["kind"],
             )
         elif requeues_second_review(decision):
             # REM-012: requeue for the second review instead of dead-ending. The router

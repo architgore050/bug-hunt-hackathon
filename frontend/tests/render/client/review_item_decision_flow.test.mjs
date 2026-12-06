@@ -96,6 +96,44 @@ test('ItemDetail: the claim holder records a decision and the POST carries the r
   }
 })
 
+test('ItemDetail: an unplanned finding sends the reviewer severity band', async () => {
+  const { load, stop } = await startHarness()
+  try {
+    const ReviewItem = (await load('/src/pages/review/ItemDetail.tsx')).default
+    const calls = installFetchStub([
+      { url: '/v1/review/items/item-2', body: { ...detail(), review_item_id: 'item-2' } },
+      { url: '/v1/review/items/item-2/decision', method: 'POST', body: { ok: true, decision: 'unplanned_valid' } },
+    ])
+    const qc = makeQueryClient()
+    const page = await mountPage(React.createElement(ReviewItem), {
+      queryClient: qc,
+      path: '/review/items/item-2',
+      route: '/review/items/:itemId',
+    })
+    try {
+      for (let i = 0; i < 50 && page.$('#rv-decision') === null; i++) await flush()
+      await type(page.$('#rv-decision'), 'unplanned_valid')
+      for (let i = 0; i < 20 && page.$('#rv-unplanned-severity') === null; i++) await flush()
+      assert.ok(page.$('#rv-unplanned-severity'), 'the severity select appears only for an unplanned finding')
+      await type(page.$('#rv-unplanned-severity'), 'high')
+
+      const submitButton = page.$$('[type="submit"], button').find((b) => b.textContent === 'Record decision')
+      await click(submitButton)
+
+      const posts = calls.filter((c) => c.url === '/v1/review/items/item-2/decision')
+      assert.equal(posts.length, 1)
+      const body = JSON.parse(posts[0].body)
+      assert.equal(body.decision, 'unplanned_valid')
+      assert.equal(body.unplanned_severity, 'high')
+    } finally {
+      await page.unmount()
+    }
+  } finally {
+    uninstallFetchStub()
+    await stop()
+  }
+})
+
 test('ItemDetail: the detail query fetches the item URL the component really builds', async () => {
   const { load, stop } = await startHarness()
   try {

@@ -484,6 +484,10 @@ class DecisionIn(BaseModel):
     decision: str = Field(pattern="^(" + "|".join(LEGAL_REVIEW_DECISIONS) + ")$")
     rubric: RubricScores
     notes: str | None = Field(default=None, max_length=2000)
+    # Reviewer-owned severity band for unplanned_valid (migration 0039).
+    # Ignored (stored NULL) for every other decision; the evaluator never
+    # reads the participant's claimed severity for points.
+    unplanned_severity: str | None = Field(default=None, pattern="^(low|medium|high|critical)$")
 
 
 # REM-050: decision handling single-sourced with evaluator.apply_review_outcome
@@ -568,8 +572,10 @@ def record_decision(item_id: str, body: DecisionIn, request: Request, p: Princip
         review_id = str(uuid7())
         s.execute(
             text(
-                "INSERT INTO app.reviews (id, submission_id, reviewer_id, decision, rubric, quality, notes) "
-                "VALUES (CAST(:id AS uuid), CAST(:sid AS uuid), CAST(:u AS uuid), :d, CAST(:rub AS jsonb), :q, :n)"
+                "INSERT INTO app.reviews "
+                "(id, submission_id, reviewer_id, decision, rubric, unplanned_severity, quality, notes) "
+                "VALUES (CAST(:id AS uuid), CAST(:sid AS uuid), CAST(:u AS uuid), :d, CAST(:rub AS jsonb), "
+                ":sev, :q, :n)"
             ),
             {
                 "id": review_id,
@@ -577,6 +583,9 @@ def record_decision(item_id: str, body: DecisionIn, request: Request, p: Princip
                 "u": p.id,
                 "d": body.decision,
                 "rub": json.dumps(body.rubric.model_dump()),
+                # Only an unplanned award carries a severity band; a stray
+                # value on any other decision is not persisted.
+                "sev": body.unplanned_severity if body.decision == "unplanned_valid" else None,
                 "q": 1.0 if body.decision == "accept_full" else (0.5 if body.decision == "accept_partial" else 0.0),
                 "n": body.notes,
             },
