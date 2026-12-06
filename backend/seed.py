@@ -1161,6 +1161,10 @@ def main(
             cfg = {
                 "explain_title": LEVEL_NAMES[n],
                 "explain_md": LEVEL_EXPLAIN_MD[n],
+                # Explanation period: the explanation page opens this many
+                # minutes before the level's execution window starts. The
+                # default is 15; organizers may override per level.
+                "explain_minutes": 15,
                 # Level 3-only workspace materials, returned only by the
                 # gate-checked workspace entry (never by the explain read).
                 "workspace_brief_md": _level3_workspace_brief() if n == 3 else None,

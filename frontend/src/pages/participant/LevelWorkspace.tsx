@@ -47,10 +47,9 @@ import {
   fetchLevelDraft,
   putLevelDraft,
   submitLevelWithKey,
-  fetchProgress,
 } from '../../lib/api-levels'
 import type { ArtifactSummary, FlagDraft, LevelSubmitBody } from '../../lib/api-levels'
-import { guardRedirect, nodePath, revisitLevelNumbers } from '../../lib/guards'
+import { guardRedirect, closedLevelNumbers, revisitLevelNumbers } from '../../lib/guards'
 import { useLevelsQuery, useProgressQuery, useServerNow } from '../../lib/event-session'
 import { api, ApiRequestError, newIdempotencyKey } from '../../lib/api'
 import { useAuth } from '../../lib/auth'
@@ -220,9 +219,10 @@ export default function LevelWorkspace() {
   const ws = workspaceQ.data ?? null
   const pointer = progressQ.data?.pointer ?? null
   const revisitLevels = useMemo(() => revisitLevelNumbers(progressQ.data?.levels), [progressQ.data])
+  const closedLevels = useMemo(() => closedLevelNumbers(levelsQ.data, nowMs), [levelsQ.data, nowMs])
   const redirect = useMemo(
-    () => guardRedirect(pointer, n, 'run', revisitLevels),
-    [pointer, n, revisitLevels],
+    () => guardRedirect(pointer, n, 'run', revisitLevels, closedLevels),
+    [pointer, n, revisitLevels, closedLevels],
   )
 
   const files = ws?.files ?? []
@@ -483,9 +483,14 @@ export default function LevelWorkspace() {
   const onFinalMinute = useCallback(() => {
     void flushNow()
   }, [flushNow])
+  // The deadline passed while the participant is in the workspace: flush the
+  // draft (the server also auto-submits from its own saved copy) and move to
+  // the leaderboard, which offers the next level button. The level is locked
+  // out at this point; returning to it is not offered. Navigation waits for
+  // the flush attempt so the last edits reach the server first.
   const onDeadline = useCallback(() => {
-    void flushNow()
-  }, [flushNow])
+    void flushNow().finally(() => navigate('/app/leaderboard', { replace: true }))
+  }, [flushNow, navigate])
 
   /* ---------- artifact lifecycle surface (REM-045 frontend wiring) ---------- */
 
@@ -569,9 +574,10 @@ export default function LevelWorkspace() {
       void queryClient.invalidateQueries({ queryKey: ['progress'] })
       void queryClient.invalidateQueries({ queryKey: ['levels'] })
       void queryClient.invalidateQueries({ queryKey: ['team-points'] })
-      const progress = await fetchProgress().catch(() => null)
-      const next = progress?.pointer ? nodePath(progress.pointer.level_no, progress.pointer.node) : '/dashboard'
-      navigate(next, { replace: true })
+      // After a submission the participant lands on the leaderboard. The
+      // leaderboard's next step button opens the next level's explanation:
+      // advancement is navigation, never a wait for evaluation or results.
+      navigate('/app/leaderboard', { replace: true })
     } catch (err) {
       // REM-030: network loss / offline (fetch throws or the browser reports
       // offline) enqueues the exact submission in the durable outbox with
@@ -601,9 +607,7 @@ export default function LevelWorkspace() {
       if (err instanceof ApiRequestError) {
         setSubmitError(err)
         if (err.code === 'LEVEL_ALREADY_SUBMITTED') {
-          const progress = await fetchProgress().catch(() => null)
-          const next = progress?.pointer ? nodePath(progress.pointer.level_no, progress.pointer.node) : '/dashboard'
-          navigate(next, { replace: true })
+          navigate('/app/leaderboard', { replace: true })
           return
         }
         if (err.code === 'IDEMPOTENCY_CONFLICT' || err.network || err.status >= 500) {
@@ -773,9 +777,17 @@ export default function LevelWorkspace() {
   /* ---------- guard + lifecycle panels ---------- */
 
   if (!Number.isInteger(n) || n < 1 || n > 4) return <Navigate to="/dashboard" replace />
+  // A submission (manual elsewhere, or the server's deadline auto-submit)
+  // moved the pointer past this level: land on the leaderboard, whose next
+  // step button opens the next level. A walk-in Level 1 revisit is the one
+  // exception: the pointer is ahead by design while Level 1 is still open.
+  if (pointer !== null && pointer.level_no > n && !revisitLevels.includes(n)) {
+    return <Navigate to="/app/leaderboard" replace />
+  }
   if (redirect) return <Navigate to={redirect} replace />
 
   const wsError = workspaceQ.error instanceof ApiRequestError ? workspaceQ.error : null
+  if (wsError && wsError.code === 'ROUND_ENDED') return <Navigate to="/app/leaderboard" replace />
   const gateBlocked =
     wsError && (wsError.code === 'TEAM_GATE_BLOCKED' || wsError.code === 'LEVEL_NOT_OPEN' || wsError.code === 'REPO_NOT_LOCKED')
 

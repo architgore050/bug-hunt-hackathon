@@ -279,7 +279,7 @@ def test_free_form_rejected_when_gate_is_off(client, practice_env):
         json={
             "session_id": session_id,
             "challenge_version_id": challenge_version_id,
-            "command_text": "python3 -c \"print(1)\"",
+            "command_text": 'python3 -c "print(1)"',
             "lease_token": token,
         },
     )
@@ -304,7 +304,7 @@ def test_free_form_validation_rejects_injection_and_overlong_input(client, pract
     challenge_version_id = _challenge_version_id(ctx["workspace_id"])
     pc = ctx["pc"]
     session_id = _admit(pc, ctx["workspace_id"])
-    token = _lease_token(pc, session_id)
+    _lease_token(pc, session_id)
 
     def submit(command_text: str):
         return pc.post(
@@ -342,7 +342,7 @@ def test_free_form_validation_rejects_injection_and_overlong_input(client, pract
             "session_id": session_id,
             "challenge_version_id": challenge_version_id,
             "command_key": "run-public-suite",
-            "command_text": "python3 -c \"print(1)\"",
+            "command_text": 'python3 -c "print(1)"',
             "lease_token": _lease_token(pc, session_id),
         },
     )
