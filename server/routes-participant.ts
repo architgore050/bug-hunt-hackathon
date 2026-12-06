@@ -1503,13 +1503,31 @@ export function createParticipantRouter() {
     }
     const jobId = crypto.randomUUID()
     const commandKey = String(req.body?.command_key ?? 'test')
+    const challengeVersionId = String(req.body?.challenge_version_id ?? '')
+    // Resolve the allowlisted spec so the simulation echoes the exact
+    // command_template the real runner would execute. Unknown keys (the API
+    // layer re-validates membership server-side anyway) fall back to the key
+    // itself, keeping the output deterministic and honest about what ran.
+    const spec = (store.challengeCommands.get(challengeVersionId) ?? []).find(
+      (c: { command_key?: string }) => c.command_key === commandKey,
+    )
+    const template = spec?.command_template ?? commandKey
+    const output = [
+      `$ ${template}`,
+      '> marina@workspace test',
+      '',
+      `${template} --run`,
+      '3 passed',
+      '0 failed',
+      'exit 0',
+    ].join('\n')
     store.practiceJobs.set(jobId, {
       jobId,
       sessionId: String(req.body?.session_id ?? ''),
       commandKey,
       status: 'completed',
       exitCode: 0,
-      output: `[runner] Executed ${commandKey} (in-memory sandbox simulation completed).\n`,
+      output: `${output}\n`,
       createdAt: Date.now(),
     })
     res.status(202).json({ job_id: jobId, status: 'queued', command_key: commandKey })

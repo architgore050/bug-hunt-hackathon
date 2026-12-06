@@ -58,3 +58,95 @@
   max-height: 320px;
   overflow-y: auto;
 }
+
+/* Terminal panel (v3.6 sections 10.x): same token discipline as the
+   command panel - mono text, plain nodes, capped height, no HTML output.
+   The dark surface reuses the design tokens; no one-off accents. */
+.terminal {
+  display: grid;
+  gap: 0;
+}
+
+.terminal-log {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--panel);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 320px;
+  min-height: 80px;
+  overflow-y: auto;
+}
+
+.terminal-line {
+  display: block;
+}
+
+.terminal-line-error {
+  color: var(--danger);
+}
+
+.terminal-line-status {
+  color: var(--muted);
+}
+
+.terminal-line-echo {
+  color: var(--signal);
+}
+
+.terminal-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-top: 0;
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: var(--panel);
+  font-family: var(--font-mono);
+}
+
+.terminal-prompt {
+  color: var(--signal);
+  font-size: 13px;
+  margin: 0;
+}
+
+.terminal-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  padding: 2px 0;
+}
+
+.terminal-input:focus {
+  outline: none;
+}
+
+.terminal-caret {
+  width: 8px;
+  height: 15px;
+  background: var(--signal);
+  display: inline-block;
+}
+
+.terminal-meta {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.terminal-history-hint {
+  margin-left: auto;
+}

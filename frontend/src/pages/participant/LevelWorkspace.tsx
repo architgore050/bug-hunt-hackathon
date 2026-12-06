@@ -85,6 +85,7 @@ import {
 } from '../../lib/workspace-sync/legacy-draft'
 import type { DraftAutosaveStatus } from '../../lib/workspace-sync/legacy-draft'
 import { BuildPanel } from '../../components/workspace/BuildPanel'
+import { TerminalPanel } from '../../components/workspace/editor/TerminalPanel'
 import { ArtifactsPanel } from '../../components/workspace/ArtifactsPanel'
 import { UploadDialog } from '../../components/workspace/UploadDialog'
 import type { StagedArtifact } from '../../components/workspace/UploadDialog'
@@ -1099,7 +1100,27 @@ export default function LevelWorkspace() {
             onTab={(id) => setBottomTab(id as BottomTabId)}
           >
             {editable && bottomTab === 'build' && (
-              <BuildPanel runnerEnabled={configQ.data ? configQ.data.runner_enabled : null} />
+              /* v3.6 component 3: the bottom "Build and run" tab is the
+                 terminal panel - a terminal-style front-end over the SAME
+                 shipped execution flow CommandPanel drives (session ->
+                 lease -> practice dispatch 202 -> 2 s poller). The runner
+                 availability notice from /v1/config renders as the first
+                 terminal banner lines when the runner is disabled; when the
+                 runner is enabled BuildPanel's idle copy would claim a Run
+                 button that no longer exists here, so the panel is only
+                 mounted for the disabled notice fallback. */
+              configQ.data && !configQ.data.runner_enabled ? (
+                <BuildPanel runnerEnabled={false} />
+              ) : (
+                <TerminalPanel
+                  workspaceId={syncWorkspaceId}
+                  levelNo={ws.level_no}
+                  challengeVersionId={ws.challenge_id}
+                  allowedCommands={ws.allowed_commands ?? null}
+                  disabled={!editable}
+                  runnerEnabled={configQ.data ? configQ.data.runner_enabled : null}
+                />
+              )
             )}
             {editable && bottomTab === 'artifacts' && (
               <ArtifactsPanel
