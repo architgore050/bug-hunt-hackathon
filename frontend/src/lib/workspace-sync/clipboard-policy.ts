@@ -27,6 +27,14 @@
 
 export type WorkspaceLevel = 1 | 2 | 3 | 4
 
+/** The lowest level where the penalty opt-in exists at all (levels 1-2 are hard-blocked). */
+export const COPY_PASTE_OPT_IN_MIN_LEVEL = 3
+
+/** Levels 1 and 2 are hard-blocked: no opt-in, no penalty, no config can enable the clipboard. */
+export function isHardBlockedLevel(level: number): boolean {
+  return level < COPY_PASTE_OPT_IN_MIN_LEVEL
+}
+
 /** Interactions the policy tracks (copy/paste opt-in governs copy + paste). */
 export type ClipboardAction = 'copy' | 'cut' | 'paste' | 'drop'
 
@@ -89,6 +97,14 @@ export const CLIPBOARD_DISCLOSURE =
 
 /** Honest per-level opt-in disclosure; penalty percent is server-owned. */
 export function copyPasteOptInDisclosure(policy: ClipboardPolicy): string {
+  if (policy.level < COPY_PASTE_OPT_IN_MIN_LEVEL) {
+    return (
+      `Copy/paste is blocked for all of Level ${policy.level}; there is no opt-in and no penalty on this level. ` +
+      'Line selection stays available for bug reports. ' +
+      'There is no platform-provided coding agent. ' +
+      CLIPBOARD_DISCLOSURE
+    )
+  }
   const penalty =
     policy.copyPastePenaltyPercent === null
       ? 'the penalty shown by the server'
@@ -149,7 +165,10 @@ export function restrictiveClipboardPolicy(): ClipboardPolicy {
 export function resolveClipboardPolicy(serverLevel: number, serverState: ClipboardServerState = {}): ClipboardPolicy {
   const level: WorkspaceLevel = isWorkspaceLevel(serverLevel) ? serverLevel : 1
   const readOnly = serverState.readOnly ?? (level === 1 || level === 2)
-  const copyPasteOptedIn = serverState.copyPasteOptedIn === true
+  // HARD block on Levels 1-2: even a server-recorded opt-in (a stale row from
+  // before the policy change, or an operator error) can never enable the
+  // clipboard there. Only Levels 3-4 keep the penalty opt-in.
+  const copyPasteOptedIn = !isHardBlockedLevel(level) && serverState.copyPasteOptedIn === true
   const allow = copyPasteOptedIn
   return {
     level,
@@ -196,6 +215,8 @@ export function recheckClipboardPolicy(
 /** Whether an attempted interaction should open the copy/paste opt-in modal. */
 export function shouldOpenOptInModal(policy: ClipboardPolicy, action: ClipboardAction): boolean {
   if (!CLIPBOARD_OPT_IN_TRIGGERS.includes(action)) return false
+  // Levels 1-2 have no opt-in: the attempt stays blocked with a disclosure.
+  if (isHardBlockedLevel(policy.level)) return false
   if (policy[action]) return false // already allowed (server-recorded opt-in)
   // Paste cannot insert on a read-only level; don't offer a paste opt-in there.
   if (action === 'paste' && policy.readOnly) return false
@@ -256,6 +277,9 @@ export function leaseRecheckOutcome(
 /** Short participant-facing label for a blocked action. */
 export function blockedActionLabel(action: ClipboardAction, policy: ClipboardPolicy): string {
   const decision = policyDecision(policy, action)
+  if (isHardBlockedLevel(policy.level)) {
+    return `Copy, cut and paste are disabled in read-only level ${policy.level}; there is no opt-in on this level; line selection stays available for bug reports. ${CLIPBOARD_DISCLOSURE}`
+  }
   const penalty =
     policy.copyPastePenaltyPercent === null
       ? ''

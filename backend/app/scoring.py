@@ -25,7 +25,7 @@ from types import MappingProxyType
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from .db import uuid7
+from .db import db_now, uuid7
 from .models_app import LeaderboardSnapshot, ScoreLedgerEntry
 
 # INVARIANT (REM-051): the score ledger is append-only. Existing rows are never
@@ -303,6 +303,59 @@ def build_leaderboard(
             }
         )
     return {"stage_id": stage_id, "event_id": event_id, "rows": rows, "generated_at": datetime.now(UTC).isoformat()}
+
+
+def live_standings(session: Session, *, event_id: str, stage_id: str) -> dict:
+    """Current standings computed straight from the append-only score ledger.
+
+    One aggregate over the event's teams (cheap at event scale), always in
+    sync with the ledger, and deliberately minimal: rank, team name and total
+    only. Verdicts, matched bug codes and component breakdowns never enter
+    this payload, so it is safe before release.
+
+    Ordering is deterministic (total desc, team name, team id) and ties share
+    a rank (competition ranking: 1, 2, 2, 4), matching the rank the results
+    endpoint reports for a team's own total.
+    """
+    rows = (
+        session.execute(
+            text(
+                "SELECT t.id, t.name, COALESCE(SUM(l.points), 0) AS total "
+                "FROM app.teams t "
+                "LEFT JOIN app.score_ledger_entries l "
+                "ON l.team_id = t.id AND l.stage_id = CAST(:s AS uuid) "
+                "WHERE t.event_id = CAST(:e AS uuid) "
+                "GROUP BY t.id, t.name"
+            ),
+            {"s": stage_id, "e": event_id},
+        )
+        .mappings()
+        .all()
+    )
+    ordered = sorted(rows, key=lambda r: (-r["total"], r["name"], str(r["id"])))
+    standings = []
+    previous_total = None
+    previous_rank = 0
+    for position, row in enumerate(ordered, start=1):
+        rank = previous_rank if row["total"] == previous_total else position
+        standings.append(
+            {
+                "rank": rank,
+                "team_id": str(row["id"]),
+                "team_name": row["name"],
+                "score": round(float(row["total"]), 2),
+            }
+        )
+        previous_total = row["total"]
+        previous_rank = rank
+    generated_at = db_now(session).isoformat()
+    return {
+        "stage_id": stage_id,
+        "event_id": event_id,
+        "rows": standings,
+        "generated_at": generated_at,
+        "live": True,
+    }
 
 
 def save_snapshot(session: Session, *, event_id: str, stage_id: str, payload: dict, visibility: str) -> int:

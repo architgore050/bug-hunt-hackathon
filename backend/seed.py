@@ -60,7 +60,7 @@ import re
 import secrets
 import sys
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -223,6 +223,16 @@ SIDEQUEST_AWARD_UNITS = {f["flag_key"]: int(f["points"]) for f in _load_sideques
 
 EVENT_CONFIG = {
     "features": {"runner_enabled": False, "ai_assessment_enabled": False, "telemetry_enabled": False},
+    # Event shape (level_settings): Levels 3 and 4 are OFF by default; the
+    # bounded command runner is a Level 2+ practice surface for this event.
+    # free_form opens the terminal to typed commands (one argv, no shell,
+    # 200-char bound, 10 s wall, output cap); the code default stays FALSE.
+    "levels": {"enabled": {"1": True, "2": True, "3": False, "4": False}},
+    "execution": {"practice_enabled": True, "min_level": 2, "free_form": True},
+    # Owner decision for Fall Back: the participant leaderboard stays open for
+    # every round (standings only; verdicts and per-submission feedback remain
+    # gated by the release markers). The code default is False.
+    "leaderboard": {"always_visible": True},
     "scoring": {
         "weights": {"functional_test": 0.5, "code_review": 0.3, "evidence_report": 0.2},
         "ctf_bonus_cap_points": 100,
@@ -433,8 +443,56 @@ GT_BUGS_B = _load_manifest_bugs(ORGANIZER_DIR / "gt-manifest-option-b.json")
 
 GT_FLAGS_B = list(SIDEQUEST_FLAGS)
 
-# Four level stages with SYNTHETIC development windows (minutes). These are
-# NOT event times; the production schedule is an organizer configuration task.
+# Four level stages. Two window tables are supported:
+#
+# * LEVEL_WINDOWS - synthetic development windows in MINUTES relative to the
+#   seed run, deliberately NOT event times (the tests need a clock-independent
+#   shape: Level 1 open, Level 2 armed next, Levels 3/4 draft).
+# * EVENT_LEVEL_WINDOWS - the published Fall Back event-day schedule
+#   (6 December 2026, Asia/Kolkata): Level 1 16:15-16:45, Level 2 16:45-17:45,
+#   and the podium/ceremony window 17:45-18:00 has no level stage (it is the
+#   projector surface, see docs/DEPLOYMENT_RUNBOOK.md).
+#
+# SEED_EVENT_SCHEDULE selects: "auto" (default) uses the event schedule when
+# the seed runs on the event day and the synthetic windows otherwise; "event"
+# always uses the event schedule; "synthetic" always uses the dev windows
+# (backend/tests/conftest.py pins this so the suite never depends on the date).
+IST = timezone(timedelta(hours=5, minutes=30))
+EVENT_DAY = date(2026, 12, 6)
+
+
+def _event_time(hour: int, minute: int) -> datetime:
+    return datetime(2026, 12, 6, hour, minute, tzinfo=IST)
+
+
+EVENT_LEVEL_WINDOWS: dict[int, tuple[str, datetime | None, datetime | None]] = {
+    1: ("active", _event_time(16, 15), _event_time(16, 45)),
+    2: ("armed", _event_time(16, 45), _event_time(17, 45)),
+    3: ("draft", None, None),
+    4: ("draft", None, None),
+}
+
+LEVEL_WINDOWS = {1: ("active", -30, 60), 2: ("armed", 15, 45), 3: ("draft", None, None), 4: ("draft", None, None)}
+
+
+def level_windows(now: datetime) -> dict:
+    """The window table for this seed run (see SEED_EVENT_SCHEDULE above)."""
+    mode = os.environ.get("SEED_EVENT_SCHEDULE", "auto").strip().lower()
+    if mode == "event" or (mode == "auto" and now.astimezone(IST).date() == EVENT_DAY):
+        return EVENT_LEVEL_WINDOWS
+    return LEVEL_WINDOWS
+
+
+def _window_bounds(now: datetime, entry) -> tuple[datetime | None, datetime | None]:
+    """(starts_at, ends_at) for a window entry in either table shape."""
+    _status, start, end = entry
+    if isinstance(start, datetime):
+        return start, end
+    starts = now + timedelta(minutes=start) if start is not None else None
+    ends = starts + timedelta(minutes=end) if end is not None and starts is not None else None
+    return starts, ends
+
+
 LEVEL_NAMES = {
     1: "Level 1: Find the Bugs",
     2: "Level 2: Trace the Cross-File Defect",
@@ -466,7 +524,6 @@ LEVEL_EXPLAIN_MD = {
         "that does not fail on the original defect does not count."
     ),
 }
-LEVEL_WINDOWS = {1: ("active", -30, 60), 2: ("armed", 15, 45), 3: ("draft", None, None), 4: ("draft", None, None)}
 
 RULES_MD = """# Fall Back - Competition Rules
 
@@ -499,14 +556,14 @@ RULES_MD = """# Fall Back - Competition Rules
   accepted finding.
 
 ## 4. Conduct and scope
-- Copy/paste is blocked by default in every level. On an attempted copy/paste
-  a dialog offers exactly two choices: accept a penalty that reduces that
-  level's points by an organizer-set percent (a runtime-configurable single
-  source of truth, default 25) and enable copy/paste for THIS level only, or
-  decline and keep working blocked. The next level starts blocked again. The
-  penalty is applied transparently to that level's score. Clipboard controls
-  are a deterrence policy, not a security boundary. There is no
-  platform-provided coding agent.
+- Copy/paste is blocked on Levels 1 and 2 with no opt-in and no penalty. On
+  Levels 3 and 4 an attempted copy/paste opens a dialog with exactly two
+  choices: accept a penalty that reduces that level's points by an
+  organizer-set percent (a runtime-configurable single source of truth,
+  default 25) and enable copy/paste for THIS level only, or decline and keep
+  working blocked. The penalty is applied transparently to that level's
+  score. Clipboard controls are a deterrence policy, not a security boundary.
+  There is no platform-provided coding agent.
 - Attack ONLY the provided challenge application on your own machine.
 - Attacking the platform, the venue network, other teams, or any external
   system is prohibited and grounds for disqualification.
@@ -1098,8 +1155,9 @@ def main(
                 {"i": str(uuid7()), "e": event_id, "k": key, "l": label, "d": desc, "cv": cv_id},
             )
         level_stage_ids = {}
+        windows = level_windows(now)
         for n in range(1, 5):
-            status, start_off, dur = LEVEL_WINDOWS[n]
+            status = windows[n][0]
             cfg = {
                 "explain_title": LEVEL_NAMES[n],
                 "explain_md": LEVEL_EXPLAIN_MD[n],
@@ -1120,8 +1178,7 @@ def main(
                 "feedback_mode": "hidden",
                 "leaderboard_mode": "hidden",
             }
-            starts = now + timedelta(minutes=start_off) if start_off is not None else None
-            ends = (starts + timedelta(minutes=dur)) if dur is not None and starts is not None else None
+            starts, ends = _window_bounds(now, windows[n])
             lid = str(uuid7())
             level_stage_ids[n] = lid
             s.execute(

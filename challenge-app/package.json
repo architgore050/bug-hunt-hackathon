@@ -9,7 +9,9 @@
     "start": "node server.js",
     "test": "node --test \"test/unit/**/*.test.js\" \"test/integration/**/*.test.js\"",
     "test:all": "node --test \"test/unit/**/*.test.js\" \"test/integration/**/*.test.js\"",
-    "smoke": "node --test \"test/integration/api/smoke.test.js\""
+    "smoke": "node --test \"test/integration/api/smoke.test.js\"",
+    "start:frontend": "node scripts/serve-frontend.js",
+    "start:backend": "node server.js"
   },
   "engines": {
     "node": ">=22.13.0"

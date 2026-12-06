@@ -76,7 +76,8 @@ test('modal opens on attempted copy/paste only; exactly copy/paste triggers; not
     // paste cannot insert on a read-only level -> no paste opt-in offered there
     const ro = p.resolveClipboardPolicy(1, { copyPastePenaltyPercent: 25 })
     assert.equal(p.shouldOpenOptInModal(ro, 'paste'), false)
-    assert.equal(p.shouldOpenOptInModal(ro, 'copy'), true)
+    // Levels 1-2 are hard-blocked: no opt-in modal at all, not even for copy.
+    assert.equal(p.shouldOpenOptInModal(ro, 'copy'), false)
     // triggers list is exactly copy + paste
     assert.deepEqual([...p.CLIPBOARD_OPT_IN_TRIGGERS].sort(), ['copy', 'paste'])
   })

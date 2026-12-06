@@ -100,6 +100,8 @@ export interface StateResponse {
   announcements_version: number
   leaderboard_version?: number
   leaderboard_visibility: string
+  /** Per-event level enablement (levels 3/4 default off). */
+  levels_enabled?: Record<string, boolean>
 }
 
 export interface ConfigResponse {
@@ -111,6 +113,13 @@ export interface ConfigResponse {
   ctf_bonus_cap_points?: number | null
   limits: Record<string, unknown>
   schedule: { phase: string; duration_minutes: number }[]
+  /** Per-event level enablement (levels 3/4 default off). */
+  levels_enabled?: Record<string, boolean>
+  /** Bounded practice runner policy: Level 1 never has a terminal. */
+  execution_enabled?: boolean
+  execution_min_level?: number
+  execution_practice_enabled?: boolean
+  execution_free_form?: boolean
 }
 
 export interface ChallengeFile {
@@ -202,8 +211,10 @@ export interface LeaderboardRow {
   team_id: string
   team_name: string
   score: number
-  invalid_reports: number
-  last_accepted_at: string | null
+  // Present on published snapshots; omitted from live standings, which expose
+  // rank, team and total only.
+  invalid_reports?: number
+  last_accepted_at?: string | null
 }
 
 export interface LeaderboardSnapshot {
@@ -217,6 +228,8 @@ export interface LeaderboardResponse {
   visible: boolean
   message?: string
   version?: number
+  /** Standings computed live from the score ledger (always-visible events). */
+  live?: boolean
   snapshot?: LeaderboardSnapshot | null
   generated_at?: string
 }

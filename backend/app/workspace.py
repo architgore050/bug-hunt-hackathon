@@ -37,6 +37,7 @@ import jwt
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from . import level_settings
 from .config import settings
 from .db import app_session, uuid7
 from .errors import ApiError
@@ -532,16 +533,17 @@ def issue_workspace_lease(*, principal_id: str, tenant_id: str, level_no: int, r
     choice; Level 4: only from the frozen Level 3 tree, §7.4). Everything is
     resolved server-side inside one transaction.
 
-    Findings (lease level + stage/event status gate): only the editable levels
-    (3-4) carry a workspace lease - Levels 1-2 are submitted through the levels
-    API, never through the workspace service; the event must be live and the
-    stage must be in the fence's editable status set before any lease is issued.
+    Finding (lease level + stage/event status gate): Levels 3-4 always carry a
+    workspace lease. Level 2 carries one only when the event's practice-runner
+    policy enables the bounded command runner there (execution.practice_enabled
+    and execution.min_level <= 2, level_settings): the read-only Level 2 editor
+    never edits through the workspace, but the terminal needs a workspace
+    identity. Level 1 never has a lease. The event must be live and the stage
+    must be in the fence's editable status set before any lease is issued.
     """
     from . import flow
 
-    if int(level_no) < 3:
-        # Server-owned progression: levels 1-2 have no editable workspace, so a
-        # forged lease request can never open one (or fence one) here.
+    if int(level_no) < 1 or int(level_no) > 4:
         raise ApiError("AUTH_FORBIDDEN", message="This level has no editable workspace.")
     with app_session() as s:
         # DECISIONS.md D-2/Q3 RESOLVED (review round 3, M3): the caller's explicit
@@ -572,6 +574,14 @@ def issue_workspace_lease(*, principal_id: str, tenant_id: str, level_no: int, r
             raise ApiError("LEVEL_NOT_OPEN")
         event_id = str(member["event_id"])
         team_id = str(member["team_id"])
+        if int(level_no) < 3:
+            # Level 2 leases exist only for the bounded practice runner; Level 1
+            # never has a workspace lease at all.
+            allowed = int(level_no) >= level_settings.EXECUTION_MIN_ALLOWED_LEVEL and level_settings.execution_allowed(
+                flow.event_config(s, event_id), level_no
+            )
+            if not allowed:
+                raise ApiError("AUTH_FORBIDDEN", message="This level has no editable workspace.")
         stage = flow.level_stage(s, event_id, level_no)
         if stage is None:
             raise ApiError("LEVEL_NOT_OPEN")

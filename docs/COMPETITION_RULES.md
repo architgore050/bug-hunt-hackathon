@@ -160,9 +160,10 @@ functional tests are run by the organizers offline, not by a platform runner.
 
 ## 9. Conduct and scope
 
-**Copy/paste policy.** Copy/paste is blocked by default in every level. On an
-attempted copy/paste a dialog offers exactly two choices: accept a penalty
-that reduces that level's points by an organizer-set percent (a
+**Copy/paste policy.** Copy/paste is hard-blocked on Levels 1 and 2: there is
+no opt-in, no penalty and no dialog, and no configuration can enable it there.
+On Levels 3 and 4 an attempted copy/paste offers exactly two choices: accept a
+penalty that reduces that level's points by an organizer-set percent (a
 runtime-configurable single source of truth, default 25) and enable copy/paste
 for THIS level only, or decline and keep working blocked. The next level
 starts blocked again. The penalty is applied transparently to that level's

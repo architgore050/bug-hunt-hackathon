@@ -329,12 +329,13 @@ export interface PracticeDispatch {
 }
 
 /** POST /v1/execution/practice: dispatch ONE bounded pre-defined command (202). */
-export function dispatchPracticeCommand(body: {
-  session_id: string
-  challenge_version_id: string
-  command_key: string
-  lease_token: string
-}): Promise<PracticeDispatch> {
+export function dispatchPracticeCommand(
+  body: {
+    session_id: string
+    challenge_version_id: string
+    lease_token: string
+  } & ({ command_key: string } | { command_text: string }),
+): Promise<PracticeDispatch> {
   return api<PracticeDispatch>('/v1/execution/practice', { method: 'POST', body })
 }
 
