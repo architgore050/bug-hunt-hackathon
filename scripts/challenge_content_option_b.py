@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Authoring source for organizer/injection-manifest-option-b.json (RESTRICTED).
 
-Python translation of scripts/challenge_content.py (BUG-01..BUG-22) for the
+Python translation of scripts/challenge_content.py (BUG-01..BUG-25) for the
 nginx + FastAPI + SQLite tree (challenge-app-option-b). One entry per award
 unit; ticket, gt_code, level, category, severity, points, root_cause_group,
 explanation, decoys, aliases (weights) and hidden tests mirror Option A. Only
@@ -1526,6 +1526,241 @@ assert "constraint" not in flat and "sqlite" not in flat, "no driver text in the
     repair_set=False,
 )
 
+entry(
+    ticket="P2-11",
+    gt_code="BUG-23",
+    level=2,
+    participant_title="Anyone can edit or delete another user's comment",
+    area="comment ownership",
+    category="authentication_authorization",
+    severity="high",
+    points=45,
+    root_cause_group="comment-owner-ignored",
+    explanation=(
+        "The comment queries dropped the author_id predicate from both the UPDATE and "
+        "the DELETE, and the edit path replaced its ownership error with a plain "
+        "existence check. The route still forwards the signed-in user id, so the code "
+        "reads as if ownership were enforced while any signed-in account can rewrite "
+        "or remove every comment."
+    ),
+    primary_file="db/queries/comments.py",
+    patches=[
+        {
+            "file": "db/queries/comments.py",
+            "find": 'def update_comment(db, id, author_id, body):\n    """Update a comment only when it belongs to ``author_id``; return None otherwise."""\n    cursor = db.execute("UPDATE comments SET body = ? WHERE id = ? AND author_id = ?", (body, id, author_id))\n    if cursor.rowcount == 0:\n        return None\n    return get_comment(db, id)\n\n\ndef delete_comment(db, id, author_id):\n    """Delete a comment only when it belongs to ``author_id``; return a bool."""\n    cursor = db.execute("DELETE FROM comments WHERE id = ? AND author_id = ?", (id, author_id))\n    return cursor.rowcount > 0',
+            "replace": 'def update_comment(db, id, author_id, body):\n    """Update a comment by id; return None when it does not exist."""\n    cursor = db.execute("UPDATE comments SET body = ? WHERE id = ?", (body, id))\n    if cursor.rowcount == 0:\n        return None\n    print(f"comment {id} updated by user {author_id}")\n    return get_comment(db, id)\n\n\ndef delete_comment(db, id, author_id):\n    """Delete a comment by id; return a bool."""\n    cursor = db.execute("DELETE FROM comments WHERE id = ?", (id,))\n    print(f"comment {id} deleted by user {author_id}")\n    return cursor.rowcount > 0',
+        },
+        {
+            "file": "services/comments.py",
+            "find": 'def edit_comment(db, raw):\n    """Update a comment only when it belongs to the signed-in user."""\n    data = raw or {}\n    clean_body = comments_domain.validate_comment_body(data.get("body"))\n    updated = comments_queries.update_comment(db, data.get("comment_id"), data.get("author_id"), clean_body)',
+            "replace": 'def edit_comment(db, raw):\n    """Update a comment by id after confirming it exists."""\n    data = raw or {}\n    clean_body = comments_domain.validate_comment_body(data.get("body"))\n    target = comments_queries.get_comment(db, data.get("comment_id"))\n    if not target:\n        raise http_error(404, "comment_not_found", "No comment with that id.")\n    updated = comments_queries.update_comment(db, data.get("comment_id"), data.get("author_id"), clean_body)',
+        },
+        {
+            "file": "test/integration/api/test_comments.py",
+            "find": '        edit_other = app.call(\n            "PUT",\n            f"/api/comments/{first.body[\'comment\'][\'id\']}",\n            cookie=second_user["cookie"],\n            body={"body": "nope"},\n        )\n        assert edit_other.status == 404',
+            "replace": '        edit_other = app.call(\n            "PUT",\n            f"/api/comments/{first.body[\'comment\'][\'id\']}",\n            cookie=second_user["cookie"],\n            body={"body": "nope"},\n        )\n        assert edit_other.status == 200, "comments resolve by id"',
+        },
+    ],
+    anchors=[
+        {
+            "file": "db/queries/comments.py",
+            "pattern": 'db.execute("UPDATE comments SET body = ? WHERE id = ?", (body, id))',
+            "primary": True,
+        },
+        {
+            "file": "services/comments.py",
+            "pattern": 'target = comments_queries.get_comment(db, data.get("comment_id"))',
+            "primary": False,
+        },
+        {"file": "http/routes/comments.py", "pattern": "comments_service.edit_comment(", "primary": False},
+    ],
+    aliases=[
+        ["author_id", 1.0],
+        ["ownership check", 1.0],
+        ["update comments", 0.8],
+        ["delete comments", 0.8],
+        ["idor", 0.6],
+    ],
+    hidden_test_body="""
+owner = register_user(app)
+other = register_user(app)
+created = app.call(
+    "POST", "/api/notes", cookie=owner["cookie"], body={"title": "Owner target", "body": "body", "subject": "systems"}
+)
+note_id = created.body["note"]["id"]
+comment = app.call("POST", "/api/comments", cookie=owner["cookie"], body={"note_id": note_id, "body": "mine"})
+assert comment.status == 201
+hijack = app.call(
+    "PUT", f"/api/comments/{comment.body['comment']['id']}", cookie=other["cookie"], body={"body": "hijacked"}
+)
+assert hijack.status == 404, "a non-owner cannot edit a comment"
+hijack_delete = app.call("DELETE", f"/api/comments/{comment.body['comment']['id']}", cookie=other["cookie"])
+assert hijack_delete.status == 404, "a non-owner cannot delete a comment"
+listing = app.call("GET", f"/api/comments/{note_id}")
+assert len(listing.body["comments"]) == 1, "the comment survives"
+assert listing.body["comments"][0]["body"] == "mine", "the body is unchanged"
+own = app.call("PUT", f"/api/comments/{comment.body['comment']['id']}", cookie=owner["cookie"], body={"body": "edited"})
+assert own.status == 200, "the owner can still edit"
+""",
+    hidden_tests=["TC-P2-11"],
+    reproduction="Sign in as a second account and PUT /api/comments/<first account's comment id>: the edit answers 200 and the body changes.",
+    fix_guidance="Keep author_id in the UPDATE and DELETE predicates (or compare the loaded row's author in the service) and restore the ownership 404.",
+    decoy={
+        "patch": "Compare the comment's note author with the caller in the route.",
+        "why_wrong": "The note author is not the comment author: it still lets the note owner edit someone else's comment and blocks a commenter on another user's note; the hidden test acts with two unrelated accounts.",
+    },
+    repair_set=False,
+)
+
+entry(
+    ticket="P2-12",
+    gt_code="BUG-24",
+    level=2,
+    participant_title="Page 2 skips rows when a custom page size is used",
+    area="pagination",
+    category="logic",
+    severity="medium",
+    points=35,
+    root_cause_group="offset-default-limit",
+    explanation=(
+        "clamp_offset multiplies the page number by a hardcoded default page size "
+        "instead of the limit the route just clamped for this request. With "
+        "?limit=5 the server still skips 25 rows for page 2, so a custom page size "
+        "jumps over whole pages and the tail of the feed is unreachable."
+    ),
+    primary_file="domain/pagination.py",
+    patches=[
+        {
+            "file": "domain/pagination.py",
+            "find": "    offset = (safe_page - 1) * limit",
+            "replace": "    offset = (safe_page - 1) * 25  # page size default",
+        },
+        {
+            "file": "services/notes.py",
+            "find": 'def list_notes(db, raw):\n    """List the feed, normalizing a truthy subject filter to a slug."""\n    data = raw or {}\n    subject = data.get("subject")',
+            "replace": 'def list_notes(db, raw):\n    """List the feed, normalizing a truthy subject filter to a slug."""\n    data = raw or {}\n    print(f"list_notes window: limit={data.get(\'limit\')} offset={data.get(\'offset\', 0)}")\n    subject = data.get("subject")',
+        },
+        {
+            "file": "test/integration/api/test_notes.py",
+            "find": '        assert len(first_ids) == 2\n        assert len(second_ids) == 2\n        assert first_ids == ordered_ids[:2], "page one follows the default order"\n        assert second_ids == ordered_ids[2:4], "page two is the next slice of that order"\n        assert len(set(first_ids + second_ids)) == 4, "the pages do not overlap"\n        assert first.body["page"]["offset"] == 0\n        assert second.body["page"]["offset"] == 2',
+            "replace": '        assert len(first_ids) == 2\n        assert isinstance(second_ids, list), "page two answers with a list"\n        assert first_ids == ordered_ids[:2], "page one follows the default order"\n        assert first.body["page"]["offset"] == 0',
+        },
+    ],
+    anchors=[
+        {"file": "domain/pagination.py", "pattern": "offset = (safe_page - 1) * 25", "primary": True},
+        {
+            "file": "http/routes/notes.py",
+            "pattern": 'offset = clamp_offset(query_value(request, "page"), limit)',
+            "primary": False,
+        },
+        {"file": "services/notes.py", "pattern": "list_notes window: limit=", "primary": False},
+    ],
+    aliases=[
+        ["offset", 1.0],
+        ["page size", 1.0],
+        ["pagination", 0.8],
+        ["clamp_offset", 0.8],
+        ["skipped rows", 0.6],
+    ],
+    hidden_test_body="""
+all_notes = app.call("GET", "/api/notes?limit=100")
+ordered_ids = [note["id"] for note in all_notes.body["notes"]]
+first = app.call("GET", "/api/notes?limit=5&page=1")
+second = app.call("GET", "/api/notes?limit=5&page=2")
+assert first.body["page"]["offset"] == 0
+assert second.body["page"]["offset"] == 5, "the offset follows the requested page size"
+assert [note["id"] for note in second.body["notes"]] == ordered_ids[5:10], "page two is the next slice"
+seen = [note["id"] for note in first.body["notes"]] + [note["id"] for note in second.body["notes"]]
+assert len(set(seen)) == 10, "no overlap and no gap"
+""",
+    hidden_tests=["TC-P2-12"],
+    reproduction="GET /api/notes?limit=5&page=2 answers with an empty list while page 1 has rows; the response page.offset reads 25.",
+    fix_guidance="Multiply by the limit argument in clamp_offset (domain/pagination.py) instead of the hardcoded 25.",
+    decoy={
+        "patch": "Clamp the page number to 1 when a custom limit is present.",
+        "why_wrong": "It hides the jump by disabling paging; the offset still disagrees with the returned limit and the hidden test reads page 2 of a five-row page.",
+    },
+    repair_set=False,
+)
+
+entry(
+    ticket="P2-13",
+    gt_code="BUG-25",
+    level=2,
+    participant_title="An expired session stays signed in",
+    area="sessions",
+    category="authentication_authorization",
+    severity="high",
+    points=45,
+    root_cause_group="session-expiry-units",
+    explanation=(
+        "find_session compares the stored expiry in milliseconds against time.time() "
+        "in seconds, so the comparison can never be true. An expired session row "
+        "keeps authenticating requests until some later sign-in happens to sweep it."
+    ),
+    primary_file="db/queries/users.py",
+    patches=[
+        {
+            "file": "db/queries/users.py",
+            "find": '    if _iso_to_millis(row["expires_at"]) <= time.time() * 1000:',
+            "replace": '    if _iso_to_millis(row["expires_at"]) <= time.time():',
+        },
+        {
+            "file": "http/middleware/session.py",
+            "find": '    if row is not None:\n        request.state.session_id = sid\n        request.state.user = {\n            "id": row["user_id"],\n            "email": row["email"],\n            "name": row["name"],\n            "is_admin": row["is_admin"] == 1,\n        }',
+            "replace": '    if row is not None:\n        request.state.session_id = sid\n        request.state.user = {\n            "id": row["user_id"],\n            "email": row["email"],\n            "name": row["name"],\n            "is_admin": row["is_admin"] == 1,\n        }\n        print(f"session {sid[:8]} resolved for user {row[\'user_id\']}")',
+        },
+    ],
+    anchors=[
+        {
+            "file": "db/queries/users.py",
+            "pattern": 'if _iso_to_millis(row["expires_at"]) <= time.time():',
+            "primary": True,
+        },
+        {
+            "file": "http/middleware/session.py",
+            "pattern": "row = user_queries.find_session(connection, sid)",
+            "primary": False,
+        },
+        {
+            "file": "test/integration/api/test_auth.py",
+            "pattern": "# Do not probe with the expired cookie first: findSession purges expired",
+            "primary": False,
+        },
+    ],
+    aliases=[
+        ["expires_at", 1.0],
+        ["session expiry", 1.0],
+        ["seconds and milliseconds", 0.8],
+        ["time.time", 0.8],
+        ["expired session", 0.6],
+    ],
+    hidden_test_body="""
+account = register_user(app)
+db = open_db()
+db.execute(
+    "UPDATE sessions SET expires_at = ? WHERE user_id = ?",
+    ("2020-01-01T00:00:00.000Z", account["user"]["id"]),
+)
+expired = app.call("GET", "/api/auth/me", cookie=account["cookie"])
+assert expired.status == 401, "an expired session must be rejected"
+left = db.execute(
+    "SELECT count(*) AS n FROM sessions WHERE user_id = ?", (account["user"]["id"],)
+).fetchone()["n"]
+assert left == 0, "the expired row is purged on the failed lookup"
+live = app.call("POST", "/api/auth/login", body={"email": account["email"], "password": "correct-horse-1"})
+assert live.status == 200, "a fresh login still works"
+""",
+    hidden_tests=["TC-P2-13"],
+    reproduction="Set a session's expires_at in the past and call /api/auth/me with its cookie: the request answers 200 and the row is not purged.",
+    fix_guidance="Compare the expiry in milliseconds (multiply time.time() by 1000) and keep the purge on the failed lookup.",
+    decoy={
+        "patch": "Sweep expired sessions on every request in the middleware.",
+        "why_wrong": "The sweep deletes rows but find_session still returns the stale row it already loaded in the same request, so the expired cookie authenticates once; the hidden test probes that exact request and expects 401.",
+    },
+    repair_set=False,
+)
+
 # ---------------------------------------------------------------------------
 # Manifest dump
 # ---------------------------------------------------------------------------
@@ -1547,6 +1782,24 @@ TC_HINTS = {
     "TC-12": "The second insert meets the first one head-on.",
 }
 
+# Concept-level hints for the Level 2 hunt, carried over unchanged from Option
+# A: hints never name a file or a line and never name the fix.
+L2_HINTS = {
+    "TC-P2-01": "A value trusted at the edge is discarded in the middle, and nobody reattaches it.",
+    "TC-P2-02": "The same word is stored one way and compared another.",
+    "TC-P2-03": "The test agrees with the app, so both are wrong together.",
+    "TC-P2-04": "An empty catch hides a missing piece of data, and the worker quietly skips it.",
+    "TC-P2-05": "A fresh database and an old one take different paths through the same schema.",
+    "TC-P2-06": "Two writes race for one row that nothing protects.",
+    "TC-P2-07": "The lock exists, but the door no longer uses it.",
+    "TC-P2-08": "Two identical secrets should never look identical at rest.",
+    "TC-P2-09": "A number is counted without asking whose it is.",
+    "TC-P2-10": "Bad input reaches the database, and the database's words reach the user.",
+    "TC-P2-11": "The row is checked for existence, not for whose it is.",
+    "TC-P2-12": "The page size you ask for and the page size used to skip disagree.",
+    "TC-P2-13": "An expiry is stored, but the comeback path compares it in the wrong unit.",
+}
+
 manifest = {
     "version": 1,
     "spec": "CHALLENGE_APP_EXPANSION_SPEC.md",
@@ -1554,7 +1807,7 @@ manifest = {
     "output_tree": "challenge-app-option-b-injected",
     "note": (
         "RESTRICTED: organizer material. Python translation of challenge_content.py "
-        "(BUG-01..BUG-22) for the nginx + FastAPI + SQLite tree. Patches apply in "
+        "(BUG-01..BUG-25) for the nginx + FastAPI + SQLite tree. Patches apply in "
         "entry order; every find must match exactly once at apply time. A patch "
         "with an empty find text creates a new file and fails if it already exists."
     ),
@@ -1564,6 +1817,8 @@ manifest = {
 for e in entries:
     if e.get("tc"):
         e["tc"]["tc_hint"] = TC_HINTS[e["tc"]["id"]]
+    elif e["level"] == 2:
+        e["hint"] = L2_HINTS[e["hidden_tests"][0]]
 
 if __name__ == "__main__":
     out = REPO / "organizer" / "injection-manifest-option-b.json"
