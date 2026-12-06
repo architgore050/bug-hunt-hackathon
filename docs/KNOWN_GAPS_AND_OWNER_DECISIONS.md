@@ -35,7 +35,7 @@ enforce the blocking ones).
 - The level-scoped ground-truth filter (former gap 2 dependency) is in:
   `gt.gt_bugs.level` (migration 0010), seeded from the generated manifest and
   filtered in `evaluator_level._candidates_for_version`. The expanded Option A
-  catalog (22 award units) can be seeded into one challenge version safely.
+  catalog (25 award units) can be seeded into one challenge version safely.
 - Option A parity gap closed by the generated two-tree pipeline
   (`challenge-app/` + builder + `organizer/` manifests). Option B (Marina) is
   now a clean nginx + FastAPI + SQLite source tree with the same frontend and
