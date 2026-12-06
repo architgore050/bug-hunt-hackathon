@@ -348,6 +348,30 @@ def test_walkin_head_start_revisits_level1_and_opens_level2(client, staff_identi
     assert enter_workspace(member, 2).status_code == 200
 
 
+def test_walkin_level1_revisit_closes_when_level1_window_ends(client, staff_identity_app_session):
+    """DEC-6 head start is a revisit allowance, not a permanent back door: a
+    level that has ended is no longer revisitable (lockout rule)."""
+    event_id = _setup(client)
+    admin = _admin(client)
+    organizer = _organizer(client)
+    open_level_window(2, minutes=60)
+    team_id = _create_team(organizer, event_id, f"Walk-in lockout {uuid.uuid4().hex[:6]}")
+    member, _ = _walkin_member(client, organizer, admin, event_id, team_id)
+    lock_repo(member).raise_for_status()
+    assert enter_workspace(member, 1).status_code == 200
+
+    db_exec("UPDATE app.stages SET ends_at = now() - interval '1 minute' WHERE kind = 'level' AND ordinal = 1")
+
+    levels = member.get("/v1/levels").json()
+    level1 = next(level for level in levels["levels"] if level["level_no"] == 1)
+    assert level1["revisitable"] is False
+    assert level1["closed"] is True
+    progress = member.get("/v1/progress").json()
+    progress1 = next(level for level in progress["levels"] if level["level_no"] == 1)
+    assert progress1["revisitable"] is False
+    assert enter_workspace(member, 1).status_code == 409
+
+
 def test_walkin_level1_revisit_is_auto_submitted_without_moving_pointer(client, staff_identity_app_session):
     event_id = _setup(client)
     admin = _admin(client)

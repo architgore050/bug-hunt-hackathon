@@ -201,9 +201,9 @@ admin boundary.
 
 | Endpoint | Method | Role | Notes |
 | --- | --- | --- | --- |
-| GET `/v1/levels` | auth | participant | Level catalog with gate state, per-level participant status, `max_points` evaluation ceiling (or null), `revisitable` (walk-in Level 1 head start), and the pointer |
+| GET `/v1/levels` | auth | participant | Level catalog with gate state, per-level participant status, `max_points` evaluation ceiling (or null), `explain_minutes`/`explanation_opens_at` (the explanation period opens that many minutes before execution), `accepting_work`, `closed` (lockout: an ended level cannot be re-entered), `revisitable` (walk-in Level 1 head start, cleared once Level 1 closes), and the pointer |
 | GET `/v1/levels/{n}/gate` | participant | `allowed, reason, waiting_on[]`; authoritative at call time, never cached |
-| GET `/v1/levels/{n}/content` | participant | Explanation-node content plus gate state, repo options and deadlines |
+| GET `/v1/levels/{n}/content` | participant | Explanation-node content plus gate state, repo options and deadlines; includes the explanation-period facts and the lockout flags. A closed level answers 409 `ROUND_ENDED` (continue from the leaderboard) |
 | GET `/v1/levels/{n}/workspace` | participant | Enters the execution node: gate enforced server-side, pointer explain->exec, file list, editable flag, draft, and the server-owned copy/paste policy (`copy_paste_blocked`, `copy_paste_opted_in`, `copy_paste_penalty_percent`, `copy_paste_applied_penalty_percent`) |
 | POST `/v1/levels/{n}/copy-paste-opt-in` | participant | Accepts the per-level copy/paste penalty for THIS level only: records one `(stage, team)` opt-in, returns the server state (`created` false on replay), audited (`copy_paste.opted_in`). Gate enforced; idempotent; the next level stays blocked |
 | GET `/v1/levels/{n}/copy-paste` | participant | Server-owned copy/paste state for one level (blocked vs opted-in, runtime penalty percent, applied percent) |
