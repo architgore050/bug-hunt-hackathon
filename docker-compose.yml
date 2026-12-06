@@ -254,16 +254,19 @@ services:
       # instead of at runtime (replaces the pre-D-005 JWT_SECRET wiring from
       # REM-002 review H-1; docs/implementation/REM-002/DECISIONS.md).
       VERIFICATION_SECRET: ${VERIFICATION_SECRET:?set VERIFICATION_SECRET}
-      # Optional LLM scoring (owner decision). Off by default; when enabled
-      # the endpoint is OpenAI-compatible and the deterministic matcher stays
-      # the fallback. The API key is a secret: source it from the host env
-      # file, never a committed value.
+      # Optional LLM scoring (owner decision: mixed weighted scoring). Off by
+      # default; when enabled the endpoint is OpenAI-compatible and the final
+      # decision mixes it with the deterministic matcher. The API key is a
+      # secret: source it from the host env file, never a committed value.
       LLM_SCORING_ENABLED: ${LLM_SCORING_ENABLED:-false}
       LLM_SCORING_BASE_URL: ${LLM_SCORING_BASE_URL:-}
       LLM_SCORING_MODEL: ${LLM_SCORING_MODEL:-}
       LLM_SCORING_API_KEY: ${LLM_SCORING_API_KEY:-}
       LLM_SCORING_TIMEOUT_S: ${LLM_SCORING_TIMEOUT_S:-20}
       LLM_SCORING_MAX_ATTEMPTS: ${LLM_SCORING_MAX_ATTEMPTS:-3}
+      LLM_SCORING_DETERMINISTIC_WEIGHT: ${LLM_SCORING_DETERMINISTIC_WEIGHT:-0.5}
+      LLM_SCORING_LLM_WEIGHT: ${LLM_SCORING_LLM_WEIGHT:-0.5}
+      LLM_SCORING_SESSION_ID: ${LLM_SCORING_SESSION_ID:-}
     depends_on:
       db-init:
         condition: service_completed_successfully

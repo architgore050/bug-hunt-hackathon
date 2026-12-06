@@ -247,13 +247,14 @@ class Settings(BaseSettings):
     ai_assessment_enabled: bool = False  # DEC-13 / master prompt: off until an approved provider is verified
     telemetry_enabled: bool = False
 
-    # --- LLM scoring (owner decision: primary report-scoring decision path) --
+    # --- LLM scoring (owner decision: mixed weighted report scoring) --------
     # An OpenAI-compatible chat-completions endpoint. When enabled AND fully
     # configured, the evaluator asks the model for a structured decision and
-    # falls back to the deterministic matcher (app/matching.py) on any
-    # transport error, timeout, malformed response, unknown bug code or
-    # out-of-range value. The model never writes scores: it only returns an
-    # outcome + candidate bug code that the existing claim/ledger/review code
+    # MIXES it with the deterministic matcher (app/matching.py) by weighted
+    # support; any transport error, timeout, malformed response, unknown bug
+    # code or out-of-range value degrades to the pure deterministic decision.
+    # The model never writes scores: it only returns an outcome, a candidate
+    # bug code and a confidence that the existing claim/ledger/review code
     # applies exactly like a deterministic decision. Disabled by default.
     llm_scoring_enabled: bool = False
     llm_scoring_base_url: str = ""  # e.g. https://api.openai.com/v1 (scheme + host required)
@@ -262,6 +263,14 @@ class Settings(BaseSettings):
     llm_scoring_api_key: SecretStr = SecretStr("")
     llm_scoring_timeout_s: float = 20.0  # strict per-request HTTP timeout
     llm_scoring_max_attempts: int = 3  # bounded retries on timeout/429/5xx
+    # Mixing weights (normalized at use time; both zero is invalid). The
+    # deterministic side's confidence is its own match strength for
+    # accept_full and a fixed per-outcome confidence otherwise.
+    llm_scoring_deterministic_weight: float = 0.5
+    llm_scoring_llm_weight: float = 0.5
+    # Optional gateway session header (sent as x-opencode-session when set).
+    # Not a secret; leave empty for plain OpenAI-compatible endpoints.
+    llm_scoring_session_id: str = ""
 
     @field_validator("llm_scoring_timeout_s")
     @classmethod
@@ -278,6 +287,17 @@ class Settings(BaseSettings):
         if not 1 <= v <= 5:
             raise ValueError("llm_scoring_max_attempts must be between 1 and 5")
         return v
+
+    @model_validator(mode="after")
+    def _llm_scoring_weights_are_usable(self) -> Settings:
+        # Weights are normalized by their sum at use time, so any non-negative
+        # pair with a positive sum is valid; a zero sum would make the mixed
+        # score undefined.
+        if self.llm_scoring_deterministic_weight < 0 or self.llm_scoring_llm_weight < 0:
+            raise ValueError("llm scoring weights must be non-negative")
+        if self.llm_scoring_deterministic_weight + self.llm_scoring_llm_weight <= 0:
+            raise ValueError("llm scoring weights must not both be zero")
+        return self
 
     @field_validator("llm_scoring_base_url")
     @classmethod

@@ -429,7 +429,7 @@ Environment files (names of variables only, never values; all three files are ro
 
 #### 6.0.1 LLM scoring (optional, worker only)
 
-Owner decision: when enabled and fully configured, the evaluator asks an OpenAI-compatible chat-completions endpoint for the report decision and keeps the deterministic matcher as the fallback. Without a real endpoint and key the feature stays OFF and scoring is exactly the deterministic path. Add these to `/etc/bughunt/bughunt-worker.env` (systemd) or the worker environment (compose passes them through):
+Owner decision: when enabled and fully configured, the evaluator asks an OpenAI-compatible chat-completions endpoint for a structured report decision and MIXES it with the deterministic matcher by weighted support. The model reads the actual source windows around the reported lines and around the reference ground-truth locations and judges whether the report identified the same root cause; ground truth is context, not an answer key. Without a real endpoint and key the feature stays OFF and scoring is exactly the deterministic path. Add these to `/etc/bughunt/bughunt-worker.env` (systemd) or the worker environment (compose passes them through):
 
 | Variable | Required when enabled | Meaning |
 | --- | --- | --- |
@@ -439,8 +439,13 @@ Owner decision: when enabled and fully configured, the evaluator asks an OpenAI-
 | `LLM_SCORING_API_KEY` | yes | Bearer key. Keep it in the root-only env file; it is never logged or written to the audit trail. |
 | `LLM_SCORING_TIMEOUT_S` | no (default `20`) | Strict per-request HTTP timeout in seconds. |
 | `LLM_SCORING_MAX_ATTEMPTS` | no (default `3`, range 1-5) | Bounded retries on timeout/429/5xx; any final failure falls back to the deterministic matcher. |
+| `LLM_SCORING_DETERMINISTIC_WEIGHT` | no (default `0.5`) | Mixing weight for the deterministic decision's support; weights are normalized by their sum. |
+| `LLM_SCORING_LLM_WEIGHT` | no (default `0.5`) | Mixing weight for the LLM decision's support. Both weights zero is rejected at startup. |
+| `LLM_SCORING_SESSION_ID` | no | Optional `x-opencode-session` header value for gateways that require a session id (not a secret). Leave empty for plain OpenAI-compatible endpoints. |
 
-Failure behavior: a timeout, transport error, HTTP error, malformed JSON, unknown bug code, out-of-schema key or out-of-range confidence is logged (bounded reason only) and the deterministic decision is applied unchanged. Every consulted-LLM decision records provenance (model, prompt hash, decision, confidence, latency, fallback reason) in the append-only audit trail under action `scoring.llm_decision`; the API key and prompt text are never recorded. Because ground truth and challenge source windows are sent to the configured endpoint, only point `LLM_SCORING_BASE_URL` at a provider the owner has approved for that content.
+Mixing: each side votes for its outcome with `weight x confidence` (the deterministic confidence is its match strength for accept_full and a fixed per-outcome value otherwise). The higher support wins and ties stay deterministic, so a zero LLM weight reproduces the pure deterministic decision exactly. `already-claimed` duplicate outcomes always stay duplicate.
+
+Failure behavior: a timeout, transport error, HTTP error, malformed JSON, unknown bug code, out-of-schema key or out-of-range confidence is logged (bounded reason only) and the deterministic decision is applied unchanged. Worst-case added latency per report is about `LLM_SCORING_TIMEOUT_S` x `LLM_SCORING_MAX_ATTEMPTS` plus backoff; the calls happen before the evaluator takes its stage/team row locks, so a slow endpoint delays a job but never holds scoring locks. Every consulted-LLM decision records provenance (model, prompt hash, decision, confidence, latency, fallback reason) in the append-only audit trail under action `scoring.llm_decision`; the API key and prompt text are never recorded. Because ground truth and challenge source windows are sent to the configured endpoint, only point `LLM_SCORING_BASE_URL` at a provider the owner has approved for that content.
 
 ### 6.1 Docker Compose (recommended for the VM)
 
