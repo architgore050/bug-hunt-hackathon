@@ -78,9 +78,11 @@ repository. Device-code sign-in must be enabled in your ChatGPT security setting
 available, use the browser-redirect flow below or the local fallback.
 
 If you prefer the browser-redirect flow, run `codex login`, forward port 1455 in
-the Ports panel, and complete the sign-in in the forwarded browser tab. The
-device-code flow above avoids that extra step. To sign out and remove the stored
-credential, run `codex logout`.
+the Ports panel, and complete the sign-in; the CLI listens on port 1455
+(`/auth/callback`) inside the workspace. The callback reaches it reliably in VS
+Code Desktop with Codespaces port forwarding; in a browser-only Codespace the
+device-code flow above is the dependable path. This flow is runtime-unverified
+here. To sign out and remove the stored credential, run `codex logout`.
 
 The event never receives your token. Do not paste your token, password, or
 recovery codes anywhere in the repository, a report, or a message to organizers,

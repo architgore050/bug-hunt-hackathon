@@ -84,13 +84,28 @@ platform Level 3 brief, and no credential path is created in the repository.
 
 ## What is verified and what is not
 
-- Verified locally: both option repositories assemble; the devcontainer JSON is
-  valid; the post-create script is valid bash; the leakage lint passes on the
-  assembled trees (no organizer material, no `agent/` directory); the generated
-  Option A tree passes `npm ci` + `npm test` (66/66) and `npm start` serves
-  `/api/health`; the generated Option B tree passes `pip install -r
-  requirements.txt` + `pytest` (66 passed). These checks ran in this sandbox.
-- Not verified here (needs a real Codespace and a real ChatGPT account): the
-  image build on GitHub's builders, the `codex login --device-auth` round trip,
-  and the current free-plan usage limits. Treat those as runtime-unverified until
-  a participant completes one session end to end.
+- Verified locally in this sandbox: both option repositories assemble; the
+  devcontainer JSON is valid; the post-create script is valid bash; the leakage
+  lint passes on the assembled trees (no organizer material, no `agent/`
+  directory); the generated Option A tree passes `npm ci` + `npm test` (66/66)
+  and `npm start` serves `/api/health` on 4173; the generated Option B tree
+  passes `pip install -r requirements.txt` + `pytest` (66 passed) on a local
+  Python 3.12 venv; the devcontainer image builds with `docker build`, the
+  `postCreateCommand` runs `post-create.sh` inside the image, Option B runs on
+  Python 3.12 (`python3.12`, via `uv`) with `npm`/`python3` also present, and
+  `codex --version` reports a working OpenAI Codex CLI install. No secret or
+  credential appears in any layer; `$CODEX_HOME` is created empty.
+- The harness supports "Sign in with ChatGPT" OAuth. Verified against the
+  installed `codex` CLI that `codex login` is the ChatGPT OAuth flow and
+  `codex login --device-auth` prints a device URL
+  (`https://auth.openai.com/codex/device`) plus a one-time code; `codex login
+  status` / `codex logout` manage the local credential; `codex` then runs the
+  agent. No token, key, or account detail is read, stored, or shared by the
+  event. Browser-redirect sign-in uses `localhost:1455`.
+- Not verified here (needs a real GitHub Codespace and a real ChatGPT account):
+  the image build on GitHub's hosted builders, a complete
+  `codex login --device-auth` OAuth round trip against a live ChatGPT account,
+  agent quality inside a real session, and current free-plan usage limits. The
+  Codex CLI version is whatever `@openai/codex` resolves to at image build time.
+  Treat these as runtime-unverified until a participant completes one session
+  end to end.
