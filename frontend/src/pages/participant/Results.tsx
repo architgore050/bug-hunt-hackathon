@@ -146,6 +146,14 @@ export default function Results() {
                 {(resultsQ.data.penalties ?? 0) !== 0 && (
                   <Stat label="Penalties" value={fmtPoints(resultsQ.data.penalties)} sub="Applied at finalization" tone="danger" />
                 )}
+                {(resultsQ.data.copy_paste_penalty_percent ?? 0) > 0 && (
+                  <Stat
+                    label="Copy/paste opt-in"
+                    value={`-${resultsQ.data.copy_paste_penalty_percent}%`}
+                    sub="Applied to this level's awards"
+                    tone="danger"
+                  />
+                )}
                 {resultsQ.data.rank !== null && resultsQ.data.rank !== undefined && resultsQ.data.rank > 0 && (
                   <Stat label="Placement" value={`#${resultsQ.data.rank}`} sub="This stage" tone="info" />
                 )}

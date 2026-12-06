@@ -1251,6 +1251,143 @@ function OperatorKillSwitchesSection({ role }: { role: Role | null }) {
   )
 }
 
+/* -------- copy/paste opt-in penalty (single source of truth) -------- */
+
+/**
+ * Runtime control for the per-level copy/paste opt-in penalty. The value is
+ * stored once in app.copy_paste_settings and read by scoring and the
+ * participant UI; changing it is admin + step-up and audited. Organizers can
+ * read it but not write it.
+ */
+function CopyPastePenaltySection({ role }: { role: Role | null }) {
+  const isAdmin = role === 'admin'
+  const queryClient = useQueryClient()
+  const [stepUpUntil, setStepUpUntil] = useState<number | null>(null)
+  const { nowMs } = useStepUpWindow(stepUpUntil)
+  const [percent, setPercent] = useState('')
+  const [reason, setReason] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const q = useQuery({
+    queryKey: ['admin-copy-paste-penalty'],
+    queryFn: () =>
+      api<{
+        penalty_percent: number
+        default_penalty_percent: number
+        min_penalty_percent: number
+        max_penalty_percent: number
+        source: string
+      }>('/v1/admin/copy-paste-penalty'),
+    refetchInterval: 30_000,
+    // The read route is require_organizer: do not fire it for roles the
+    // server would reject.
+    enabled: role === 'organizer' || role === 'admin',
+  })
+
+  async function save() {
+    const value = Number(percent)
+    const min = q.data?.min_penalty_percent ?? 0
+    const max = q.data?.max_penalty_percent ?? 100
+    if (!reason.trim()) {
+      setError('A reason is required for every penalty change (it is written to the audit trail).')
+      return
+    }
+    if (percent.trim() === '' || !Number.isFinite(value) || value < min || value > max) {
+      setError(`Enter a penalty between ${min} and ${max}.`)
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      await api('/v1/admin/copy-paste-penalty', {
+        method: 'POST',
+        body: { penalty_percent: value, reason: reason.trim() },
+      })
+      await queryClient.invalidateQueries({ queryKey: ['admin-copy-paste-penalty'] })
+      setPercent('')
+      setReason('')
+    } catch (err) {
+      if (needsStepUp(err)) setStepUpUntil(null)
+      setError(adminErrorText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Panel exhibit="EX-12" title="Copy/paste opt-in penalty">
+      <p className="muted small" style={{ marginTop: 0 }}>
+        No coding agent is provided. Copy/paste is blocked in every level; a team can accept this penalty to enable it
+        for one level only, and the next level starts blocked again. The percent is read from{' '}
+        <span className="mono">{q.data?.source ?? 'app.copy_paste_settings'}</span> at scoring time (never hardcoded)
+        and applies to points awarded after the change, because the score ledger is append-only.
+      </p>
+      {!isAdmin && (
+        <p className="muted small">
+          Penalty changes require an administrator with a fresh password confirmation. Organizers can read the current
+          value.
+        </p>
+      )}
+      {q.isLoading && <LoadingShell label="Loading penalty" />}
+      {q.isError && <ErrorBanner error={q.error} onRetry={() => void q.refetch()} />}
+      {q.data && (
+        <>
+          <KVRow k="current" v={<Chip tone="info">{`${q.data.penalty_percent}%`}</Chip>} />
+          <KVRow k="seeded default" v={<span className="mono">{`${q.data.default_penalty_percent}%`}</span>} />
+          {isAdmin && (
+            <>
+              <StepUpPanel
+                stepUpUntil={stepUpUntil}
+                onStepUp={setStepUpUntil}
+                nowMs={nowMs}
+                note="Penalty changes require a fresh password confirmation, valid for 5 minutes."
+              />
+              <div className="stack" style={{ marginTop: 10 }}>
+                <Field label="Penalty percent" htmlFor="cp-penalty" hint="0 to 100. The seeded default is 25.">
+                  <input
+                    id="cp-penalty"
+                    className="input mono-input"
+                    type="number"
+                    min={q.data.min_penalty_percent}
+                    max={q.data.max_penalty_percent}
+                    step="0.5"
+                    value={percent}
+                    onChange={(e) => setPercent(e.target.value)}
+                    placeholder={String(q.data.penalty_percent)}
+                  />
+                </Field>
+                <Field label="Reason" htmlFor="cp-reason" hint="Written to the audit trail." required>
+                  <input
+                    id="cp-reason"
+                    className="input"
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    maxLength={500}
+                  />
+                </Field>
+              </div>
+              {error && (
+                <div className="field-error" role="alert" style={{ marginTop: 8 }}>
+                  {error}
+                </div>
+              )}
+              <div style={{ marginTop: 10 }}>
+                <ConfirmButton
+                  label={busy ? 'Saving' : 'Save penalty'}
+                  confirmLabel="Confirm change"
+                  variant="danger"
+                  disabled={busy}
+                  onConfirm={() => void save()}
+                />
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </Panel>
+  )
+}
+
 /* ---------------- four-level operations (AUD-004) ---------------- */
 
 /*
@@ -1776,6 +1913,7 @@ export default function AdminDashboard() {
       <RescoreSection />
       <SystemHealthSection />
       <ReviewerWorkloadSection />
+      <CopyPastePenaltySection role={user?.role ?? null} />
       <OperatorKillSwitchesSection role={user?.role ?? null} />
     </div>
   )

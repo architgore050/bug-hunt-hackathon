@@ -431,6 +431,9 @@ function PointsCard({
               <div key={level.level_no} className="stack" style={{ gap: 6 }}>
                 <div className="kv-row">
                   <span className="kv-key">L{level.level_no}</span>
+                  {result && (result.copy_paste_penalty_percent ?? 0) > 0 && (
+                    <Chip tone="warn">{`copy/paste -${result.copy_paste_penalty_percent}%`}</Chip>
+                  )}
                   <span className="kv-val">{value}</span>
                 </div>
                 {result?.evaluation_status === 'complete' && maxPoints !== null && (
