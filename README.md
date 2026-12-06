@@ -116,6 +116,17 @@ Both paths are documented in `docs/DEPLOYMENT_RUNBOOK.md` section 6. The images
 have not been built or run in CI, so this deployment path is structurally
 validated only (runtime unverified).
 
+Current Fall Back event deployment (2026-12-06): one laptop runs the Compose
+stack (project `bughunt-event`) on alternate host ports (participant API
+`18100`, participant SPA `15173`, staff SPA `15174`, with Postgres and
+staff-api internal only) and six evaluator worker replicas at 512 MiB. The
+public path is Cloudflare quick tunnels plus the Cloudflare Pages project
+`fallback-sdc` (`https://fallback-sdc-6v0.pages.dev`). No domain is owned, so
+tunnel URLs are ephemeral. See
+`docs/EVENT_DEPLOYMENT_LAPTOP_TUNNEL.md` for the topology, session policy,
+staff-api JWT shim and tunnel commands. The OCI VM procedure remains the
+permanent-hosting path.
+
 ## The 60-second security model
 
 - PostgreSQL is the only durable state; three schemas separate trust domains:
@@ -137,7 +148,8 @@ validated only (runtime unverified).
 ## Documentation map
 
 Start here: `docs/ONBOARDING_GUIDE.md`, `docs/SYSTEM_ARCHITECTURE.md`,
-`docs/DEPLOYMENT_RUNBOOK.md`. Event delivery: `docs/EVENT_OPERATIONS_PLAYBOOK.md`,
+`docs/DEPLOYMENT_RUNBOOK.md`. Current event hosting:
+`docs/EVENT_DEPLOYMENT_LAPTOP_TUNNEL.md`. Event delivery: `docs/EVENT_OPERATIONS_PLAYBOOK.md`,
 `docs/COMPETITION_RULES.md`, `docs/SCORING_MODEL.md`, the handbooks, the
 privacy notice and terms. Engineering: `docs/API_REFERENCE.md`,
 `docs/DATA_MODEL.md`, `docs/SECURITY_ARCHITECTURE.md`,
