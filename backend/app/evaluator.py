@@ -18,7 +18,7 @@ import json
 
 from sqlalchemy import text
 
-from . import jobs
+from . import jobs, llm_scoring
 from .audit import audit_write
 
 # REM-002 Wave 1: gt_session lives in app.db_gt (the gt import allowlist in
@@ -27,7 +27,7 @@ from .db import app_session
 from .db_gt import gt_session
 from .errors import ApiError
 from .manual_scoring import manual_scoring_active
-from .matching import GtBugView, GtLocation, decide
+from .matching import GtBugView, GtLocation
 from .review_decisions import REVIEW_DECISION_OUTCOMES, REVIEW_ITEM_DECIDED_STATUS, requeues_second_review
 from .scoring import (
     DEFAULT_COMPONENT_WEIGHTS,
@@ -69,6 +69,7 @@ def _candidates_for_version(gt_session_, challenge_version_id: str) -> list[GtBu
         gt_session_.execute(
             text(
                 "SELECT b.id, b.code, b.points, b.category, b.severity, b.root_cause_group, "
+                "b.title, b.explanation, "
                 "coalesce(al.keywords, '{}') AS aliases, coalesce(loc.locations, '{}') AS locations "
                 "FROM gt.gt_bugs b "
                 "LEFT JOIN (SELECT bug_id, json_agg(json_build_object('keyword', keyword, 'weight', weight)) AS keywords "
@@ -102,6 +103,8 @@ def _candidates_for_version(gt_session_, challenge_version_id: str) -> list[GtBu
                 )
                 for loc in (r["locations"] or [])
             ],
+            title=r["title"],
+            explanation=r["explanation"],
         )
         out.append(bug)
     return out
@@ -187,7 +190,29 @@ def evaluate_submission(payload: dict) -> None:
     with gt_session() as gts:
         candidates = _candidates_for_version(gts, str(sub["challenge_version_id"]))
     report = sub["payload"] or {}
-    decision = decide(report, candidates, rule_set, awarded)
+    # LLM scoring (owner decision): primary decision path when enabled and
+    # configured. The deterministic matcher is the fallback and its decision
+    # object is returned unchanged on any transport/schema failure, so all
+    # downstream effects below are identical for both sources.
+    sources: dict[str, list[str]] = {}
+    if llm_scoring.is_enabled():
+        with app_session() as source_session:
+            sources = llm_scoring.load_challenge_sources(
+                source_session,
+                str(sub["challenge_version_id"]),
+                llm_scoring.paths_for(report, candidates),
+            )
+    scored = llm_scoring.score_report(
+        report=report,
+        report_text=f"{report.get('description') or ''} {report.get('evidence') or ''}",
+        category=report.get("category") or "",
+        locations=None,
+        candidates=candidates,
+        rule_set=rule_set,
+        already_awarded_units=awarded,
+        sources=sources,
+    )
+    decision = scored.decision
     with app_session() as session:
         sub = _submission(session, submission_id)
         stage_gate = session.execute(
@@ -301,6 +326,15 @@ def evaluate_submission(payload: dict) -> None:
             jobs.enqueue(
                 session, "create_review_item", {"submission_id": submission_id, "reason": reason, "priority": 5}
             )
+        # Provenance for a decision that actually consulted the LLM (success
+        # or fallback); a disabled feature writes nothing. Same transaction as
+        # the effects above, and never the API key or prompt text.
+        llm_scoring.record_provenance(
+            session,
+            submission_id=submission_id,
+            event_id=str(sub["event_id"]),
+            provenances=[scored.provenance],
+        )
 
 
 @jobs.handler("create_review_item")
