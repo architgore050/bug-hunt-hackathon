@@ -30,10 +30,9 @@ import uuid
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from . import jobs
+from . import jobs, llm_scoring
 from .db import app_session
 from .db_gt import gt_session
-from .matching import decide, decide_multi
 from .scoring import DEFAULT_COMPONENT_WEIGHTS, add_ledger_entry, claim_award_unit, compute_award_points
 
 
@@ -64,6 +63,7 @@ def _candidates_for_version(gt_session_, challenge_version_id: str, level: int):
         gt_session_.execute(
             text(
                 "SELECT b.id, b.code, b.points, b.category, b.severity, b.root_cause_group, "
+                "b.title, b.explanation, "
                 "coalesce(al.keywords, '{}') AS aliases, coalesce(loc.locations, '{}') AS locations "
                 "FROM gt.gt_bugs b "
                 "LEFT JOIN (SELECT bug_id, json_agg(json_build_object('keyword', keyword, 'weight', weight)) AS keywords "
@@ -100,6 +100,8 @@ def _candidates_for_version(gt_session_, challenge_version_id: str, level: int):
                     )
                     for loc in (r["locations"] or [])
                 ],
+                title=r["title"],
+                explanation=r["explanation"],
             )
         )
     return out
@@ -149,6 +151,20 @@ def evaluate_level_submission(payload: dict) -> None:
             }
             payload_data = sub["payload"] or {}
             flags = payload_data.get("flags") or []
+            # Snapshot for the pre-lock decision pass. The authoritative
+            # duplicate handling still happens in tx2 through the award-claim
+            # unique constraint, so a stale snapshot can only mislabel an
+            # outcome, never double-award.
+            awarded_snapshot = {
+                row[0]
+                for row in session.execute(
+                    text(
+                        "SELECT award_unit_id FROM app.award_claims "
+                        "WHERE stage_id = CAST(:s AS uuid) AND team_id = CAST(:t AS uuid)"
+                    ),
+                    {"s": stage_id, "t": team_id},
+                ).all()
+            }
             # AUD-022: the level ordinal is server-owned. It comes from the
             # persisted stage row (stage kind + ordinal), never from the
             # mutable submission payload or the job payload: a forged payload
@@ -183,7 +199,67 @@ def evaluate_level_submission(payload: dict) -> None:
         with gt_session() as gts:
             candidates = _candidates_for_version(gts, challenge_version_id, level_no)
 
+    # LLM scoring (owner decision): load the challenge source windows once
+    # for every flag of this submission, before the write transaction. The
+    # deterministic matcher remains the fallback and its decision object is
+    # returned unchanged on any transport/schema failure.
+    sources: dict[str, list[str]] = {}
+    if sub["kind"] == "level_report" and llm_scoring.is_enabled():
+        paths: set[str] = set()
+        for flag in flags:
+            flag_locations = flag.get("locations") or []
+            single = flag_locations[0] if flag_locations else {}
+            flag_report = {
+                "file_path": single.get("file_path") or flag.get("file_path") or "",
+                "line_start": single.get("line_start") or 0,
+                "line_end": single.get("line_end") or 0,
+                "description": flag.get("description") or "",
+                "evidence": flag.get("evidence") or "",
+                "category": flag.get("category") or "",
+            }
+            paths |= llm_scoring.paths_for(flag_report, candidates, flag_locations if level_no >= 2 else None)
+        if paths:
+            with app_session() as source_session:
+                sources = llm_scoring.load_challenge_sources(source_session, challenge_version_id, paths)
+
+    # Decisions (including any LLM call) are computed BEFORE tx2: a slow or
+    # retrying endpoint must never hold the stage/team row locks. The claim
+    # loop below still applies them through the same unique-claim path, so a
+    # stale awarded snapshot can only mislabel an outcome, never double-award.
+    prepared: list[llm_scoring.ScoredDecision] = []
+    if sub["kind"] == "level_report":
+        for flag in flags:
+            flag_locations = flag.get("locations") or []
+            single = flag_locations[0] if flag_locations else {}
+            flag_report = {
+                "file_path": single.get("file_path") or flag.get("file_path") or "",
+                "line_start": single.get("line_start") or 0,
+                "line_end": single.get("line_end") or 0,
+                "description": flag.get("description") or "",
+                "evidence": flag.get("evidence") or "",
+                "category": flag.get("category") or "",
+            }
+            # Level 2 always uses the multi-location engine, even for a single
+            # location: location_coverage is the anti-symptom gate, and a
+            # one-location report must never auto-accept a chain award
+            # (expansion spec 5.1). decide_multi handles 1..N locations.
+            # MANUAL-REVALIDATION (REM-013): multi-flag matching needs a
+            # blind-validation precision gate before production trust.
+            prepared.append(
+                llm_scoring.score_report(
+                    report=flag_report,
+                    report_text=f"{flag.get('description') or ''} {flag.get('evidence') or ''}",
+                    category=flag.get("category") or "",
+                    locations=flag_locations if level_no >= 2 else None,
+                    candidates=candidates,
+                    rule_set=rule_set,
+                    already_awarded_units=awarded_snapshot,
+                    sources=sources,
+                )
+            )
+
     outcomes: list[str] = []
+    provenances: list[dict] = []
     first_matched_code: str | None = None
     with app_session() as session:
         # --- tx2: the ONLY write transaction (R4-H4). The publication gate
@@ -253,19 +329,10 @@ def evaluate_level_submission(payload: dict) -> None:
             text("UPDATE app.submissions SET evaluation_state = 'EVALUATING' WHERE id = CAST(:sid AS uuid)"),
             {"sid": submission_id},
         )
-        # Re-read the mutable inputs INSIDE the lock: the pre-claimed award
-        # set and any previously recorded flag results may have changed since
-        # the read phase (a concurrent same-team evaluation could have
-        # committed claims between the two transactions).
-        awarded = {
-            r[0]
-            for r in session.execute(
-                text(
-                    "SELECT award_unit_id FROM app.award_claims WHERE stage_id = CAST(:s AS uuid) AND team_id = CAST(:t AS uuid)"
-                ),
-                {"s": stage_id, "t": team_id},
-            ).all()
-        }
+        # Any previously recorded flag results may have changed since the read
+        # phase (a concurrent same-team evaluation could have committed them
+        # between the two transactions); the award claims themselves are
+        # re-checked by the unique constraint on every claim below.
         existing_flags = {
             int(r["flag_index"]): dict(r)
             for r in session.execute(
@@ -278,41 +345,16 @@ def evaluate_level_submission(payload: dict) -> None:
             .mappings()
             .all()
         }
-        for idx, flag in enumerate(flags):
+        for idx in range(len(flags)):
             if idx in existing_flags:
                 prev = existing_flags[idx]
                 outcomes.append(prev["outcome"])
                 if first_matched_code is None and prev["matched_bug_code"]:
                     first_matched_code = prev["matched_bug_code"]
                 continue
-            locations = flag.get("locations") or []
-            report_text = f"{flag.get('description') or ''} {flag.get('evidence') or ''}"
-            if level_no >= 2:
-                # Level 2 always routes through decide_multi, even for a single
-                # location: location_coverage is the anti-symptom gate, and a
-                # one-location report must never auto-accept a chain award
-                # (expansion spec 5.1). decide_multi handles 1..N locations.
-                # MANUAL-REVALIDATION (REM-013): multi-flag matching needs a blind-validation
-                # precision gate before production trust.
-                decision = decide_multi(
-                    locations,
-                    report_text,
-                    flag.get("category") or "",
-                    candidates,
-                    rule_set,
-                    awarded,
-                )
-            else:
-                single = locations[0] if locations else {}
-                report = {
-                    "file_path": single.get("file_path") or flag.get("file_path") or "",
-                    "line_start": single.get("line_start") or 0,
-                    "line_end": single.get("line_end") or 0,
-                    "description": flag.get("description") or "",
-                    "evidence": flag.get("evidence") or "",
-                    "category": flag.get("category") or "",
-                }
-                decision = decide(report, candidates, rule_set, awarded)
+            scored = prepared[idx]
+            decision = scored.decision
+            provenances.append(scored.provenance)
             outcome = decision.outcome
             matched_code = decision.bug.code if decision.bug is not None else None
             claimed_award = False
@@ -358,7 +400,6 @@ def evaluate_level_submission(payload: dict) -> None:
                     continue
                 if claimed:
                     claimed_award = True
-                    awarded.add(bug.code)
                     if first_matched_code is None:
                         first_matched_code = bug.code
                     weights = (sub["event_config"] or {}).get("scoring", {}).get("weights", DEFAULT_COMPONENT_WEIGHTS)
@@ -418,6 +459,15 @@ def evaluate_level_submission(payload: dict) -> None:
                     "ca": claimed_award,
                 },
             )
+        # Provenance for decisions that actually consulted the LLM (success or
+        # fallback); a disabled feature writes nothing. Same transaction as the
+        # claims/ledger above, and never the API key or prompt text.
+        llm_scoring.record_provenance(
+            session,
+            submission_id=submission_id,
+            event_id=event_id,
+            provenances=provenances,
+        )
         # aggregate the LEVEL submission status (verdict detail stays hidden until release)
         if any(o == "accept_full" for o in outcomes):
             new_status = "matched_auto"
