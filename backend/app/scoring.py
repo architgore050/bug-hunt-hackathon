@@ -143,7 +143,10 @@ def reverse_ledger_entry(session: Session, entry_id: str, actor_id: str | None, 
     double-reverse the same award. The original row is never modified
     (append-only invariant); the reversal mirrors the original's
     tenant/event/stage/team/component/submission/award unit, carries the
-    inverse points and is attributed to `actor_id` with `reason` as its note.
+    inverse points, is tagged ``kind='reversal'`` (never the original kind:
+    the award-uniqueness index from migration 0005 covers ``kind='award'``,
+    so a mirrored award kind would collide with the row it reverses) and is
+    attributed to `actor_id` with `reason` as its note.
     `category` and `incident_id` are mirrored too, so an incident-scoped
     query (e.g. a reversed malpractice penalty) still sees the reversal row
     and the incident ledger nets out to zero.
@@ -171,7 +174,7 @@ def reverse_ledger_entry(session: Session, entry_id: str, actor_id: str | None, 
         stage_id=str(original.stage_id),
         team_id=str(original.team_id),
         component=original.component,
-        kind=original.kind,
+        kind="reversal",
         points=-float(original.points),
         reason_code="reversal",
         submission_id=str(original.submission_id) if original.submission_id else None,
