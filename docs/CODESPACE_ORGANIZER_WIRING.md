@@ -18,13 +18,16 @@ an alternative.
 ## What it is and what it is not
 
 - It IS an optional Level 3 workspace: a ready-to-use browser VS Code Codespace
-  with the Marina app, its dependencies, and the OpenAI Codex CLI installed. The
-  student signs in with their OWN free ChatGPT account.
+  with the Marina app, its dependencies, and TWO coding agents installed: the
+  OpenAI Codex CLI (`codex`) and the open-source Gemini CLI (`gemini`, pinned).
+  Aider is not included. The student signs in with their OWN ChatGPT or Google
+  account.
 - It is NOT a platform component. The Codespace is a separate GitHub repository
   a team opens; the platform never embeds, controls, or monitors it.
 - It bakes in NO secret. The event never issues, stores, or sees any AI account,
-  token, or key. The student's Codex credential is created at sign-in time under
-  the Codespace's `$CODEX_HOME` and is never part of the repository.
+  token, or key. The student's credentials are created at sign-in time under the
+  Codespace's `$CODEX_HOME` (Codex) and `~/.gemini` (Gemini CLI) and are never
+  part of the repository.
 
 ## Build the participant repository
 
@@ -75,12 +78,14 @@ platform Level 3 brief, and no credential path is created in the repository.
 
 - A free GitHub account is enough; Codespaces free core-hours are limited per
   month. Tell participants to stop the Codespace when idle.
-- A free ChatGPT account is enough to sign in; Codex usage availability and
-  limits vary by plan and OpenAI policy. A paid plan only raises limits; it is
-  not required to sign in.
-- Free-tier limits and the Codex CLI version are set by OpenAI and can change.
-  The Codespace is verified structurally; the exact limits on the day are
-  whatever the participant's plan and OpenAI's current policy allow.
+- An account per agent is enough to sign in: a ChatGPT account for Codex, a
+  Google account for Gemini CLI. Free-tier availability and limits vary by plan
+  and vendor policy. A paid plan only raises limits; it is not required to sign
+  in.
+- Free-tier limits are set by OpenAI and Google and can change, and the Codex
+  CLI version is whatever npm resolves (Gemini CLI is pinned). The Codespace is
+  verified structurally; the exact limits on the day are whatever the
+  participant's plan and the vendors' current policy allow.
 
 ## Fairness and rules posture
 
@@ -108,9 +113,11 @@ platform Level 3 brief, and no credential path is created in the repository.
   passes `pip install -r requirements.txt` + `pytest` (66 passed) on a local
   Python 3.12 venv; the devcontainer image builds with `docker build`, the
   `postCreateCommand` runs `post-create.sh` inside the image, Option B runs on
-  Python 3.12 (`python3.12`, via `uv`) with `npm`/`python3` also present, and
-  `codex --version` reports a working OpenAI Codex CLI install. No secret or
-  credential appears in any layer; `$CODEX_HOME` is created empty.
+  Python 3.12 (`python3.12`, via `uv`) with `npm`/`python3` also present,
+  `codex --version` reports a working OpenAI Codex CLI install, and
+  `gemini --version` reports the pinned Gemini CLI (0.72.0). No secret or
+  credential appears in any layer; `$CODEX_HOME` and `~/.gemini` start with no
+  credential (the Gemini settings file only disables telemetry).
 - The harness supports "Sign in with ChatGPT" OAuth. Verified against the
   installed `codex` CLI that `codex login` is the ChatGPT OAuth flow and
   `codex login --device-auth` prints a device URL
@@ -118,10 +125,13 @@ platform Level 3 brief, and no credential path is created in the repository.
   status` / `codex logout` manage the local credential; `codex` then runs the
   agent. No token, key, or account detail is read, stored, or shared by the
   event. Browser-redirect sign-in uses `localhost:1455`.
-- Not verified here (needs a real GitHub Codespace and a real ChatGPT account):
-  the image build on GitHub's hosted builders, a complete
-  `codex login --device-auth` OAuth round trip against a live ChatGPT account,
-  agent quality inside a real session, and current free-plan usage limits. The
-  Codex CLI version is whatever `@openai/codex` resolves to at image build time.
-  Treat these as runtime-unverified until a participant completes one session
-  end to end.
+- Gemini CLI sign-in prints a Google OAuth URL and an authorization-code
+  prompt inside the container, with no browser opened. Verified in a real
+  container on the same image.
+- Not verified here (needs a real GitHub Codespace and real accounts): the image
+  build on GitHub's hosted builders, a complete OAuth round trip for either CLI
+  against a live account, agent quality inside a real session, and current
+  free-tier limits (they differ by vendor and can change). The Codex CLI
+  version is whatever `@openai/codex` resolves to at image build time; Gemini
+  CLI is pinned. Treat these as runtime-unverified until a participant
+  completes one session end to end.
