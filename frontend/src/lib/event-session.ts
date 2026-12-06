@@ -241,7 +241,7 @@ export function deriveResume(progress: ProgressResponse | null | undefined, leve
       kind: 'completed',
       label: 'Event complete',
       target: null,
-      level_no: 4,
+      level_no: pointer.level_no,
       node: null,
       note: 'Every level is complete or closed. The leaderboard and results stay available.',
     }

@@ -118,9 +118,12 @@ export function deriveNextStep(
   const pointer = progress?.pointer
   if (!pointer || pointer.node === 'done' || !levels) return null
   const byLevel = new Map(levels.levels.map((level) => [level.level_no, level]))
+  // Only the levels this event runs are in the server list; never step into
+  // a hidden level just because the pointer's level is closed.
+  const maxLevel = Math.max(pointer.level_no, ...levels.levels.map((level) => level.level_no))
   let levelNo = pointer.level_no
   let node: 'explain' | 'exec' = pointer.node === 'exec' ? 'exec' : 'explain'
-  while (levelNo <= 4) {
+  while (levelNo <= maxLevel) {
     const current = byLevel.get(levelNo)
     if (current === undefined || !levelWindowClosed(current, nowMs)) break
     node = 'explain'
