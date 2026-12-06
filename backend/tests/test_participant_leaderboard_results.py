@@ -69,6 +69,27 @@ def _set_stage(
         )
 
 
+def _set_event_leaderboard(value: bool | None) -> None:
+    """Set (or remove) the event-level ``leaderboard.always_visible`` flag."""
+    with app_session() as s:
+        if value is None:
+            s.execute(text("UPDATE app.events SET config = config - 'leaderboard'"))
+        else:
+            s.execute(
+                text(
+                    "UPDATE app.events SET config = jsonb_set("
+                    "COALESCE(config, '{}'::jsonb), '{leaderboard}', CAST(:v AS jsonb), true)"
+                ),
+                {"v": json.dumps({"always_visible": value})},
+            )
+
+
+def _team_ids() -> dict[str, str]:
+    with app_session() as s:
+        rows = s.execute(text("SELECT id, name FROM app.teams ORDER BY name")).all()
+    return {str(r[1]): str(r[0]) for r in rows}
+
+
 def _insert_snapshot(
     stage: dict,
     version: int,
@@ -651,3 +672,148 @@ def test_results_use_ledger_rows_not_submission_point_metadata(client, email):
         "entries": [],
     }
     assert isinstance(body["rank"], int) and body["rank"] >= 1
+
+
+# ---------------------------------------------------------------------------
+# Owner decision: event config leaderboard.always_visible keeps standings open
+# for every round while verdicts and per-submission feedback stay gated.
+# ---------------------------------------------------------------------------
+
+
+def test_always_visible_leaderboard_computes_live_standings_and_handles_ties(client):
+    stage = _main_stage()
+    _set_event_leaderboard(True)
+    _set_stage(str(stage["id"]), status="active", config={"leaderboard_mode": "hidden"})
+    teams = _team_ids()
+    names = sorted(teams)
+    assert len(names) >= 2
+    created = datetime(2026, 1, 2, tzinfo=UTC)
+    for index, name in enumerate(names):
+        _insert_ledger(
+            stage,
+            teams[name],
+            None,
+            component="functional_test",
+            kind="award",
+            points=30.0,
+            reason_code="TEST_AWARD",
+            created_at=created + timedelta(seconds=index),
+        )
+    participant = participant_client(client, "p1.team1@example.com")
+
+    response = participant.get(f"/v1/leaderboard/{stage['id']}")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["visible"] is True
+    assert body["live"] is True
+    assert body["snapshot"]["stage_id"] == str(stage["id"])
+    rows = body["snapshot"]["rows"]
+    assert len(rows) == len(teams)
+    # Minimal payload: no verdicts, bug codes or component breakdowns.
+    assert all(set(row) == {"rank", "team_id", "team_name", "score"} for row in rows)
+    assert [row["team_name"] for row in rows] == names
+    assert {row["rank"] for row in rows} == {1}
+    assert {row["score"] for row in rows} == {30.0}
+    assert "TEST_AWARD" not in response.text
+
+    # A strictly higher total moves one team ahead; the other keeps rank 2.
+    _insert_ledger(
+        stage,
+        teams[names[1]],
+        None,
+        component="functional_test",
+        kind="award",
+        points=5.0,
+        reason_code="TEST_AWARD",
+        created_at=created + timedelta(minutes=1),
+    )
+    rows = participant.get(f"/v1/leaderboard/{stage['id']}").json()["snapshot"]["rows"]
+    assert [(row["team_name"], row["rank"]) for row in rows] == [(names[1], 1), (names[0], 2)]
+
+
+def test_leaderboard_flag_off_keeps_the_release_gate(client):
+    stage = _main_stage()
+    _set_event_leaderboard(False)
+    _set_stage(str(stage["id"]), status="active", config={"leaderboard_mode": "hidden"})
+    _insert_snapshot(
+        stage,
+        1,
+        {"rows": [{"team_id": "team-secret", "score": 999.5}]},
+        visibility="public",
+        created_at=datetime.now(UTC),
+    )
+    participant = participant_client(client, "p1.team1@example.com")
+
+    response = participant.get(f"/v1/leaderboard/{stage['id']}")
+
+    assert response.status_code == 200
+    assert response.json() == {"visible": False, "message": "Results have not been released yet."}
+    assert "999.5" not in response.text
+
+
+def test_always_visible_flag_keeps_staff_snapshot_view_and_hides_verdicts(client):
+    stage = _main_stage()
+    _set_event_leaderboard(True)
+    _set_stage(str(stage["id"]), status="active", config={"leaderboard_mode": "hidden"})
+    restricted = {"rows": [{"team_id": "team-secret", "score": 999.5, "matched_bug_code": "PRIVATE-VERDICT"}]}
+    _insert_snapshot(stage, 1, restricted, visibility="restricted", created_at=datetime.now(UTC))
+    participant = participant_client(client, "p1.team1@example.com")
+    reviewer = _authenticated_client(client, "reviewer1@example.com")
+
+    participant_body = participant.get(f"/v1/leaderboard/{stage['id']}")
+    assert participant_body.status_code == 200
+    assert participant_body.json()["live"] is True
+    assert "PRIVATE-VERDICT" not in participant_body.text
+    assert "999.5" not in participant_body.text
+
+    staff_body = reviewer.get(f"/v1/leaderboard/{stage['id']}")
+    assert staff_body.status_code == 200
+    assert staff_body.json()["snapshot"] == restricted
+
+
+def test_always_visible_replaces_a_stale_snapshot_with_live_standings(client):
+    stage = _main_stage()
+    _set_event_leaderboard(True)
+    _set_stage(str(stage["id"]), status="active", config={"leaderboard_mode": "hidden"})
+    _insert_snapshot(
+        stage,
+        1,
+        {"rows": [{"team_id": "stale-team", "score": 777.25}]},
+        visibility="public",
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    teams = _team_ids()
+    name = sorted(teams)[0]
+    _insert_ledger(
+        stage,
+        teams[name],
+        None,
+        component="functional_test",
+        kind="award",
+        points=12.0,
+        reason_code="FRESH_AWARD",
+        created_at=datetime(2026, 1, 2, tzinfo=UTC),
+    )
+    participant = participant_client(client, "p1.team1@example.com")
+
+    response = participant.get(f"/v1/leaderboard/{stage['id']}")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["live"] is True
+    assert "stale-team" not in response.text
+    assert "777.25" not in response.text
+    assert {row["team_name"]: row["score"] for row in body["snapshot"]["rows"]}[name] == 12.0
+
+
+def test_state_reports_always_visible_leaderboard_for_participants(client):
+    _set_event_leaderboard(True)
+    participant = participant_client(client, "p1.team1@example.com")
+
+    state = participant.get("/v1/state").json()
+    assert state["leaderboard_visibility"] == "visible"
+
+    _set_event_leaderboard(False)
+    state = participant.get("/v1/state").json()
+    assert state["leaderboard_visibility"] == "hidden"

@@ -50,8 +50,11 @@ def test_roster_line_lists_only_that_teams_members(csv_path):
     members = module.parse_csv(csv_path)
     planned = [(member, f"member{index}@example.com") for index, member in enumerate(members, start=1)]
 
-    alpha = module.format_team_roster("Alpha", planned)
-    beta = module.format_team_roster("Beta", planned)
+    by_team = {}
+    for member, email in planned:
+        by_team.setdefault(member.team_name, []).append((member, email))
+    alpha = module.format_team_roster(by_team["Alpha"])
+    beta = module.format_team_roster(by_team["Beta"])
 
     assert "LEAD Alice (1001, member1@example.com)" in alpha
     assert "Bob (1002, member2@example.com)" in alpha

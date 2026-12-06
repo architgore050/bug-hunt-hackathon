@@ -22,8 +22,8 @@ pipeline:
 - `challenge-app/` is the clean, fully tested ten-slice app (source of
   truth; 46 green tests gate it).
 - `scripts/build_marina_challenge.py` copies it to `challenge-app-injected/`,
-  injects 22 award units from `organizer/injection-manifest.json` (12 guided
-  Level 1 units worth 200 points, 10 cross-file Level 2 chains worth 425
+  injects 25 award units from `organizer/injection-manifest.json` (12 guided
+  Level 1 units worth 200 points, 13 cross-file Level 2 chains worth 550
   points), runs the leakage lint, resolves anchors into
   `organizer/gt-manifest.json` and writes the injected tree's participant file
   manifest.
@@ -276,6 +276,14 @@ attempt is recorded. The capped bonus policy is specified in
   gate; FLAG-2 rewards skepticism about encoded data. Both are optional and
   capped so they pad a strong main score without deciding ranks by
   themselves.
+- Level 2 volume against a 60 minute hunt. With 13 cross-file chains worth
+  550 points, a team of five can split the surface (notes, comments, auth,
+  bookmarks, stats, admin, migrations, pagination) and still spend real time
+  on verification: the point mass per defect (35 to 50) rewards a precise
+  three-location report over a fast symptom guess. Two chains are deliberately
+  approachable (pagination and the comment-owner gap), one needs a timestamp
+  unit argument (session expiry), and the rest keep the existing spread, so a
+  fresh team with hints can bank early points without finishing the hunt.
 
 ## 5. Pre-event audit protocol (INT-02)
 

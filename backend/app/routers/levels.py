@@ -305,8 +305,12 @@ def list_levels(p: Principal = Depends(get_principal)):
             )
     return {
         "levels": levels,
-        "pointer": _display_pointer({"level_no": ptr["level_no"], "node": ptr["node"]} if ptr else None, member["event_config"]),
-        "levels_enabled": {str(n): n in level_settings.active_level_numbers(member["event_config"]) for n in range(1, 5)},
+        "pointer": _display_pointer(
+            {"level_no": ptr["level_no"], "node": ptr["node"]} if ptr else None, member["event_config"]
+        ),
+        "levels_enabled": {
+            str(n): n in level_settings.active_level_numbers(member["event_config"]) for n in range(1, 5)
+        },
     }
 
 
@@ -1164,7 +1168,9 @@ def my_progress(p: Principal = Depends(get_principal)):
             for n in active
         }
     return {
-        "pointer": _display_pointer({"level_no": ptr["level_no"], "node": ptr["node"]} if ptr else None, member["event_config"]),
+        "pointer": _display_pointer(
+            {"level_no": ptr["level_no"], "node": ptr["node"]} if ptr else None, member["event_config"]
+        ),
         "levels": [
             {
                 "level_no": r["level_no"],
@@ -1886,7 +1892,9 @@ def submit_level(
         if not revisit:
             # A revisit (walk-in Level 1 behind the pointer) records the
             # submission but never moves the pointer backwards.
-            nxt = flow.next_position(level_no, "exec", last_level=level_settings.last_active_level(member["event_config"]))
+            nxt = flow.next_position(
+                level_no, "exec", last_level=level_settings.last_active_level(member["event_config"])
+            )
             assert nxt is not None
             flow.advance_pointer(s, event_id, p.id, nxt[0], nxt[1])
             if nxt[1] == "explain" and nxt[0] <= flow.LEVEL_COUNT:
