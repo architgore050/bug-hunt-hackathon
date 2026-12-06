@@ -23,6 +23,7 @@ import {
   deriveResume,
   enabledLevelNumbers,
   levelStatusLabel,
+  pickRecordsStage,
   useAnnouncementsQuery,
   useLevelsQuery,
   useProgressQuery,
@@ -486,7 +487,9 @@ function LeaderboardCard({
 }) {
   const [stageChoice, setStageChoice] = useState<string>('')
   const stages = levelsQ.data?.levels ?? []
-  const selectedStage = stageChoice || stages.find((s) => s.gate_allowed)?.stage_id || stages[0]?.stage_id || ''
+  // Same default as the dedicated records pages: the freshest released level
+  // first, so a published board is never hidden behind an unreleased stage.
+  const selectedStage = stageChoice || pickRecordsStage(stages)?.stage_id || ''
 
   // REM-055: the interval collapses to false whenever the state version marker
   // has not moved, so an unchanged snapshot is not re-downloaded on every

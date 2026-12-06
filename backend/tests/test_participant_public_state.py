@@ -238,7 +238,10 @@ def test_round_state_applies_global_and_only_the_callers_time_adjustments(client
         "announcements_version",
         "leaderboard_version",
         "leaderboard_visibility",
+        "levels_enabled",
     }
+    # Seeded event: the suite runs the full four-level shape.
+    assert body["levels_enabled"] == {"1": True, "2": True, "3": True, "4": True}
     assert set(body["round"]) == ROUND_KEYS
     assert body["round"] == {
         "id": str(stage["id"]),
@@ -335,6 +338,13 @@ def test_participant_config_returns_only_operational_allowlists(client):
         "scoring_weights": weights,
         "ctf_bonus_cap_points": 175,
         "copy_paste_penalty_percent": 25.0,
+        # Per-event level enablement and the bounded practice runner policy
+        # (level_settings): the seeded event runs all four levels and enables
+        # the Level 2+ practice runner.
+        "levels_enabled": {"1": True, "2": True, "3": True, "4": True},
+        "execution_min_level": 2,
+        "execution_practice_enabled": True,
+        "execution_free_form": True,
         "limits": safe_limits,
         "schedule": schedule,
     }
@@ -347,6 +357,10 @@ def test_participant_config_returns_only_operational_allowlists(client):
         "scoring_weights",
         "ctf_bonus_cap_points",
         "copy_paste_penalty_percent",
+        "levels_enabled",
+        "execution_min_level",
+        "execution_practice_enabled",
+        "execution_free_form",
         "limits",
         "schedule",
     }
@@ -465,7 +479,11 @@ def test_state_and_config_select_the_current_level_stage_on_a_level_only_event(c
         "announcements_version",
         "leaderboard_version",
         "leaderboard_visibility",
+        "levels_enabled",
     }
+    # The event was created through the admin API without a levels block, so
+    # the shipped default applies: Levels 1-2 on, Levels 3-4 off.
+    assert body["levels_enabled"] == {"1": True, "2": True, "3": False, "4": False}
     assert set(body["round"]) == ROUND_KEYS
     round_body = body["round"]
     assert round_body["id"] == level_ids[1]
@@ -497,6 +515,10 @@ def test_state_and_config_select_the_current_level_stage_on_a_level_only_event(c
         "scoring_weights": {"functional_test": 0.5, "code_review": 0.3, "evidence_report": 0.2},
         "ctf_bonus_cap_points": 100,
         "copy_paste_penalty_percent": 25.0,
+        "levels_enabled": {"1": True, "2": True, "3": False, "4": False},
+        "execution_min_level": 3,
+        "execution_practice_enabled": False,
+        "execution_free_form": False,
         "limits": {"max_span": 25, "feedback_mode": "hidden", "leaderboard_mode": "hidden"},
         "schedule": [],
     }
