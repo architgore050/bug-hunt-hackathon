@@ -582,6 +582,11 @@ console or the staff API; `backend/seed.py` carries the same schedule in
 test suite pins `synthetic` so it never depends on the clock). Verify with the
 participant call `GET /v1/levels` (each level's `starts_at` / `ends_at`).
 
+The seeded event runs the shipped two-level shape (Levels 1-2). For a demo or
+the live-stack journeys that drive Levels 3/4, `SEED_LEVELS_ENABLED=1,2,3,4`
+seeds the event with those levels enabled (Level 1 is always on); the CI e2e
+job sets it together with `SEED_EVENT_SCHEDULE=synthetic`.
+
 ### 7.3 Projector and podium
 
 The projector is a staff route, not a separate service:
