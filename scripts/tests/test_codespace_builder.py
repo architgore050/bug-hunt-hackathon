@@ -88,10 +88,13 @@ class CodespaceBuilderTest(unittest.TestCase):
             self.assertEqual(keep.read_text(encoding="utf-8"), "do not delete me")
 
     def test_refuses_output_inside_repository(self):
-        result = run_builder("--option", "a", "--out", str(REPO / "tmp-codespace-out"))
+        import os
+
+        out = REPO / f"tmp-codespace-out-{os.getpid()}"
+        result = run_builder("--option", "a", "--out", str(out))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("outside the repository tree", result.stderr)
-        self.assertFalse((REPO / "tmp-codespace-out").exists())
+        self.assertFalse(out.exists())
 
     def test_participant_path_escape_rejected(self):
         builder = load_builder()
