@@ -223,5 +223,5 @@ app = create_app()
 
 
 if __name__ == "__main__":
-    # nginx proxies /api to this fixed loopback target (owner decision Q8).
-    uvicorn.run(app, host="127.0.0.1", port=8081, log_level="info")
+    # nginx proxies /api to this fixed loopback target; ports are hardcoded for this project.
+    uvicorn.run(app, host="127.0.0.1", port=4174, log_level="info")

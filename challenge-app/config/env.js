@@ -1,15 +1,13 @@
 "use strict";
 
 // Environment overrides. Anything set here wins over config/default.js.
-//   MARINA_PORT       TCP port for the HTTP listener.
-//   MARINA_HOST       Bind address for the HTTP listener.
 //   MARINA_DB         sqlite database file path; ":memory:" is supported.
 //   MARINA_PAGE_LIMIT default page size for list endpoints, in rows.
 const DEFAULTS = require("./default");
 
 const env = {
-  port: positiveInt(process.env.MARINA_PORT, DEFAULTS.port),
-  host: process.env.MARINA_HOST || DEFAULTS.host,
+  port: DEFAULTS.port,
+  host: DEFAULTS.host,
   databaseFile: process.env.MARINA_DB || DEFAULTS.databaseFile,
   pageLimit: pageLimitFrom(process.env.MARINA_PAGE_LIMIT),
   digestIntervalSeconds: positiveInt(process.env.MARINA_DIGEST_S, DEFAULTS.digestIntervalSeconds),

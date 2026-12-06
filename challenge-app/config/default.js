@@ -16,8 +16,8 @@ const DEFAULTS = {
   // Default page size for list endpoints, in rows.
   pageLimit: 25,
 
-  // Listener defaults. MARINA_PORT overrides the port.
-  port: 4173,
+  // Listener defaults. Ports are hardcoded for this project.
+  port: 4172,
   host: "127.0.0.1",
 
   // SQLite database file. MARINA_DB overrides this path; ":memory:" is supported.
