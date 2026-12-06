@@ -117,7 +117,12 @@ def run_leakage_lint(out: Path, manifest_path: Path) -> None:
     filenames. Running it here guarantees the Codespace repo cannot ship
     restricted material, exactly as the injected challenge tree is guarded.
     """
-    import build_marina_challenge as bmc  # scripts/ is sys.path[0]
+    # Import works both when this file is run directly (scripts/ is sys.path[0])
+    # and when it is imported by a test from another directory.
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import build_marina_challenge as bmc
 
     bmc.leakage_lint(out, manifest_path)
 
