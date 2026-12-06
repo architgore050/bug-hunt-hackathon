@@ -13,10 +13,15 @@ Run (docker):
 
 Run (local, from backend/ with venv + DB env configured):
   cd backend && ../.venv/bin/python ../scripts/access_level3.py
+
+Like scripts/import_teams_from_csv.py, this helper refuses to run unless
+ENVIRONMENT=development and the database target is loopback. Pass
+--allow-nonlocal to acknowledge a non-loopback target explicitly.
 """
 
 from __future__ import annotations
 
+import argparse
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -24,11 +29,42 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
 sys.path.insert(0, str(BACKEND))
 
-from app.db import app_session  # noqa: E402
+from app.config import settings  # noqa: E402
+from app.db import app_session, uuid7  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1", "")
 
-def main() -> None:
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(description="Put the local/dev stack into the Level 3 access state.")
+    ap.add_argument(
+        "--allow-nonlocal",
+        action="store_true",
+        help="Acknowledge a non-loopback DB target (no accounts are created, so no password is needed)",
+    )
+    return ap.parse_args(argv)
+
+
+def _require_local_dev_target(args: argparse.Namespace) -> None:
+    """The same safety gate as scripts/import_teams_from_csv.py."""
+    if settings.environment != "development":
+        sys.exit("refusing: this helper is dev-only (requires ENVIRONMENT=development)")
+
+    from sqlalchemy.engine import make_url
+
+    host = make_url(settings.database_url_app).host or ""
+    if host not in LOOPBACK_HOSTS and not args.allow_nonlocal:
+        sys.exit(
+            f"refusing: DB target is not loopback ({host}); this helper is for the local dev cluster. "
+            "Pass --allow-nonlocal to override."
+        )
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = _parse_args(argv)
+    _require_local_dev_target(args)
+
     now = datetime.now(UTC)
     with app_session() as s:
         event = (
@@ -93,41 +129,52 @@ def main() -> None:
             {"e": event_id, "s": level3_id, "ord": int(level3["ordinal"])},
         )
 
-        # 6) Ensure challenge assignment exists for Level 3 (copy from any existing level assignment).
-        challenge = s.execute(
+        # 6) Ensure a Level 3 challenge assignment exists for every team.
+        # Resolve the challenge version from the team's locked repository
+        # choice (the same source repo-lock and submissions use), falling back
+        # to the event's default Option A repo option. Never copy an arbitrary
+        # assignment's challenge_version_id: assignments can belong to other
+        # stages or other teams' repository choices.
+        default_challenge = s.execute(
             text(
-                "SELECT challenge_version_id FROM app.assignments a JOIN app.stages st ON st.id=a.stage_id "
-                "WHERE st.event_id = CAST(:e AS uuid) AND a.challenge_version_id IS NOT NULL LIMIT 1"
+                "SELECT challenge_version_id FROM app.repo_options "
+                "WHERE event_id = CAST(:e AS uuid) AND option_key = 'A'"
             ),
             {"e": event_id},
-        ).first()
-        if challenge:
-            challenge_id = str(challenge[0])
-            teams = (
-                s.execute(
-                    text("SELECT id, name FROM app.teams WHERE event_id = CAST(:e AS uuid) ORDER BY name"),
-                    {"e": event_id},
-                )
-                .mappings()
-                .all()
+        ).scalar()
+        teams = (
+            s.execute(
+                text(
+                    "SELECT t.id, t.name, c.challenge_version_id "
+                    "FROM app.teams t LEFT JOIN app.team_repo_choices c ON c.team_id = t.id "
+                    "WHERE t.event_id = CAST(:e AS uuid) ORDER BY t.name"
+                ),
+                {"e": event_id},
             )
-            from app.db import uuid7
-
-            for team in teams:
-                exists = s.execute(
+            .mappings()
+            .all()
+        )
+        for team in teams:
+            challenge_id = str(team["challenge_version_id"] or default_challenge or "")
+            if not challenge_id:
+                raise SystemExit("No repository option resolved for Level 3. Run the seed first.")
+            existing = s.execute(
+                text("SELECT id FROM app.assignments WHERE stage_id=CAST(:s AS uuid) AND team_id=CAST(:t AS uuid) LIMIT 1"),
+                {"s": level3_id, "t": str(team["id"])},
+            ).first()
+            if existing is not None:
+                s.execute(
+                    text("UPDATE app.assignments SET challenge_version_id=CAST(:c AS uuid) WHERE id=CAST(:a AS uuid)"),
+                    {"c": challenge_id, "a": str(existing[0])},
+                )
+            else:
+                s.execute(
                     text(
-                        "SELECT 1 FROM app.assignments WHERE stage_id=CAST(:s AS uuid) AND team_id=CAST(:t AS uuid) LIMIT 1"
+                        "INSERT INTO app.assignments (id, event_id, stage_id, challenge_version_id, team_id) "
+                        "VALUES (CAST(:id AS uuid), CAST(:e AS uuid), CAST(:s AS uuid), CAST(:c AS uuid), CAST(:t AS uuid))"
                     ),
-                    {"s": level3_id, "t": str(team["id"])},
-                ).first()
-                if not exists:
-                    s.execute(
-                        text(
-                            "INSERT INTO app.assignments (id, event_id, stage_id, challenge_version_id, team_id) "
-                            "VALUES (CAST(:id AS uuid), CAST(:e AS uuid), CAST(:s AS uuid), CAST(:c AS uuid), CAST(:t AS uuid))"
-                        ),
-                        {"id": str(uuid7()), "e": event_id, "s": level3_id, "c": challenge_id, "t": str(team["id"])},
-                    )
+                    {"id": str(uuid7()), "e": event_id, "s": level3_id, "c": challenge_id, "t": str(team["id"])},
+                )
 
         # 7) Report.
         stages = (
