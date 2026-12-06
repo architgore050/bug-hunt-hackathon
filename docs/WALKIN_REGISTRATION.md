@@ -96,6 +96,51 @@ envelope from `backend/app/errors.py`.
   append-only entries in `audit.entries` (same transaction). The step-up
   itself is `auth.step_up`. Nothing is UPDATEd/DELETEd on the audit chain.
 
+### Level 1 head start (joining during Level 1)
+
+When the **first member** of a team is registered while Level 1 is running,
+the team joins with a head start. "During Level 1" is decided by the server:
+the event is running, the Level 1 stage exists, its status is
+`armed`/`active`/`paused`, its start time has passed (when set; a paused stage
+is exempt like the participant gate), and the stage-wide effective end plus
+grace has not passed (DB clock). Joining after Level 1 ends keeps the existing
+behaviour: no credit, pointer at Level 1.
+
+- **Credit = average of the other teams' Level 1 points.** Points are read
+  from `app.score_ledger_entries` for the Level 1 stage (net sums per team).
+  Walk-in credit entries and their reversals are excluded, so one walk-in
+  never inflates the average of the next and an organizer correction of a
+  walk-in credit never distorts it either. The average runs over the other teams that have any
+  Level 1 ledger activity; with no such team it is `0`. A team that already
+  holds Level 1 points is topped up to the average:
+  `credit = max(0, average - own Level 1 points)`, so it is never pushed
+  above the average and never credited negatively. Amounts are rounded
+  half-up to 2 decimals. Every team gets exactly one marker entry, including
+  the 0-credit case.
+- **Append-only record.** The credit is a normal ledger adjustment:
+  `component='adjustment'`, `kind='adjustment'`,
+  `reason_code='WALKIN_L1_AVERAGE'`, the registering staff actor, and a note
+  carrying the average, the number of teams counted, the team's own points
+  and the credited amount. No ledger row is ever UPDATEd or DELETEd; an
+  organizer correction is a reversal entry. A reversal does not re-credit:
+  the marker is once per team, regardless of reversal.
+- **Idempotent.** The walk-in registration route locks the target team row
+  before the member insert, so two registrations cannot both write the
+  marker. A retry or a second member registration finds the marker and only
+  moves the new member's pointer.
+- **Pointer.** Members start at Level 2 (`participant_pointers` =
+  `(2, explain)`), and Level 1 progress becomes `available`. The Level 2 gate
+  skips the "every teammate finished Level 1" part for a credited team.
+- **Level 1 stays open.** Until Level 1 reaches `submitted`,
+  `auto_submitted` or `missed`, the member can still enter the Level 1
+  workspace, save drafts, upload artifacts, run hidden tests and submit. A
+  revisit submit records the submission but never moves the pointer
+  backwards. The deadline auto-submit includes the revisit and also never
+  moves the pointer backwards.
+- **Audit.** `team.walkin_level1_credit` records the average, counted teams,
+  own points, credit and ledger entry id; the registration audit adds
+  `walkin_start_level` when the pointer moved.
+
 ## 3. Consistency with invariants
 
 - Server owns time/state/truth; identity from token; capacity checked under
@@ -103,7 +148,8 @@ envelope from `backend/app/errors.py`.
   path, invariant 5, but the same one-transaction discipline).
 - Tenant/event scoping REM-001 (`require_event_in_tenant`,
   `require_team_in_tenant`); non-enumerating 404. No cross-tenant write.
-- Score ledger untouched; no scoring side effects of registration.
+- The score ledger stays append-only: the Level 1 head-start credit is a
+  recorded adjustment with a reason code and note, never an UPDATE/DELETE.
 - Stable error catalog; no stack traces; no account-existence signal.
 - No new database migration; no schema change. Ground truth untouched.
 
@@ -118,7 +164,13 @@ also linked in the admin sidebar and in the reviewer console navigation
 and two forms: register a walk-in participant (email, name, team) and create a
 walk-in team. Client-side checks (min lengths, email type, trim) are
 convenience only; the server re-validates. No participant content is rendered
-as HTML. No em dashes. Staff portal SPA fallback serves `/walkin`
+as HTML. No em dashes.
+
+On the participant console the server's `revisitable` flag drives the UI: the
+level list marks Level 1 with a `walk-in` chip and a Finish action, the route
+guard lets the member open Level 1 while ahead, and the Level 1 explain page
+shows a head-start banner. These are affordances only; every endpoint
+re-checks the revisit server-side. Staff portal SPA fallback serves `/walkin`
 (`deploy/nginx-staff.conf` `try_files ... /admin.html`); staff-family `/v1`
 calls route to the staff API. The participant portal does not expose it.
 
@@ -157,6 +209,13 @@ calls route to the staff API. The participant portal does not expose it.
 - `backend/tests/test_role_matrix.py` (matrix validation, fail-closed).
 - `backend/tests/test_admin_managed_accounts.py::test_participant_email_registered_in_other_tenant_creates_fresh_local_account`,
   `test_unregistered_participant_cannot_be_created_without_admin`.
-- `frontend/tests/render/walkin_registration.test.mjs` (every staff role
+- `backend/tests/test_walkin_level1.py`: average credit (including ties and
+  2-decimal rounding), empty average 0 marker, top-up over existing points,
+  walk-in credits excluded from later averages, once-per-team idempotency,
+  audit, Level 2 entry plus Level 1 revisit (workspace, draft, submit, no
+  backwards pointer), deadline auto-submit of a revisit, and the
+  after-Level-1-ends behaviour.
+- `frontend/tests/guards.test.mjs` (revisitable level guard) and
+  `frontend/tests/render/walkin_registration.test.mjs` (every staff role
   reaches `/walkin`, a participant is denied `EX-403`, the page's staff-API
   URLs and the reviewer navigation entry are pinned); `npm run build`.
