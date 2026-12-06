@@ -238,6 +238,7 @@ def test_round_state_applies_global_and_only_the_callers_time_adjustments(client
         "announcements_version",
         "leaderboard_version",
         "leaderboard_visibility",
+        "levels_enabled",
     }
     assert set(body["round"]) == ROUND_KEYS
     assert body["round"] == {
@@ -335,6 +336,9 @@ def test_participant_config_returns_only_operational_allowlists(client):
         "scoring_weights": weights,
         "ctf_bonus_cap_points": 175,
         "copy_paste_penalty_percent": 25.0,
+        "levels_enabled": {"1": True, "2": True, "3": True, "4": True},
+        "execution_min_level": 2,
+        "execution_practice_enabled": True,
         "limits": safe_limits,
         "schedule": schedule,
     }
@@ -347,6 +351,9 @@ def test_participant_config_returns_only_operational_allowlists(client):
         "scoring_weights",
         "ctf_bonus_cap_points",
         "copy_paste_penalty_percent",
+        "levels_enabled",
+        "execution_min_level",
+        "execution_practice_enabled",
         "limits",
         "schedule",
     }
@@ -465,6 +472,7 @@ def test_state_and_config_select_the_current_level_stage_on_a_level_only_event(c
         "announcements_version",
         "leaderboard_version",
         "leaderboard_visibility",
+        "levels_enabled",
     }
     assert set(body["round"]) == ROUND_KEYS
     round_body = body["round"]
@@ -497,6 +505,11 @@ def test_state_and_config_select_the_current_level_stage_on_a_level_only_event(c
         "scoring_weights": {"functional_test": 0.5, "code_review": 0.3, "evidence_report": 0.2},
         "ctf_bonus_cap_points": 100,
         "copy_paste_penalty_percent": 25.0,
+        # This fixture event has the default event config: Levels 3/4 off and
+        # the conservative runner policy (Level 3+, practice disabled).
+        "levels_enabled": {"1": True, "2": True, "3": False, "4": False},
+        "execution_min_level": 3,
+        "execution_practice_enabled": False,
         "limits": {"max_span": 25, "feedback_mode": "hidden", "leaderboard_mode": "hidden"},
         "schedule": [],
     }
