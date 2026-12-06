@@ -5,9 +5,9 @@
 // conflict dialog and the sync/deadline status bar into one surface. Every
 // UI element reads real state: the policy is resolved from the SERVER-owned
 // level (re-checked on level/lease changes) and the sync chips come from the
-// engine snapshot. The bounded command runner (CommandPanel) is composed by
-// the page into the bottom "Build and run" panel, not here, so the terminal
-// lives in the one place participants look for it.
+// engine snapshot. The terminal (TerminalPanel) is composed by the page into
+// the bottom panel, not here, so the terminal lives in the one place
+// participants look for it.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'

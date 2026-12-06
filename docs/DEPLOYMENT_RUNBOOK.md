@@ -188,16 +188,18 @@ them.
 
 **Email policy for members without email.** Every member becomes a
 participant account, but `app.users.email` is non-null. Members with no known
-email get a **deterministic synthetic, non-deliverable address
-`member-<key>@import.invalid`** (`key` = registration number, else name
-slug; RFC 2606 reserved domain; no mail is sent). No password is set: a member
-signs in only after an administrator assigns a password
+email get a **deterministic VIT Bhopal college address
+`<member name>.<registration number>@vitbhopal.ac.in`** (lowercased,
+whitespace collapsed, characters invalid in an email local part replaced by
+dots; the registration number is the member's reg no from the sheet, and the
+member index is the fallback when the name or reg no is missing). No password
+is set: a member signs in only after an administrator assigns a password
 (`POST /v1/admin/users/{user_id}/password-reset`, step-up; deliver
 out-of-band, never by email/logs), or a passwordless participant who already
 belongs to a team claims an initial password on first sign-in. Members with a
 known email keep it. The `SYNTHETIC_EMAIL` / `MISSING_EMAIL` anomalies list
 exactly which accounts need follow-up. Set `require_all_members_have_email`
-to refuse instead of assigning synthetic addresses.
+to refuse instead of assigning derived addresses.
 
 **First login, password and team name.** Imported accounts have no password
 (`password_hash` NULL) and already belong to their team. On first sign-in the
@@ -214,7 +216,7 @@ non-leaders can never rename a team. Staff see each participant as `active`
 Setup roster, which has an invited-only filter.
 
 **Safe / idempotent re-run.** Teams are matched by rendered name within the
-event; participants by `(tenant, lower(email))` (synthetic addresses are
+event; participants by `(tenant, lower(email))` (derived addresses are
 deterministic); memberships `ON CONFLICT (team_id, user_id) DO NOTHING`.
 Re-running the **same file** against the same event creates nothing new and
 reports `teams_reused` / `already_in_team`; nothing is deleted or
@@ -387,7 +389,18 @@ Runtime flags and their environment ceilings (all default `false`):
 5. Practice first, then official: verify a practice round-trip end to end
    (session admit -> lease -> `POST /v1/execution/practice` -> status/output ->
    cancel) before official judging traffic relies on the same capacity.
-6. Post-event only: compaction after feedback release
+6. Free-form terminal input is a separate event-level opt-in:
+   `execution.free_form=true` in the event config (code default `false`) makes
+   `POST /v1/execution/practice` accept `command_text` (max 200 characters)
+   instead of only an allowlisted `command_key`. The server parses it into ONE
+   argv with `shlex` (never a shell), rejects shell operators and command
+   substitution, and keeps the session/lease/watermark/team checks, the
+   practice wall limit and the output cap. Risk: participants can invoke any
+   binary present in the runner image against their own workspace bundle, so
+   keep the image minimal, keep the wall limit tight, and leave the gate off
+   unless the event explicitly wants a terminal. The seeded dev/event config
+   enables it; a production deployment must decide explicitly.
+7. Post-event only: compaction after feedback release
    (`flag_workspace_compaction_enabled` + frozen workspaces + released stage).
 
 Monitoring and recovery:
@@ -542,7 +555,7 @@ that shape.
 | Component | Lean profile | Notes |
 | --- | --- | --- |
 | Participant API, staff API, evaluator worker, PostgreSQL, nginx | ON | Section 6 process/credential model. |
-| Execution runner containers | ON (bounded practice commands only) | `execution.practice_enabled=true`, `execution.min_level=2`: the approved-command terminal is available on Level 2 (and 3/4 when enabled), never on Level 1. Isolated fallback only; no interactive shell. |
+| Execution runner containers | ON (bounded practice commands only) | `execution.practice_enabled=true`, `execution.min_level=2`: the terminal is available on Level 2 (and 3/4 when enabled), never on Level 1. `execution.free_form` (default false) switches it from the approved-command allowlist to a typed command line; either way it is one bounded argv in the isolated fallback, no interactive shell. |
 | Coding-agent IDE containers | OFF | `scripts/run_agent_containers.py` starts the per-student app containers without an agent session by default (`AGENT_HOSTING_ENABLED=0`); `--agents` opts in. No agent container is started automatically. |
 | Levels 3 and 4 | OFF by default | The event runs Levels 1 and 2. Enable a level in Setup -> "Levels and practice runner" (or in the event config JSON `levels.enabled`). |
 

@@ -225,8 +225,14 @@ EVENT_CONFIG = {
     "features": {"runner_enabled": False, "ai_assessment_enabled": False, "telemetry_enabled": False},
     # Event shape (level_settings): Levels 3 and 4 are OFF by default; the
     # bounded command runner is a Level 2+ practice surface for this event.
+    # free_form opens the terminal to typed commands (one argv, no shell,
+    # 200-char bound, 10 s wall, output cap); the code default stays FALSE.
     "levels": {"enabled": {"1": True, "2": True, "3": False, "4": False}},
-    "execution": {"practice_enabled": True, "min_level": 2},
+    "execution": {"practice_enabled": True, "min_level": 2, "free_form": True},
+    # Owner decision for Fall Back: the participant leaderboard stays open for
+    # every round (standings only; verdicts and per-submission feedback remain
+    # gated by the release markers). The code default is False.
+    "leaderboard": {"always_visible": True},
     "scoring": {
         "weights": {"functional_test": 0.5, "code_review": 0.3, "evidence_report": 0.2},
         "ctf_bonus_cap_points": 100,

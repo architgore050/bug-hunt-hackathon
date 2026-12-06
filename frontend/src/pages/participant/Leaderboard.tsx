@@ -27,9 +27,12 @@ export default function Leaderboard() {
     queryFn: () => api<LeaderboardResponse>(`/v1/leaderboard/${stageId}`),
     enabled: !!stageId,
     // The poll interval collapses to false once the snapshot's own version
-    // matches the state marker, so unchanged boards stop re-downloading.
+    // matches the state marker, so unchanged boards stop re-downloading. A
+    // live board has no version marker; it polls while the round runs so the
+    // standings track the ledger.
     refetchInterval: (query) => {
       const data = query.state.data as LeaderboardResponse | undefined
+      if (data?.live) return 20_000
       const changed = data !== undefined && (data.version ?? 0) !== leaderboardVersion
       return changed ? 20_000 : false
     },
@@ -57,10 +60,11 @@ export default function Leaderboard() {
       <PageHeader
         eyebrow="Participant console / Records"
         title="Leaderboard"
-        lede="Published standings for the current stage. Tie-break order: total score, then fewer invalid reports, then the earlier last accepted finding."
+        lede="Standings for the current stage. Tie-break order: total score, then fewer invalid reports, then the earlier last accepted finding."
         chips={
           <>
             <StatusChip value={visibility} />
+            {lbQ.data?.live && <Chip tone="signal">live</Chip>}
             <Chip tone="muted">stage {stageId.slice(0, 8)}</Chip>
             {lbQ.data?.generated_at && <Chip tone="muted">snapshot {fmtDateTime(lbQ.data.generated_at)}</Chip>}
           </>
@@ -99,7 +103,13 @@ export default function Leaderboard() {
 
       {lbQ.data?.snapshot && (
         <Panel exhibit="EX-02" title="Team ranking">
-          {visibility === 'frozen' && (
+          {lbQ.data.live && (
+            <p className="muted small" style={{ marginBottom: 10 }}>
+              Live standings from the score ledger. Verdicts and per-submission feedback stay hidden until the
+              organizers release results.
+            </p>
+          )}
+          {!lbQ.data.live && visibility === 'frozen' && (
             <p className="muted small" style={{ marginBottom: 10 }}>
               Frozen mode: this snapshot is delayed by the configured interval, not live.
             </p>
@@ -117,8 +127,12 @@ export default function Leaderboard() {
                   <th scope="col">Rank</th>
                   <th scope="col">Team</th>
                   <th scope="col" className="num">Score</th>
-                  <th scope="col" className="num">Invalid reports</th>
-                  <th scope="col">Last accepted</th>
+                  {!lbQ.data.live && (
+                    <>
+                      <th scope="col" className="num">Invalid reports</th>
+                      <th scope="col">Last accepted</th>
+                    </>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -127,20 +141,26 @@ export default function Leaderboard() {
                     <td className="mono">{r.rank}</td>
                     <td>{r.team_name}</td>
                     <td className="num">{fmtPoints(r.score)}</td>
-                    <td className="num">{r.invalid_reports}</td>
-                    <td className="mono small">{r.last_accepted_at ? fmtDateTime(r.last_accepted_at) : ''}</td>
+                    {!lbQ.data?.live && (
+                      <>
+                        <td className="num">{r.invalid_reports ?? 0}</td>
+                        <td className="mono small">{r.last_accepted_at ? fmtDateTime(r.last_accepted_at) : ''}</td>
+                      </>
+                    )}
                   </tr>
                 ))}
                 {lbQ.data?.snapshot.rows.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="muted">No teams recorded yet.</td>
+                    <td colSpan={lbQ.data?.live ? 3 : 5} className="muted">No teams recorded yet.</td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
           <p className="muted small" style={{ marginTop: 10 }}>
-            Tie-break order: total score, then fewer invalid reports, then the earlier last accepted finding.
+            {lbQ.data.live
+              ? 'Ties share a rank; equal totals are ordered by team name.'
+              : 'Tie-break order: total score, then fewer invalid reports, then the earlier last accepted finding.'}
           </p>
         </Panel>
       )}
