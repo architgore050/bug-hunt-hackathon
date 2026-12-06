@@ -157,35 +157,58 @@ def test_admin_only_participant_registration_move_remove_and_password_reset(clie
     assert denied_move.status_code == 401
     assert denied_move.json()["error"]["code"] == "AUTH_SESSION_REVOKED"
 
-    # Organizers can inspect the roster but cannot create, move, remove or reset participants.
+    # Walk-in registration (DEC-6 participant.register): any staff role may
+    # register a last-minute participant/team with a fresh step-up. Organizers
+    # and reviewers can create teams and register participants; the destructive
+    # roster operations (move, remove, password reset) stay admin-only.
     organizer = _staff(client, "organizer@example.com")
     organizer.post("/v1/auth/step-up", json={"password": STAFF_PW}).raise_for_status()
     assert organizer.get(f"/v1/admin/events/{event_id}/participants").status_code == 200
-    denied_team = organizer.post(
+    organizer_team = organizer.post(
         f"/v1/admin/events/{event_id}/teams",
-        json={"name": f"Organizer denied {uuid.uuid4().hex[:8]}"},
+        json={"name": f"Organizer walk-in team {uuid.uuid4().hex[:8]}"},
     )
-    assert denied_team.status_code == 403
-    denied_register = organizer.post(
+    assert organizer_team.status_code == 201, organizer_team.text
+    organizer_register = organizer.post(
         f"/v1/admin/events/{event_id}/participants",
         json={
-            "email": f"not-admin-{uuid.uuid4().hex[:8]}@example.com",
-            "name": "Not an Admin",
+            "email": f"organizer-walkin-{uuid.uuid4().hex[:8]}@example.com",
+            "name": "Organizer Walk-in",
             "team_id": team_a,
         },
     )
-    assert denied_register.status_code == 403
-    assert denied_register.json()["error"]["code"] == "AUTH_FORBIDDEN"
+    assert organizer_register.status_code == 201, organizer_register.text
     denied_move = organizer.patch(
         f"/v1/admin/events/{event_id}/participants/{participant_id}/team",
         json={"team_id": team_b},
     )
     assert denied_move.status_code == 403
+    assert denied_move.json()["error"]["code"] == "AUTH_FORBIDDEN"
     denied_reset = organizer.post(
         f"/v1/admin/users/{participant_id}/password-reset",
         json={"password": "Organizer-Reset-Password-123"},
     )
     assert denied_reset.status_code == 403
+
+    # Reviewers are staff too: the same walk-in registration is open to them,
+    # while the destructive roster operations remain admin-only.
+    reviewer = _staff(client, "reviewer1@example.com")
+    reviewer.post("/v1/auth/step-up", json={"password": STAFF_PW}).raise_for_status()
+    reviewer_register = reviewer.post(
+        f"/v1/admin/events/{event_id}/participants",
+        json={
+            "email": f"reviewer-walkin-{uuid.uuid4().hex[:8]}@example.com",
+            "name": "Reviewer Walk-in",
+            "team_id": team_a,
+        },
+    )
+    assert reviewer_register.status_code == 201, reviewer_register.text
+    denied_reviewer_move = reviewer.patch(
+        f"/v1/admin/events/{event_id}/participants/{participant_id}/team",
+        json={"team_id": team_b},
+    )
+    assert denied_reviewer_move.status_code == 403
+    assert denied_reviewer_move.json()["error"]["code"] == "AUTH_FORBIDDEN"
 
     moved = admin.patch(
         f"/v1/admin/events/{event_id}/participants/{participant_id}/team",
@@ -481,3 +504,132 @@ def test_staff_directory_ledger_read_and_admin_session_revocation(client, staff_
     assert bad_team.status_code == 422
     bad_kind = admin.get(f"/v1/admin/events/{event_id}/ledger?kind=awardx")
     assert bad_kind.status_code == 422
+
+
+def test_walkin_registration_requires_fresh_step_up_for_every_staff_role(client, staff_identity_app_session):
+    """DEC-6 participant.register: any staff role may register, but only with a
+    fresh step-up on its own session. Without step-up every staff role is
+    refused with ADMIN_STEP_UP_REQUIRED; the destructive roster operations stay
+    admin-only (covered in the lifecycle test above)."""
+    admin = _staff(client, "admin@example.com")
+    event_id = admin.get("/v1/admin/events").json()["events"][0]["id"]
+    team_id = admin.get(f"/v1/admin/events/{event_id}/teams").json()["teams"][0]["id"]
+
+    for email in ("organizer@example.com", "reviewer1@example.com"):
+        staff = _staff(client, email)  # signed in, no step-up yet
+        response = staff.post(
+            f"/v1/admin/events/{event_id}/participants",
+            json={
+                "email": f"no-stepup-{uuid.uuid4().hex[:8]}@example.com",
+                "name": "No Step Up",
+                "team_id": team_id,
+            },
+        )
+        assert response.status_code == 403, response.text
+        assert response.json()["error"]["code"] == "ADMIN_STEP_UP_REQUIRED"
+
+        # The same role succeeds once it confirms identity.
+        staff.post("/v1/auth/step-up", json={"password": STAFF_PW}).raise_for_status()
+        ok = staff.post(
+            f"/v1/admin/events/{event_id}/participants",
+            json={
+                "email": f"walkin-{uuid.uuid4().hex[:8]}@example.com",
+                "name": "Walk-in",
+                "team_id": team_id,
+            },
+        )
+        assert ok.status_code == 201, ok.text
+
+    # A malformed team id is a stable non-enumerating 404, never a 500
+    # (with authorization + step-up satisfied, malformed input is still
+    # rejected before any database work).
+    admin.post("/v1/auth/step-up", json={"password": STAFF_PW}).raise_for_status()
+    bad_team = admin.post(
+        f"/v1/admin/events/{event_id}/participants",
+        json={"email": "bad-team@example.com", "name": "Bad Team", "team_id": "not-a-uuid"},
+    )
+    assert bad_team.status_code == 404, bad_team.text
+    assert bad_team.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_walkin_registration_is_tenant_scoped(client):
+    """REM-001: a walk-in can only be registered into the caller's own tenant.
+
+    Event and team ids are resolved against the caller's server-derived
+    tenant, so a foreign id is a non-enumerating 404 on both walk-in
+    endpoints and no account or membership is written.
+    """
+    from sqlalchemy import text
+
+    reviewer = _staff(client, "reviewer1@example.com")
+    reviewer.post("/v1/auth/step-up", json={"password": STAFF_PW}).raise_for_status()
+    local_event_id = reviewer.get("/v1/admin/events").json()["events"][0]["id"]
+    local_team_id = reviewer.get(f"/v1/admin/events/{local_event_id}/teams").json()["teams"][0]["id"]
+
+    with admin_session() as s:
+        foreign_tenant = str(uuid.uuid4())
+        s.execute(
+            text("INSERT INTO app.tenants (id, name, slug) VALUES (CAST(:i AS uuid), :n, :slug)"),
+            {"i": foreign_tenant, "n": "Foreign walk-in tenant", "slug": f"foreign-walkin-{uuid.uuid4().hex[:10]}"},
+        )
+        foreign_event = str(uuid.uuid4())
+        s.execute(
+            text(
+                "INSERT INTO app.events (id, tenant_id, slug, name, timezone) "
+                "VALUES (CAST(:i AS uuid), CAST(:t AS uuid), :slug, :n, 'Asia/Kolkata')"
+            ),
+            {
+                "i": foreign_event,
+                "t": foreign_tenant,
+                "slug": f"foreign-event-{uuid.uuid4().hex[:10]}",
+                "n": "Foreign event",
+            },
+        )
+        foreign_team = str(uuid.uuid4())
+        s.execute(
+            text(
+                "INSERT INTO app.teams (id, event_id, name, join_code) "
+                "VALUES (CAST(:i AS uuid), CAST(:e AS uuid), :n, :jc)"
+            ),
+            {"i": foreign_team, "e": foreign_event, "n": "Foreign team", "jc": uuid.uuid4().hex[:10].upper()},
+        )
+        users_before = s.execute(text("SELECT count(*) FROM app.users")).scalar_one()
+
+    denied_team = reviewer.post(f"/v1/admin/events/{foreign_event}/teams", json={"name": "Foreign walk-in team"})
+    assert denied_team.status_code == 404, denied_team.text
+    assert denied_team.json()["error"]["code"] == "NOT_FOUND"
+
+    denied_team_register = reviewer.post(
+        f"/v1/admin/events/{local_event_id}/participants",
+        json={
+            "email": f"foreign-{uuid.uuid4().hex[:8]}@example.com",
+            "name": "Foreign Team Walk-in",
+            "team_id": foreign_team,
+        },
+    )
+    assert denied_team_register.status_code == 404, denied_team_register.text
+    assert denied_team_register.json()["error"]["code"] == "NOT_FOUND"
+
+    denied_event_register = reviewer.post(
+        f"/v1/admin/events/{foreign_event}/participants",
+        json={
+            "email": f"foreign-{uuid.uuid4().hex[:8]}@example.com",
+            "name": "Foreign Event Walk-in",
+            "team_id": local_team_id,
+        },
+    )
+    assert denied_event_register.status_code == 404, denied_event_register.text
+    assert denied_event_register.json()["error"]["code"] == "NOT_FOUND"
+
+    with admin_session() as s:
+        assert s.execute(text("SELECT count(*) FROM app.users")).scalar_one() == users_before
+        assert (
+            s.execute(
+                text(
+                    "SELECT count(*) FROM app.team_members tm "
+                    "JOIN app.teams t ON t.id = tm.team_id WHERE t.event_id = CAST(:e AS uuid)"
+                ),
+                {"e": foreign_event},
+            ).scalar_one()
+            == 0
+        )

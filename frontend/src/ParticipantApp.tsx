@@ -23,6 +23,7 @@ import Leaderboard from './pages/participant/Leaderboard'
 import Account from './pages/participant/Account'
 import Dashboard from './pages/participant/Dashboard'
 import Welcome from './pages/participant/Welcome'
+import SideQuests from './pages/participant/SideQuests'
 
 // REM-002 Wave 4 (spec §4.8): the PUBLIC participant artifact. This entry
 // statically imports ONLY participant surfaces: no admin/reviewer page, no
@@ -127,6 +128,7 @@ export default function ParticipantApp() {
                 <Route path="submissions/:submissionId" element={<SubmissionDetail />} />
                 <Route path="results" element={<Results />} />
                 <Route path="leaderboard" element={<Leaderboard />} />
+                <Route path="sidequests" element={<SideQuests />} />
                 <Route path="account" element={<Account />} />
               </Routes>
             </ConsoleShell>

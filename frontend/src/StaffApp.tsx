@@ -8,9 +8,11 @@ import ReviewItem from './pages/review/ItemDetail'
 import AdminDashboard from './pages/admin/Dashboard'
 import AdminChallengeTools from './pages/admin/ChallengesTabs'
 import { AdminShell } from './admin/AdminShell'
+import { SelectedEventProvider } from './admin/SelectedEvent'
 import AdminOverview from './pages/admin/Overview'
 import AdminParticipants from './pages/admin/Participants'
 import AdminRegistrationImport from './pages/admin/RegistrationImport'
+import WalkInRegistration from './pages/admin/WalkInRegistration'
 import AdminEvaluations from './pages/admin/Evaluations'
 import AdminScoreboard from './pages/admin/Scoreboard'
 import AdminMalpractice from './pages/admin/Malpractice'
@@ -55,6 +57,21 @@ export default function StaffApp() {
           resets have no self-service page: an authorized admin resets another
           admin from the step-up-protected roster operation (AUD-001, PR #67). */}
       <Route path="/admin/login" element={<AdminLogin />} />
+
+      {/* Registration-desk walk-in surface (DEC-6 participant.register): open
+          to every staff role, with server-side role-matrix authorization and a
+          fresh step-up. It is a top-level route so reviewers, who do not use
+          the organizer/admin console, can still register a walk-in. */}
+      <Route
+        path="/walkin"
+        element={
+          <RequireRole roles={['reviewer', 'organizer', 'admin']} loginPath="/admin/login">
+            <SelectedEventProvider>
+              <WalkInRegistration />
+            </SelectedEventProvider>
+          </RequireRole>
+        }
+      />
 
       {/* Organizer / admin console with persistent sidebar */}
       <Route

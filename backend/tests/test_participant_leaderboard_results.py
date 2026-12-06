@@ -521,7 +521,16 @@ def test_results_aggregate_only_the_callers_team_and_stage_without_penalties(cli
     response = participant.get(f"/v1/results/{stage['id']}")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert set(body) == {"released", "total", "by_component", "penalties", "bonuses", "rank", "entries"}
+    assert set(body) == {
+        "released",
+        "total",
+        "by_component",
+        "penalties",
+        "bonuses",
+        "copy_paste_penalty_percent",
+        "rank",
+        "entries",
+    }
     assert body["released"] is True
     assert body["total"] == 115.0
     assert body["penalties"] == 0.0
@@ -638,6 +647,7 @@ def test_results_use_ledger_rows_not_submission_point_metadata(client, email):
         "by_component": {},
         "penalties": 0.0,
         "bonuses": 0.0,
+        "copy_paste_penalty_percent": 0.0,
         "entries": [],
     }
     assert isinstance(body["rank"], int) and body["rank"] >= 1

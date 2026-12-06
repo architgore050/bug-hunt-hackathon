@@ -1140,12 +1140,17 @@ def test_non_organizers_cannot_read_or_mutate_admin_event_operations(client, ema
     # participant param is refused at the signature layer (401
     # AUTH_SESSION_REVOKED) while the reviewer param reaches the role gate
     # (403 AUTH_FORBIDDEN). Either way the routes stay closed and no state
-    # changes (the counts below).
-    expected_status, expected_code = (
-        (401, "AUTH_SESSION_REVOKED") if email == "p1.team1@example.com" else (403, "AUTH_FORBIDDEN")
-    )
+    # changes (the counts below). DEC-6 walk-in registration opens exactly one
+    # read to reviewers: the tenant event list, so the registration desk can
+    # populate its event picker. Every mutation and the other admin reads stay
+    # closed.
+    is_participant = email == "p1.team1@example.com"
     for method, path, body in requests:
         response = denied.request(method, path, json=body)
+        if not is_participant and method == "GET" and path == "/v1/admin/events":
+            assert response.status_code == 200, f"{method} {path}: {response.status_code} {response.text}"
+            continue
+        expected_status, expected_code = (401, "AUTH_SESSION_REVOKED") if is_participant else (403, "AUTH_FORBIDDEN")
         assert response.status_code == expected_status, f"{method} {path}: {response.status_code} {response.text}"
         assert response.json()["error"]["code"] == expected_code
 

@@ -66,6 +66,21 @@ def add_ledger_entry(
     bonuses, penalties and adjustments keep the normal append-only path.
     """
     entry_id = str(uuid7())
+    # Copy/paste opt-in penalty (per level, server-owned): transparently
+    # reduce this level's points WITHOUT rewriting history. Only append-only
+    # kind='award' entries with positive points are scaled; reversal/adjustment/
+    # penalty/bonus entries and negative amounts pass through untouched, so
+    # corrections keep netting to zero and stay append-only. The penalty
+    # percent comes from the single source of truth (app.copy_paste_settings).
+    if kind == "award" and float(points) > 0:
+        from .copy_paste import score_multiplier
+
+        multiplier = score_multiplier(session, stage_id=stage_id, team_id=team_id)
+        if multiplier != 1.0:
+            scaled = float(points) * multiplier
+            points = scaled
+            tag = f"copy_paste_optin_penalty={100.0 - multiplier * 100.0:.2f}%"
+            note = f"{note} {tag}".strip() if note else tag
     if dedupe_award:
         if not submission_id or not award_unit_id:
             raise ValueError("dedupe_award requires submission_id and award_unit_id")

@@ -25,6 +25,11 @@ interface ConfirmModalProps {
   confirmVariant?: 'primary' | 'danger'
   /** While confirming the server action; keeps the dialog open, disables buttons. */
   busy?: boolean
+  /**
+   * Disable only the confirm action (the cancel/safe action stays usable), for
+   * dialogs whose confirm needs data that has not arrived yet.
+   */
+  confirmDisabled?: boolean
 }
 
 export function ConfirmModal({
@@ -38,6 +43,7 @@ export function ConfirmModal({
   cooldownSeconds = 0,
   confirmVariant = 'primary',
   busy = false,
+  confirmDisabled = false,
 }: ConfirmModalProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const cancelRef = useRef<HTMLButtonElement | null>(null)
@@ -141,8 +147,8 @@ export function ConfirmModal({
             type="button"
             className={`btn ${confirmVariant === 'danger' ? 'btn-danger' : 'btn-primary'}`}
             onClick={onConfirm}
-            disabled={busy || cooldownLeft > 0}
-            aria-disabled={cooldownLeft > 0}
+            disabled={busy || cooldownLeft > 0 || confirmDisabled}
+            aria-disabled={cooldownLeft > 0 || confirmDisabled}
             title={cooldownLeft > 0 ? `Available in ${cooldownLeft}s` : undefined}
           >
             {cooldownLeft > 0 ? `${confirmLabel} (${cooldownLeft})` : confirmLabel}

@@ -1,5 +1,6 @@
 Status: created 2026-11-25 for the four-level event flow branch; updated
-2026-11-28 for the challenge expansion
+2026-11-28 for the challenge expansion; updated 2026-12-06 after the
+no-coding-agent / copy-paste opt-in decision
 
 # Known Gaps and Owner Decisions
 
@@ -18,6 +19,16 @@ enforce the blocking ones).
   (`organizer/l3-workspace-brief.md`, embedded in the Level 3 explain text).
   Accepting this layout change is the recorded owner decision; the spec
   sections 2.3/6.1 should be amended accordingly at the next spec revision.
+- **Superseded 2026-12-06 (owner decision):** there is no platform-provided
+  coding agent in any level. The `agent/` workspace materials
+  (`AGENT_RULES.md`, `PROMPT_TEMPLATE.md`, `DRAFT_NOTES.md`) were removed from
+  both participant trees and from the Level 3 brief. Copy/paste is blocked by
+  default in every level; on an attempted copy/paste a modal offers exactly
+  two choices: accept a penalty (runtime-configurable percent, default 25,
+  single source of truth `app.copy_paste_settings`) that enables copy/paste
+  for THIS level only, or decline and keep working blocked. The next level
+  starts blocked again. The spec's agent sections are historical and no
+  longer describe the participant experience.
 
 ## Landed in the challenge expansion (2026-11-28)
 
@@ -30,8 +41,7 @@ enforce the blocking ones).
   now a clean nginx + FastAPI + SQLite source tree with the same frontend and
   clean parity to Option A, seeded from its own `PARTICIPANT_FILES.json`. It has
   no planted defects or flags yet and still blocks READY (item 3 below).
-- The coding-agent rules, prompt template and handoff draft for Level 3 ship
-  inside the workspace (`agent/`), and the side quest pack and HMAC flag
+- The side quest pack and HMAC flag
   manifest are generated; since AUD-041 the pack and the plaintext manifests
   (`organizer/sidequest-pack/`, `organizer/sidequest-plaintext.json`,
   `organizer/flag-1-plaintext.json`) are untracked packaging output and the

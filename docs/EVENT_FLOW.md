@@ -63,6 +63,15 @@ Statuses map to rows in `app.participant_progress` (one row per user and
 level). The pointer row is the single source for "where is this participant
 right now".
 
+Walk-in head start (DEC-6): a team registered at the desk while Level 1 runs
+is credited the average Level 1 points of the other teams (append-only ledger
+adjustment, reason `WALKIN_L1_AVERAGE`, once per team) and its members'
+pointers start at Level 2. Level 1 stays revisitable for them: workspace,
+drafts, uploads, hidden tests and submit accept Level 1 while the pointer is
+ahead, as long as Level 1 is not submitted or auto-submitted. A revisit submit
+records the submission but never moves the pointer backwards. Once Level 1 is
+done the revisit closes. See `docs/WALKIN_REGISTRATION.md`.
+
 ## 3. Gates
 
 `GET /v1/levels/{n}/gate` returns `{allowed, reason, waiting_on[]}`:
@@ -71,7 +80,8 @@ right now".
 - Level N (N >= 2) opens for a participant when: the level window is open
   (stage armed or active and `starts_at` has passed), the participant's team is
   active, and every teammate has submitted or been auto-submitted for level
-  N-1.
+  N-1. A walk-in-credited team is exempt from the Level 1 completion part of
+  the Level 2 gate (it starts at Level 2 by design; Level 1 stays revisitable).
 - The gate is per team, not per event. `waiting_on[]` lists teammate names and
   their per-level status so the UI can explain the wait.
 - The endpoint is authoritative at call time; nothing caches a permission
@@ -161,6 +171,10 @@ whose effective execution close (ends_at + adjustments + grace) has passed:
   write is a no-op).
 - The browser flushing before zero is best-effort only; the scheduler is the
   authority when the participant is offline or the browser is closed.
+- Walk-in Level 1 revisits are included: a member ahead of Level 1 with open
+  Level 1 work is auto-submitted at the Level 1 deadline like anyone else,
+  without moving the pointer backwards. The release barrier counts them until
+  the scanner drains them.
 
 ## 7. Team, points, and results surfaces
 

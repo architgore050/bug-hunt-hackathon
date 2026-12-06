@@ -34,11 +34,11 @@ from sqlalchemy.exc import IntegrityError
 # disposes the import-time engine, so a frozen `from ..db import app_engine`
 # would read a dead pool in /v1/admin/system/health after boot.
 from .. import db as app_db_module
-from .. import security
+from .. import flow, security, walkin
 from ..audit import audit_verify, audit_write
 from ..config import settings
 from ..db import app_session, db_now, health_probe, uuid7
-from ..deps import Principal, require_organizer, step_up_verified
+from ..deps import Principal, require_organizer, require_staff, step_up_verified, walkin_step_up_verified
 from ..errors import ApiError, require_reason
 from ..jobs import enqueue, stage_release_blockers
 from ..paths import normalize_virtual_path
@@ -642,7 +642,7 @@ def list_config_revisions(event_id: str, p: Principal = Depends(require_organize
 
 @router.get("/admin/events")
 def list_events(
-    p: Principal = Depends(require_organizer),
+    p: Principal = Depends(require_staff()),
     status: str | None = None,
     limit: int = Query(default=100, ge=1, le=200),
     cursor: str | None = None,
@@ -1148,7 +1148,12 @@ class TeamIn(BaseModel):
 
 
 @router.post("/admin/events/{event_id}/teams", status_code=201)
-def create_team(event_id: str, body: TeamIn, request: Request, p: Principal = Depends(admin_step_up_verified)):
+def create_team(
+    event_id: str,
+    body: TeamIn,
+    request: Request,
+    p: Principal = Depends(walkin_step_up_verified),
+):
     import secrets
 
     with app_session() as s:
@@ -1189,7 +1194,7 @@ def create_team(event_id: str, body: TeamIn, request: Request, p: Principal = De
 
 
 @router.get("/admin/events/{event_id}/teams")
-def list_teams(event_id: str, p: Principal = Depends(require_organizer)):
+def list_teams(event_id: str, p: Principal = Depends(require_staff())):
 
     with app_session() as s:
         require_event_in_tenant(s, event_id, p.tenant_id)  # REM-001 tenant scope
@@ -1228,7 +1233,7 @@ def register_event_participant(
     event_id: str,
     body: ParticipantCreateIn,
     request: Request,
-    p: Principal = Depends(admin_step_up_verified),
+    p: Principal = Depends(walkin_step_up_verified),
 ):
     """Create a passwordless participant and attach them directly to an event team."""
     user_id = None
@@ -1344,6 +1349,30 @@ def register_event_participant(
                 ),
                 {"id": str(uuid7()), "team": body.team_id, "user": user_id},
             )
+            # Walk-in Level 1 head start (DEC-6): a team joining while Level 1
+            # runs is credited the average Level 1 points of the other teams
+            # (append-only ledger adjustment) and its members start at Level 2
+            # while Level 1 stays revisitable. The target team row is locked
+            # above, so the once-per-team marker is race-free; the credit, the
+            # pointer move and the registration commit or roll back together.
+            walkin_start_level = None
+            level1 = walkin.level1_in_progress(s, event_id, db_now(s))
+            if level1 is not None:
+                if int(team_member_count) == 0:
+                    walkin.ensure_team_credit(
+                        s,
+                        tenant_id=str(event["tenant_id"]),
+                        event_id=event_id,
+                        team_id=body.team_id,
+                        stage_id=str(level1["id"]),
+                        actor_id=p.id,
+                        actor_role=p.role,
+                        request_id=request.state.request_id,
+                    )
+                if walkin.credit_exists(s, event_id, body.team_id):
+                    flow.init_participant_flow(s, event_id, user_id)
+                    if flow.move_walkin_member_to_level2(s, event_id, user_id):
+                        walkin_start_level = 2
             audit_write(
                 s,
                 actor_id=p.id,
@@ -1357,6 +1386,7 @@ def register_event_participant(
                     "email": body.email.lower(),
                     "team_id": body.team_id,
                     "password_setup_required": password_setup_required,
+                    **({"walkin_start_level": walkin_start_level} if walkin_start_level else {}),
                 },
             )
         except IntegrityError:
@@ -3320,6 +3350,74 @@ def set_runtime_flag(name: str, enabled: bool, reason: str, actor_id: str) -> No
             {"n": name, "e": enabled, "r": reason, "a": actor_id},
         )
     feature_flags.invalidate_cache()
+
+
+# --- copy/paste penalty (single source of truth, runtime-configurable) --------
+#
+# Per-level copy/paste opt-in: no platform-provided coding agent; copy/paste
+# blocked by default; accepting the modal enables copy/paste for THIS level
+# only and reduces that level's points by this penalty percent. The value is
+# stored ONCE (app.copy_paste_settings, seeded default 25; backend/app/
+# copy_paste.py reads it at scoring time); NOT hardcoded; changes apply at
+# runtime. Admin + step-up; every change audited; server owns all truth.
+
+
+class CopyPastePenaltyIn(BaseModel):
+    penalty_percent: float = Field(ge=0, le=100)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+@router.get("/admin/copy-paste-penalty")
+def get_copy_paste_penalty(p: Principal = Depends(require_organizer)):
+    """Current copy/paste penalty percent + the source of truth."""
+    from .. import copy_paste
+
+    with app_session() as s:
+        return {
+            "penalty_percent": copy_paste.penalty_percent(s),
+            "default_penalty_percent": copy_paste.DEFAULT_PENALTY_PERCENT,
+            "min_penalty_percent": copy_paste.MIN_PENALTY_PERCENT,
+            "max_penalty_percent": copy_paste.MAX_PENALTY_PERCENT,
+            "source": f"{copy_paste.COPY_PASTE_SETTINGS_TABLE}.penalty_percent",
+        }
+
+
+@router.post("/admin/copy-paste-penalty")
+def set_copy_paste_penalty(body: CopyPastePenaltyIn, request: Request, p: Principal = Depends(admin_step_up_verified)):
+    """Set the runtime copy/paste penalty percent (admin + step-up, audited).
+
+    The write lives HERE (staff process, admin_api); the shared copy_paste
+    module is read-only for every other role. Single source of truth updated
+    in one transaction and read at scoring time, so a change applies to award
+    entries appended after it. Already-appended entries are never rewritten
+    (append-only ledger; each scaled entry's note records the applied percent).
+    """
+    from .. import copy_paste
+
+    value = round(float(body.penalty_percent), 2)
+    with app_session() as s:
+        previous = copy_paste.penalty_percent(s)
+        s.execute(
+            text(
+                f"INSERT INTO {copy_paste.COPY_PASTE_SETTINGS_TABLE} (id, penalty_percent, updated_at, updated_by) "  # nosec B608 - table name is a module constant, values are bound
+                "VALUES (TRUE, :v, now(), CAST(:a AS uuid)) "
+                "ON CONFLICT (id) DO UPDATE SET penalty_percent = EXCLUDED.penalty_percent, "
+                "updated_at = now(), updated_by = EXCLUDED.updated_by"
+            ),
+            {"v": value, "a": p.id},
+        )
+        audit_write(
+            s,
+            actor_id=p.id,
+            actor_role=p.role,
+            action="copy_paste.penalty_changed",
+            entity_type="copy_paste_settings",
+            entity_id="singleton",
+            request_id=request.state.request_id,
+            details={"previous_penalty_percent": previous, "penalty_percent": value, "reason": body.reason},
+            event_scope="global",
+        )
+    return {"ok": True, "penalty_percent": value, "previous_penalty_percent": previous}
 
 
 @router.post("/admin/ops/flags/{name}")

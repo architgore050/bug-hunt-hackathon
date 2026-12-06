@@ -212,8 +212,9 @@ def login(body: LoginIn, request: Request, response: Response):
             # when the email matches more than one account — never pick an
             # arbitrary row (AEB §7: that would be a cross-tenant account
             # takeover). The generic error never reveals which tenants hold the
-            # email; the login page ships an optional organization field
-            # (AEB §5.5) a user can fill to disambiguate on the next attempt.
+            # email; the optional LoginIn.tenant slug stays an API-level
+            # disambiguation contract for non-SPA clients (the SPA sign-in
+            # pages no longer ship an organization field - DECISIONS.md D-9).
             #
             # Review round 3 (M2): ONE statement, LIMIT 2. The previous
             # count-then-fetch pair was two separate snapshots under READ

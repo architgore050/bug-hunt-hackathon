@@ -28,8 +28,8 @@ import { EditorView, keymap } from '@codemirror/view'
 import { clipboardPolicyExtensions } from './clipboard-extensions'
 import { editorStaticExtensions } from './extensions'
 import { languageForPath, loadEditorLanguage } from './language'
-import { recheckClipboardPolicy } from '../../../lib/workspace-sync/clipboard-policy'
 import type { ClipboardPolicy } from '../../../lib/workspace-sync/clipboard-policy'
+import type { ClipboardAttemptHandler } from './clipboard-extensions'
 import './editor.css'
 
 export interface CodeMirrorEditorProps {
@@ -40,6 +40,8 @@ export interface CodeMirrorEditorProps {
   policy: ClipboardPolicy
   /** Mod/Ctrl+S hook (challenge keymap). */
   onSave?: () => void
+  /** Fired on a blocked copy/paste attempt (per-level opt-in modal). */
+  onClipboardAttempt?: ClipboardAttemptHandler
   /** Change subscription; called after doc edits, not on selection moves. */
   onDocChange?: (path: string, doc: string) => void
   /** View ready (created or document swapped); gives imperative access. */
@@ -77,6 +79,7 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps): JSX.Element {
     initialContent,
     policy,
     onSave,
+    onClipboardAttempt,
     onDocChange,
     onDocReady,
     adoptToken,
@@ -95,6 +98,8 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps): JSX.Element {
   // Latest-callback refs so the one-time mount effect never goes stale.
   const callbacks = useRef({ onDocChange, onSave, onDocReady })
   callbacks.current = { onDocChange, onSave, onDocReady }
+  const onAttemptRef = useRef(onClipboardAttempt)
+  onAttemptRef.current = onClipboardAttempt
 
   const initialContentRef = useRef(initialContent)
   initialContentRef.current = initialContent
@@ -117,7 +122,7 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps): JSX.Element {
         ]),
       ),
       compartments.language.of([]),
-      compartments.policy.of(clipboardPolicyExtensions(policy)),
+      compartments.policy.of(clipboardPolicyExtensions(policy, (a) => onAttemptRef.current?.(a))),
       compartments.editable.of(editableExtensions(readOnly)),
       EditorView.updateListener.of((update) => {
         if (!update.docChanged) return
@@ -193,14 +198,23 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps): JSX.Element {
     const view = viewRef.current
     const compartments = compartmentsRef.current
     if (!view || !compartments) return
-    // The canonical re-check (10.1.1): recompute from the server-owned level
-    // the parent resolved; a stale policy can only be kept or tightened,
-    // never widened. readOnly moves with the level for every policy producer,
-    // but it stays in the guard so a future producer cannot skip a needed
-    // reconfigure.
-    const { changed } = recheckClipboardPolicy(prev, policy.level)
-    if (!changed && prev.readOnly === policy.readOnly) return
-    view.dispatch({ effects: compartments.policy.reconfigure(clipboardPolicyExtensions(policy)) })
+    // Reconfigure from the parent-resolved server state; a stale policy can
+    // only be kept or tightened, never widened. (Server truth re-checked
+    // upstream via recheckClipboardPolicy with server state.)
+    const changed =
+      prev.level !== policy.level ||
+      prev.readOnly !== policy.readOnly ||
+      prev.copy !== policy.copy ||
+      prev.cut !== policy.cut ||
+      prev.paste !== policy.paste ||
+      prev.drop !== policy.drop ||
+      prev.suppressContextMenu !== policy.suppressContextMenu ||
+      prev.copyPasteOptedIn !== policy.copyPasteOptedIn ||
+      prev.copyPastePenaltyPercent !== policy.copyPastePenaltyPercent
+    if (!changed) return
+    view.dispatch({
+      effects: compartments.policy.reconfigure(clipboardPolicyExtensions(policy, (a) => onAttemptRef.current?.(a))),
+    })
   }, [policy])
 
   /* ---------- read-only sync phase reconfiguration (conflict / freeze) ---------- */

@@ -114,6 +114,10 @@ R2.4 Enforcement, in three layers:
 
 R2.5 What would have to change to allow AI use: a explicit organizer decision recorded as a numbered decision (no informal Slack-style flip), a version bump of the event rules with the new AI clause published before registration closes, and a platform config freeze confirming which flag states ship on event day. If organizers ever want an "AI-assisted auxiliary track" (unscored, separate prizes), the same three steps apply and the main-task prohibition stays untouched.
 
+### 4.6 Optional participant agent workspace (organizer-gated, does not change R2)
+
+An optional participant coding-agent workspace ships on this branch: a harness under `codespace/` and a local per-student container runner in `scripts/run_agent_containers.py`, documented in `docs/CODESPACE_ORGANIZER_WIRING.md` and `docs/LOCAL_AGENT_HOSTING.md`. It installs TWO agents launched by command, the OpenAI Codex CLI (`codex`) and the pinned open-source Gemini CLI (`gemini`); Aider is not included. Students sign in with their own ChatGPT or Google account, and nothing is issued, stored or seen by the event. This does not flip R2: enabling participant agent use on event day still requires the R2.5 process (explicit decision, rules version bump, config freeze). The docs record the tension between R2, the Level 3 agent rules in the challenge tree (which say the agent has no network access) and the participant handbook wording, all of which must be reconciled in that decision. The workspace needs network access, which tensions with the venue-isolated offline posture; the docs say so and keep the path optional. Whether a free individual allowance exists for either CLI on event day is vendor-controlled and not promised.
+
 ## 5. Provider evaluation gate for future AI scoring
 
 This gate must pass in full before anyone flips `ai_assessment_enabled` to `true` in `backend/app/config.py` (line 48). The flag is the single kill switch; while any item below is open, it stays `False`, exactly as DEC-13 requires.

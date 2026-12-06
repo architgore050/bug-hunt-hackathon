@@ -164,18 +164,20 @@ test('shell renders the arena-shaped top bar with server-derived identity, statu
   }
 })
 
-test('shell sidebar keeps the five standing routes plus the server-derived current level entry', async () => {
+test('shell sidebar keeps the standing routes plus the server-derived current level entry', async () => {
   const { load, stop } = await startHarness({ exposeAuthContext: true })
   try {
     mockFetch(SHELL_ROUTES)
     const html = await renderShell(load)
-    for (const label of ['Dashboard', 'Submissions', 'Results', 'Leaderboard', 'Account']) {
+    for (const label of ['Dashboard', 'Submissions', 'Results', 'Leaderboard', 'Side Quests', 'Account']) {
       assert.ok(html.includes(`>${label}</span>`), `${label} renders as a sidebar item`)
     }
     assert.ok(html.includes('aria-label="Participant console"'), 'the sidebar nav keeps its landmark label')
     assert.ok(html.includes('Current level'), 'the current level entry renders')
     assert.ok(html.includes('/level/2/run'), 'current level entry points at the server resume target (pointer exec)')
     assert.ok(html.includes('aria-label="Collapse sidebar"'), 'the sidebar exposes a collapse control')
+    // Side Quests is visible but disabled before Level 3 (pointer is level 2 here).
+    assert.ok(/aria-disabled="true"[^>]*title="Side Quests unlock in Level 3"/.test(html), 'the side quests nav item is disabled before Level 3')
   } finally {
     unmockFetch()
     clearExposedAuthContext()

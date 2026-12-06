@@ -1,0 +1,36 @@
+{
+  "name": "Fall Back - Marina coding-agent workspace",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": "."
+  },
+  "remoteUser": "node",
+  "containerEnv": {
+    "CODEX_HOME": "/home/node/.codex",
+    "NO_BROWSER": "true",
+    "BROWSER": "/bin/true",
+    "GEMINI_TELEMETRY_ENABLED": "false"
+  },
+  "forwardPorts": [4173, 8081, 1455],
+  "portsAttributes": {
+    "4173": {
+      "label": "Marina (Option A) - http://localhost:4173",
+      "onAutoForward": "notify"
+    },
+    "8081": {
+      "label": "Marina (Option B) - http://localhost:8081",
+      "onAutoForward": "notify"
+    },
+    "1455": {
+      "label": "Codex sign-in callback (localhost)",
+      "onAutoForward": "ignore"
+    }
+  },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "postAttachCommand": "cat .devcontainer/welcome.txt",
+  "customizations": {
+    "vscode": {
+      "extensions": []
+    }
+  }
+}

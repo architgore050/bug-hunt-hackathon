@@ -472,10 +472,10 @@ given to reviewers, not to participants.
 
 ### 6.1 Repair set R
 
-The Level 3 brief says: "Fix the ten tickets in your repair set. You may use
-the provided coding agent and its rules. Verify every change against the
-documented behaviour before you submit. The side quest pack is optional, is
-not part of this repository, and awards capped bonus points."
+The Level 3 brief says: "Fix the following tickets in your editable workspace.
+Verify every change against the documented behaviour before you submit. The
+side quest pack is optional, is not part of this repository, and awards capped
+bonus points. No coding agent is provided or permitted by this platform."
 
 The brief names ten tickets to fix in the editable workspace. They are chosen
 for breadth, not difficulty: `P1-01`, `P1-04`, `P1-06`, `P1-08`, `P1-12`,
@@ -487,27 +487,26 @@ A submission is a zip or computed diff plus a short repair log that maps each
 ticket to the files changed and the reason. The platform already accepts these
 artifact formats for Level 3.
 
-### 6.2 Coding agent rules and the handoff trap
+### 6.2 No coding agent; per-level copy/paste opt-in
 
-Agent use is part of this level only. Level 1 and Level 2 remain no-AI because
-they measure unaided diagnosis. This needs an explicit rules amendment before
-the event; it is an owner decision, listed in section 11.
+**Superseded 2026-12-06 by owner decision.** There is no platform-provided
+coding agent in any level, and the `agent/` workspace materials are removed
+from both participant trees and from the Level 3 brief.
 
-The workspace ships `agent/AGENT_RULES.md`, `agent/PROMPT_TEMPLATE.md`, and
-`agent/DRAFT_NOTES.md`:
+Copy/paste is blocked by default in every level workspace. On an attempted
+copy or paste the participant sees a modal with exactly two choices:
 
-- Rules: repo scope only, no network, no ground truth, no other teams, every
-  command logged, and the agent's output must be verified by a human before it
-  is accepted.
-- Prompt template: a fixed starting prompt that tells the agent to read the
-  ticket, reproduce the failure, make the smallest correct fix, and add no new
-  dependencies.
-- Draft notes: a deterministic "junior engineer handoff" that contains correct
-  suggestions for nine tickets and the decoy patch from `P2-04` as the tenth.
-  Teams that paste the draft into an agent without checking the digest hidden
-  test lose those points. This is the deterministic version of the "coding
-  agent" idea and it is fair to grade because it does not depend on model
-  output.
+- accept the penalty: copy/paste is enabled for THIS level only, and the
+  penalty percent reduces that level's points; or
+- decline: keep working with copy/paste blocked.
+
+The next level starts blocked again. The penalty percent is a single source of
+truth stored in `app.copy_paste_settings` (seeded default 25, organizer-
+configurable at runtime through an audited admin endpoint), read by scoring
+and served to participants; it is never hardcoded in the client. The server
+records the opt-in per (stage, team) and owns the resulting score adjustment;
+the client can only request it. Clipboard controls remain a deterrence policy,
+not a security boundary, and the participant disclosure says so.
 
 ### 6.3 Side quests (offline pack + Marina audit routes)
 
@@ -594,8 +593,8 @@ before the event, using the same anchors.
 3. `GT_FLAGS` gains the five side quest hashes. Plaintext stays in restricted
    storage only.
 4. `LEVEL_EXPLAIN_MD` is updated for all four levels with the new tasks, the
-   Level 1 test case runner, the Level 3 agent rules reference, and the side
-   quest pack reference.
+   Level 1 test case runner, the Level 3 repair brief (no coding agent), and
+   the side quest pack reference.
 5. Stage config: approve max_points for 625 combined main points, keep report
    caps and cooldowns as in section 1.3, configure `side_quest` max points at
    or below the existing 100 point cap, and approve the Level 4 rubric weights.
@@ -661,9 +660,9 @@ hidden tests or by leaking hints is a failure.
 
 ## 11. Open owner decisions
 
-1. Approve using a coding agent in Level 3 only and amend the competition rules
-   accordingly. Decide whether the tool is event-provided or brought by teams,
-   with the offline and repo-scope constraints from section 6.2.
+1. ~~Approve using a coding agent in Level 3 only.~~ **Resolved 2026-12-06:
+   no coding agent is provided or permitted.** Copy/paste is governed by the
+   per-level opt-in in section 6.2.
 2. Assign an owner to the level-scoped ground-truth filter in section 1.4. This
    blocks seeding the expanded catalog.
 3. Approve the stage max_points, rubric weights, and side quest cap.

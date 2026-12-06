@@ -241,6 +241,8 @@ export interface ResultsResponse {
   total?: number | null
   by_component?: Record<string, number>
   penalties?: number
+  /** Server-owned copy/paste opt-in penalty applied to this stage (0 = none). */
+  copy_paste_penalty_percent?: number
   entries?: ResultEntry[]
 }
 

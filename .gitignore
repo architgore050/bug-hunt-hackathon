@@ -17,7 +17,7 @@ organizer/sidequest-pack/
 # Python
 __pycache__/
 *.pyc
-.venv/
+.venv
 venv/
 .pytest_cache/
 .coverage
@@ -57,3 +57,6 @@ tools/
 # Participant demo fixtures are source files, not local artifact data.
 !frontend/src/arena/data/
 !frontend/src/arena/data/*.ts
+
+# Playwright MCP temp artifacts
+.playwright-mcp/
