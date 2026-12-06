@@ -168,6 +168,7 @@ Reproduction: Create a note: 201, but GET /api/notes/mine stays empty and the lo
 Correct fix: Keep the trusted session author through sanitizeNoteInput and the insert.
 Decoy patch: Default author_name to 'unknown' in the serializer.
 Why the decoy is wrong: The row still stores author_id NULL, so 'my notes' stays empty and the hidden test on the author's list fails; only the cosmetic blank name disappears.
+Hint offered to participants: A value trusted at the edge is discarded in the middle, and nobody reattaches it.
 Hidden tests: TC-P2-01
 
 ### P2-02 / BUG-14 - Level 2, 40 points, integration_api_contract
@@ -181,6 +182,7 @@ Reproduction: Filter by subject=networks: the service logs 'subject filter retur
 Correct fix: normalizeSubject returns the lowercase slug; labels are derived at the serializer.
 Decoy patch: Compare with lower(subject) = lower(?) in the query.
 Why the decoy is wrong: The query-level patch makes this one filter limp along but normalizeSubject still returns labels, so created notes store 'Networks' and every other consumer of the slug diverges; the hidden test asserts the helper returns the slug and that creation stays consistent.
+Hint offered to participants: The same word is stored one way and compared another.
 Hidden tests: TC-P2-02
 
 ### P2-03 / BUG-15 - Level 2, 30 points, other
@@ -194,6 +196,7 @@ Reproduction: npm run test:all: 'search by prefix returns seeded rows' fails whi
 Correct fix: Restore the wildcard pattern in domain/search.js, fix the unit test to assert %term%, and widen the npm test script back to the integration suite.
 Decoy patch: Weaken the strict integration test to match the current behaviour.
 Why the decoy is wrong: It silences the only honest check and the hidden test still fails: buildLikePattern must wrap the term in wildcards and the shipped unit test must assert %term% again.
+Hint offered to participants: The test agrees with the app, so both are wrong together.
 Hidden tests: TC-P2-03
 
 ### P2-04 / BUG-16 - Level 2, 50 points, error_handling
@@ -207,6 +210,7 @@ Reproduction: Post a comment: the worker log prints 'outbox row N missing recipi
 Correct fix: Remove the empty catch, pass note.author_id as the recipient, validate before enqueue, and make the column NOT NULL again.
 Decoy patch: Add `if (!row.recipient_id) continue;` in the digest worker.
 Why the decoy is wrong: The worker already skips those rows; the defect is upstream (the swallowed enqueue without a recipient). The hidden test checks the outbox row's recipient and the digest count, both of which still fail.
+Hint offered to participants: An empty catch hides a missing piece of data, and the worker quietly skips it.
 Hidden tests: TC-P2-04
 
 ### P2-05 / BUG-17 - Level 2, 45 points, configuration
@@ -220,6 +224,7 @@ Reproduction: Cold start, edit a note: 'last edited' renders Invalid Date; the u
 Correct fix: Restore updated_at and the touch trigger in db/schema.sql and keep migration 004 as a guarded ALTER TABLE.
 Decoy patch: Make the serializer fall back to created_at.
 Why the decoy is wrong: It hides the symptom but the column is still missing: any code that reads updated_at directly (or a future migration check) keeps failing, and the hidden test requires updated_at strictly after created_at after an edit.
+Hint offered to participants: A fresh database and an old one take different paths through the same schema.
 Hidden tests: TC-P2-05
 
 ### P2-06 / BUG-18 - Level 2, 45 points, concurrency
@@ -233,6 +238,7 @@ Reproduction: Toggle a bookmark twice in the UI: the service logs 'existing rows
 Correct fix: Recreate bookmarks_user_note_uq and restore the ON CONFLICT DO NOTHING insert.
 Decoy patch: Clamp the displayed bookmark count to 1 in the serializer.
 Why the decoy is wrong: The table still holds two rows, removal leaves the twin behind, and the hidden test counts rows in the database, not on the profile.
+Hint offered to participants: Two writes race for one row that nothing protects.
 Hidden tests: TC-P2-06
 
 ### P2-07 / BUG-19 - Level 2, 50 points, authentication_authorization
@@ -246,6 +252,7 @@ Reproduction: GET /api/admin/overview?view=admin with no session returns the ove
 Correct fix: Re-apply requireAdmin to the overview route and drop the query/cookie gate.
 Decoy patch: Remove the notice markup from admin.html.
 Why the decoy is wrong: The API still serves the overview JSON to anonymous callers; hiding markup is a client-side patch and the hidden test still gets notice text from the endpoint.
+Hint offered to participants: The lock exists, but the door no longer uses it.
 Hidden tests: TC-P2-07
 
 ### P2-08 / BUG-20 - Level 2, 40 points, cryptography
@@ -259,6 +266,7 @@ Reproduction: Register two accounts with the same password: the service logs 'sa
 Correct fix: Generate a random per-account salt in hashPassword and verify with crypto.timingSafeEqual.
 Decoy patch: Generate a fresh salt only in the register route, leaving login verification untouched.
 Why the decoy is wrong: Two hash paths now disagree: accounts created through other paths keep the shared salt and the hidden test still finds identical digests for same-password users; verification remains timing-unsafe.
+Hint offered to participants: Two identical secrets should never look identical at rest.
 Hidden tests: TC-P2-08
 
 ### P2-09 / BUG-21 - Level 2, 40 points, data_handling
@@ -272,6 +280,7 @@ Reproduction: Open the profile of a new account: notes_total reports every note 
 Correct fix: Restore WHERE author_id = ? on the notes_total subquery in db/queries/stats.js.
 Decoy patch: Divide the displayed total by the number of users in the serializer.
 Why the decoy is wrong: Averages are not ownership: any user with a different share of notes still sees a wrong number and the hidden test expects exactly the caller's count.
+Hint offered to participants: A number is counted without asking whose it is.
 Hidden tests: TC-P2-09
 
 ### P2-10 / BUG-22 - Level 2, 40 points, error_handling
@@ -285,7 +294,50 @@ Reproduction: POST /api/comments with note_id 'abc' answers 404 instead of 400; 
 Correct fix: Restore the note_id validation for a 400 and send the generic detail for 5xx responses.
 Decoy patch: Return a generic 500 string only, leaving the comments route unvalidated.
 Why the decoy is wrong: The leak stops but callers still get a 500 for bad input instead of the documented 400, and the hidden test asserts the 400 status with no driver text.
+Hint offered to participants: Bad input reaches the database, and the database's words reach the user.
 Hidden tests: TC-P2-10
+
+### P2-11 / BUG-23 - Level 2, 45 points, authentication_authorization
+
+Participant title: Anyone can edit or delete another user's comment
+Primary file: db/queries/comments.js
+
+Root cause: The comment queries dropped the author_id predicate from both the UPDATE and the DELETE, and the edit path replaced its ownership error with a plain existence check. The route still forwards the signed-in user id, so the code reads as if ownership were enforced while any signed-in account can rewrite or remove every comment.
+
+Reproduction: Sign in as a second account and PUT /api/comments/<first account's comment id>: the edit answers 200 and the body changes.
+Correct fix: Keep author_id in the UPDATE and DELETE predicates (or compare the loaded row's author in the service) and restore the ownership 404.
+Decoy patch: Compare the comment's note author with the caller in the route.
+Why the decoy is wrong: The note author is not the comment author: it still lets the note owner edit someone else's comment and blocks a commenter on another user's note; the hidden test acts with two unrelated accounts.
+Hint offered to participants: The row is checked for existence, not for whose it is.
+Hidden tests: TC-P2-11
+
+### P2-12 / BUG-24 - Level 2, 35 points, logic
+
+Participant title: Page 2 skips rows when a custom page size is used
+Primary file: domain/pagination.js
+
+Root cause: clampOffset multiplies the page number by a hardcoded default page size instead of the limit the route just clamped for this request. With ?limit=5 the server still skips 25 rows for page 2, so a custom page size jumps over whole pages and the tail of the feed is unreachable.
+
+Reproduction: GET /api/notes?limit=5&page=2 answers with an empty list while page 1 has rows; the response page.offset reads 25.
+Correct fix: Multiply by the limit argument in clampOffset (domain/pagination.js) instead of the hardcoded 25.
+Decoy patch: Clamp the page number to 1 when a custom limit is present.
+Why the decoy is wrong: It hides the jump by disabling paging; the offset still disagrees with the returned limit and the hidden test reads page 2 of a five-row page.
+Hint offered to participants: The page size you ask for and the page size used to skip disagree.
+Hidden tests: TC-P2-12
+
+### P2-13 / BUG-25 - Level 2, 45 points, authentication_authorization
+
+Participant title: An expired session stays signed in
+Primary file: db/queries/users.js
+
+Root cause: findSession compares the stored expiry in milliseconds against Date.now() divided by 1000, so the comparison is between milliseconds and seconds and can never be true. An expired session row keeps authenticating requests until some later sign-in happens to sweep it.
+
+Reproduction: Set a session's expires_at in the past and call /api/auth/me with its cookie: the request answers 200 and the row is not purged.
+Correct fix: Compare the expiry in milliseconds (drop the / 1000) and keep the purge on the failed lookup.
+Decoy patch: Sweep expired sessions on every request in the middleware.
+Why the decoy is wrong: The sweep deletes rows but findSession still returns the stale row it already loaded in the same request, so the expired cookie authenticates once; the hidden test probes that exact request and expects 401.
+Hint offered to participants: An expiry is stored, but the comeback path compares it in the wrong unit.
+Hidden tests: TC-P2-13
 
 ## Side quest flags (organizer only)
 

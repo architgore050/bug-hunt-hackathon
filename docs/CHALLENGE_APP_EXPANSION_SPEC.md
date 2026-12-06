@@ -111,7 +111,7 @@ Taken from the current implementation, not assumed:
 `_candidates_for_version()`, which returns every bug for the challenge version
 without filtering by level. With a single catalog shared across four levels, a
 Level 1 one-location report can match a Level 2 bug, and a Level 2 report can
-win a Level 1 award. This becomes likely once the catalog grows to 22 units.
+win a Level 1 award. This becomes likely once the catalog grows to 25 units.
 
 Required change, owned by the platform workstream and outside this document's
 implementation:
@@ -337,10 +337,11 @@ twelve files so the per-file report cap and cooldown never bite.
 
 ### 5.1 Participant question
 
-The Level 2 brief says: "Ten defects each span two or three files. Error
+The Level 2 brief says: "Thirteen defects each span two or three files. Error
 messages and logs are your trail. File one report per defect with the
 locations in the order you followed them. Naming only the visible failure is
-not enough." No test cases and no hints are supplied for Level 2.
+not enough." No test cases are supplied for Level 2; concept-level hints ship
+in `hints/L2_HINTS.md` for teams that get stuck.
 
 Each award unit has 2 or 3 seeded locations. The primary anchor is the root
 cause. Because `decide_multi` requires coverage of at least 0.9 of seeded
@@ -456,8 +457,43 @@ accepts a non-numeric note id and triggers a foreign key error. Locations:
 Hidden test: an invalid note id on comment POST returns 400 with no driver
 text, and no 500 body ever contains `sqlite`.
 
-Level 2 main score available: 425 points. Combined main score across Levels 1
-and 2: 625 points, subject to stage max_points approval.
+**P2-11 / BUG-23, comment ownership ignored, authentication_authorization, 45 points.**
+Symptom: a second signed-in account can rewrite or delete any comment by id.
+Breadcrumb chain: `http/routes/comments.js` forwards `req.user.id` into the
+service; `services/comments.js` checks only that the comment exists; the
+`UPDATE`/`DELETE` statements in `db/queries/comments.js` no longer carry the
+`author_id` predicate. Locations: `db/queries/comments.js` primary,
+`services/comments.js`, `http/routes/comments.js`. Decoy patch: compare the
+note author with the caller in the route. Hidden test: two unrelated accounts,
+the non-owner edit and delete answer 404 and the body survives, the owner can
+still edit.
+
+**P2-12 / BUG-24, page offset uses a fixed page size, logic, 35 points.**
+Symptom: `GET /api/notes?limit=5&page=2` returns nothing while page 1 has rows.
+Breadcrumb chain: the response `page` block shows `limit=5` with `offset=25`;
+`services/notes.js` logs the window it receives; `domain/pagination.js`
+`clampOffset` multiplies by a hardcoded 25 instead of the limit the route
+clamped. Locations: `domain/pagination.js` primary, `http/routes/notes.js`,
+`services/notes.js`. Decoy patch: clamp the page number to 1 when a custom
+limit is present. Hidden test: page 1 and page 2 of a five-row page cover ten
+distinct notes with no gap, and `page.offset` is 0 then 5.
+
+**P2-13 / BUG-25, expired session still authenticates, authentication_authorization, 45 points.**
+Symptom: a session row whose `expires_at` is in the past still answers
+`GET /api/auth/me` with 200 and is not purged.
+Breadcrumb chain: `http/middleware/session.js` loads the row through
+`findSession`; `db/queries/users.js` compares the stored millisecond timestamp
+against `Date.now() / 1000` (seconds), so the check can never be true;
+`deleteExpiredSessions` (called on register/login) is the only sweep that
+still works. Locations: `db/queries/users.js` primary,
+`http/middleware/session.js`, the expiry blind-spot comment in
+`test/integration/api/auth.test.js`. Decoy patch: sweep expired sessions on
+every request in the middleware. Hidden test: force one session's expiry into
+the past, probe with its cookie, expect 401 and a purged row, then a fresh
+login still works.
+
+Level 2 main score available: 550 points. Combined main score across Levels 1
+and 2: 750 points, subject to stage max_points approval.
 
 ### 5.3 Reviewer guidance for Level 2
 
@@ -595,7 +631,7 @@ before the event, using the same anchors.
 4. `LEVEL_EXPLAIN_MD` is updated for all four levels with the new tasks, the
    Level 1 test case runner, the Level 3 repair brief (no coding agent), and
    the side quest pack reference.
-5. Stage config: approve max_points for 625 combined main points, keep report
+5. Stage config: approve max_points for 750 combined main points, keep report
    caps and cooldowns as in section 1.3, configure `side_quest` max points at
    or below the existing 100 point cap, and approve the Level 4 rubric weights.
 6. Land the level-scoped candidate filter from section 1.4 before seeding the
@@ -643,7 +679,7 @@ hidden tests or by leaking hints is a failure.
   passing hidden test on repair.
 - Leakage lint: no bug codes, root-cause comments, flag plaintext, or answer
   key phrases in the participant tree.
-- Anchor verification: all 22 bugs resolve to stable patterns and hashes.
+- Anchor verification: all 25 bugs resolve to stable patterns and hashes.
 - Two independent reviewers audit the injected tree against the answer key and
   fix or register every unplanned defect, as required by INT-02.
 

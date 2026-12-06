@@ -190,6 +190,13 @@ One hint per check, phrased at concept level. Hints never name a file or a
 line. Match the hint number to the check number from `npm run tc:l1`.
 """
 
+L2_HINTS_HEADER = """# Level 2 hints
+
+One hint per defect, phrased at concept level. Hints never name a file or a
+line and never name the fix. They are ordered like the defect catalog, not
+like your own findings, so read them as nudges rather than a map.
+"""
+
 
 NPM_BIN = shutil.which("npm") or "npm"
 
@@ -304,6 +311,16 @@ def generate_level1_files(manifest: dict, output: Path = OUTPUT, lang: str = "js
             )
         hints.append(f"{tc['id']}. {tc['tc_hint']}")
     (output / "hints" / "L1_HINTS.md").write_text("\n".join(hints) + "\n", encoding="utf-8")
+
+    # Level 2 has no check sheet; the hints ship as one ordered list so a stuck
+    # team can read a nudge without learning which defect it belongs to.
+    l2_hints = [L2_HINTS_HEADER]
+    for number, entry in enumerate(
+        (item for item in manifest["entries"] if item["level"] == 2 and item.get("hint")),
+        start=1,
+    ):
+        l2_hints.append(f"{number}. {entry['hint']}")
+    (output / "hints" / "L2_HINTS.md").write_text("\n".join(l2_hints) + "\n", encoding="utf-8")
 
     if not write_brief:
         return
@@ -525,6 +542,11 @@ def generate_hidden_tests(manifest: dict, hidden_dir: Path = ORGANIZER / "hidden
                 ),
                 encoding="utf-8",
             )
+    if lang == "js":
+        # The repository root declares "type": "module"; the generated hidden
+        # tests are CommonJS, so the generated directory needs its own package
+        # scope or node --test refuses to load them.
+        (hidden_dir / "package.json").write_text('{\n  "type": "commonjs"\n}\n', encoding="utf-8")
 
 
 def generate_answer_key(manifest: dict, flags: list[dict]) -> None:
@@ -564,6 +586,8 @@ def generate_answer_key(manifest: dict, flags: list[dict]) -> None:
             ]
         if entry.get("tc"):
             lines.append(f"Level 1 check: {entry['tc']['id']} ({entry['tc']['title']})")
+        if entry.get("hint"):
+            lines.append(f"Hint offered to participants: {entry['hint']}")
         lines.append("Hidden tests: " + ", ".join(entry["hidden_tests"]))
     lines += ["", "## Side quest flags (organizer only)", ""]
     for flag in flags:
@@ -1364,11 +1388,19 @@ def run_gates(manifest: dict) -> None:
 
     print("gate: injected test:all fails only at the strict search integration test")
     proc = run([NPM_BIN, "run", "test:all"], cwd=OUTPUT, check=False)
+    # The reporter depends on the terminal: the spec reporter prints "✖ name",
+    # a captured (non-TTY) run prints TAP "not ok N - name". Accept both.
     failing = [
         line.strip()[2:].split(" (")[0].strip()
         for line in proc.stdout.splitlines()
         if line.startswith("\u2716 ") and not line.startswith("\u2716 failing tests")
     ]
+    failing += [
+        line.split(" - ", 1)[1].strip()
+        for line in proc.stdout.splitlines()
+        if line.startswith("not ok ") and " - " in line
+    ]
+    failing = list(dict.fromkeys(failing))
     strict = "search by prefix returns seeded rows"
     unexpected = [name for name in failing if name != strict]
     if proc.returncode == 0 or unexpected or strict not in failing:

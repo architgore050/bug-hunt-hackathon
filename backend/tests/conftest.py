@@ -226,14 +226,13 @@ def seeded_db(_test_db, _gt_engine):
     Seeding uses EXPLICIT URL parameters (app/gt/admin) per the Wave 1 seed
     contract — the pytest environment carries none of them.
     """
-    from seed import main as seed_main
-
     # The full four-level flow is the default under test. The shipped event
     # default runs Levels 1-2 only (levels 3/4 off); tests that pin the
     # two-level shape override the event config themselves
     # (test_level_settings.py). Keeping the other suites on four levels avoids
     # rewriting every Level 3/4 workspace test.
     import seed as seed_module
+    from seed import main as seed_main
 
     seed_module.EVENT_CONFIG.setdefault("levels", {})["enabled"] = {"1": True, "2": True, "3": True, "4": True}
     # The shipped Fall Back event keeps the leaderboard always visible (owner
