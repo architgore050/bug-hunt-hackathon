@@ -163,6 +163,7 @@ jobs:
             tests: >-
               tests/test_security_dependencies.py tests/test_evaluator_handlers.py tests/test_evaluator_level_selection.py
               tests/test_results_release.py tests/test_evaluator_matching.py tests/test_matching.py
+              tests/test_matching_interpretation_matrix.py
               tests/test_rate_limit_eviction.py tests/test_release_barrier_and_late_mutations.py
               tests/test_review_decision_mapping.py
           - group: participant
