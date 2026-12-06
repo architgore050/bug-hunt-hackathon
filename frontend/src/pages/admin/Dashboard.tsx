@@ -43,6 +43,10 @@ import { PAGE_SIZES, pointsInputValid, nextAuditLimit, refreshEventsAfterCreate 
 import { useAdminLive } from '../../admin/useAdminLive'
 import { useSelectedEvent } from '../../admin/SelectedEvent'
 
+/* New-event cap defaults: keep in step with EventIn in
+   backend/app/routers/admin.py, which is the server-side default. */
+const EVENT_CAP_DEFAULTS = { maxP: '1000', maxT: '1000' }
+
 /* event lifecycle transitions as implemented by the backend */
 const EVENT_TRANSITIONS: Record<string, string[]> = {
   draft: ['configured'],
@@ -94,7 +98,7 @@ function EventsSection({
   const [busyId, setBusyId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [showCreate, setShowCreate] = useState(false)
-  const [form, setForm] = useState({ name: '', slug: '', duration: '180', maxP: '50', maxT: '12' })
+  const [form, setForm] = useState({ name: '', slug: '', duration: '180', ...EVENT_CAP_DEFAULTS })
   // Review fix (wave 4, cycle 2): the backend requires a documented reason
   // (REM-005, 3..500) plus step-up for every lifecycle transition; the console
   // previously sent neither, so every transition 422/403ed.
@@ -140,11 +144,11 @@ function EventsSection({
           name: form.name.trim(),
           slug: form.slug.trim(),
           duration_minutes: Number(form.duration) || 180,
-          max_participants: Number(form.maxP) || 50,
-          max_teams: Number(form.maxT) || 12,
+          max_participants: Number(form.maxP) || Number(EVENT_CAP_DEFAULTS.maxP),
+          max_teams: Number(form.maxT) || Number(EVENT_CAP_DEFAULTS.maxT),
         },
       })
-      setForm({ name: '', slug: '', duration: '180', maxP: '50', maxT: '12' })
+      setForm({ name: '', slug: '', duration: '180', ...EVENT_CAP_DEFAULTS })
       setShowCreate(false)
       // Select the event that was just created so the operator does not have
       // to hunt for it in the picker (R4-M2).
