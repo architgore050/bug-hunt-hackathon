@@ -1,4 +1,4 @@
-Status: describes the implementation as of 2026-12-05 (REM-002 Wave 4: three-service process/credential model, section 6; live-event seeding points at the generated injected challenge trees, §1 step 3 and §3 T-30; PR #71 review follow-ups: per-service OS identities, hardened units and nftables staff-API isolation in §6.2, and the secrets split JWT_SECRET / JWT_SECRET_STAFF / VERIFICATION_SECRET in §6.0)
+Status: describes the implementation as of 2026-12-05 (REM-002 Wave 4: three-service process/credential model, section 6; live-event seeding points at the generated injected challenge trees, §1 step 3 and §3 T-30; PR #71 review follow-ups: per-service OS identities, hardened units and nftables staff-API isolation in §6.2, and the secrets split JWT_SECRET / JWT_SECRET_STAFF / VERIFICATION_SECRET in §6.0). 2026-12-06 note: the current Fall Back event runs on a single laptop with Docker Compose plus Cloudflare quick tunnels, documented in `docs/EVENT_DEPLOYMENT_LAPTOP_TUNNEL.md`, not on the OCI VM described in section 2.
 
 # Deployment Runbook
 
@@ -7,6 +7,16 @@ Two profiles exist.
 - D0 (local development) is fully scripted in this repository and is what all tests run against.
 - D1 (free VM, public event) is specified in the master D1 guide. Deployment artifacts now exist in this repo: `Dockerfile`, `docker-compose.yml`, and systemd units under `deploy/systemd/` (added 2026-12-02). The containers have NOT been built or run in this environment; the compose file is validated with `docker compose config` only (runtime unverified).
 - The D1 section below is the procedure to follow, with every not-yet-existing artifact marked as such.
+
+Current event deployment (2026-12-06): the Fall Back event runs on one laptop
+with Docker Compose project `bughunt-event`: participant API `18100`,
+participant SPA `15173`, staff SPA `15174`, Postgres and staff-api internal
+only, six evaluator worker replicas at 512 MiB each, Cloudflare quick tunnels
+for the backend, and the Cloudflare Pages frontend `fallback-sdc`. The
+development stack on `8100`/`8101`/`5173`/`5174`/`5434` coexists. See
+`docs/EVENT_DEPLOYMENT_LAPTOP_TUNNEL.md` for the topology, session policy,
+staff-api JWT shim and tunnel commands. The OCI VM procedure in section 2 is
+the permanent-hosting path, not the current event host.
 
 ## 1. D0: local development, step by step
 
