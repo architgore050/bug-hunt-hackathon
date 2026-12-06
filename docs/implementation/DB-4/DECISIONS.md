@@ -316,3 +316,18 @@ because it changes shipped Wave-3 surface rather than only code comments:
   fill. When a second tenant becomes real, re-introduce a disambiguation surface
   (field or selector) on the sign-in pages; the backend contract for it is already in
   place, and the deployment runbook's single-tenant note points here.
+- **Review follow-up (2026-12-05, follow-up pass over this PR).** A
+  three-reviewer pass over the merged PR found one implementation defect in
+  the Field leg above: a `Field` with several children (the Challenges upload
+  form's `input` + `datalist` pair) hands the scaffold an ARRAY, which
+  `describeControl`'s `isValidElement` guard silently returned unchanged — the
+  control got no aria-describedby while its orphan hint id still rendered.
+  Fixed: array children are now mapped (and merged describedby tokens are
+  deduped), pinned by a two-child regression test in
+  `frontend/tests/render/field_hint_linkage.test.mjs`. The same follow-up
+  synced this decision's remnants: the `auth.py` count-probe comment still
+  describing the removed field, the staff sign-in page's signed-in note
+  comment, the API_REFERENCE login Body column now showing the optional
+  API-level `tenant` key, and the dangling
+  `aria-describedby="roster-filter-note"` on the roster email filter
+  (pre-existing; the referenced id never rendered anywhere).
