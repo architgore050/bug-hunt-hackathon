@@ -548,9 +548,7 @@ def test_config_execution_enabled_tracks_the_runtime_flag(client, monkeypatch, s
 
         # Overlay flipped off again with the ceiling open: fails closed.
         with app_session() as s:
-            s.execute(
-                text("UPDATE app.feature_flags SET enabled = false WHERE name = 'flag_execution_enabled'")
-            )
+            s.execute(text("UPDATE app.feature_flags SET enabled = false WHERE name = 'flag_execution_enabled'"))
         feature_flags.invalidate_cache()
         assert pc.get("/v1/config").json()["execution_enabled"] is False
     finally:
