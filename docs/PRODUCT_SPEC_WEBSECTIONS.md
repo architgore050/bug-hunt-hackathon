@@ -380,7 +380,9 @@ report form (EX-R).
   unplanned_valid, needs_second_review), the five rubric sliders
   (functionality, root_cause, code_quality, testing, evidence, 0 to 1 step
   0.05), and notes (up to 2000 characters, visible to organizers in the audit
-  trail). Submitting calls `POST /v1/review/items/{id}/decision`; success shows
+  trail). Choosing unplanned_valid additionally offers a severity band select
+  (low, medium, high, critical) that sets the synthetic award's base points;
+  the participant's claimed severity is never used for points. Submitting calls `POST /v1/review/items/{id}/decision`; success shows
   the "Decision recorded" banner and notes that the ledger application runs in
   the background evaluator job. Claiming from the detail page is possible when
   the reviewer arrived by direct link.
