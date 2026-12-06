@@ -95,6 +95,25 @@ Dispatch several small subagents at once only when the probes are independent, f
 
 Then a single acting subagent gets their reports and changes something.
 
+## Break-glass DB change
+
+```
+Role: database operator with owner access (god mode authorized by the organizer).
+Facts:
+- Helper: .opencode/skills/event-helper/scripts/event-db.sh
+- Env: logs/env.event.local (never print values)
+- Target: [event stack | dev cluster]
+Task:
+1. Snapshot: scripts/event-db.sh --snapshot /tmp/pre-<task>.dump
+2. Inspect before: [read query].
+3. Change: [exact SQL, or the flow-service Python one-off].
+4. Verify after: [read query] and a participant login reading /v1/levels.
+5. Give me the rollback command.
+Guardrails: touch only the target rows; do not rewrite app.score_ledger_entries or audit.entries unless I say so;
+if the change would affect more rows than expected, stop and report.
+[common footer]
+```
+
 ## State update
 
 ```
