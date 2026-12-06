@@ -22,6 +22,7 @@ honestly.
 | `frontend/` | React 19 + Vite + TypeScript + Tailwind 4 ("Case File" design system); TWO SPA artifacts on the split stack — the participant console and the staff/admin console (`npm run dev` on :5173 / `npm run dev:staff` on :5174; `npm run build` emits `dist/participant` and `dist/staff`) |
 | `challenge-app/` | "Marina", the Node/Express challenge app (clean source; `scripts/build_marina_challenge.py` generates an injected variant in `challenge-app-injected/` with 22 planted award units + FLAG-1 + 8 side quests) |
 | `challenge-app/.devcontainer/` | Optional GitHub Codespace (Node 22 + Aider) for participants who bring their own API key; see `docs/CODESPACE_AIDER_GUIDE.md` |
+| `deploy/local-agents/` | Per-student Aider containers for the organizer laptop: isolated home/workspace volumes, non-root SSH, memory caps; see `docs/LOCAL_AGENT_CONTAINERS.md` |
 | `challenge-app-option-b/` | "Marina", the clean nginx + FastAPI + SQLite source with the same frontend; its `PARTICIPANT_FILES.json` drives seeding and no defects or flags are planted yet |
 | `docs/` | The full documentation set (27+ documents, see below) |
 | `scripts/` | Dev bootstrap, migrations, seed reset, E2E journey, load test |

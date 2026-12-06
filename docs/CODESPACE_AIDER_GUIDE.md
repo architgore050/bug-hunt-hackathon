@@ -4,6 +4,11 @@ Status: describes the implementation as of 2026-12-06. English only; unverified
 claims are marked "unverified". This feature is optional and is not wired into
 the scored flow by default.
 
+The deployment model for the event is now local per-student containers on the
+organizer's laptop, not cloud Codespaces; see
+`docs/LOCAL_AGENT_CONTAINERS.md`. The Codespace remains an optional practice
+path for a student with their own GitHub account.
+
 ## What this is
 
 An optional GitHub Codespace for the Marina challenge repository. It opens with
