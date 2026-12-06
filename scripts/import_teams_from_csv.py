@@ -122,14 +122,26 @@ def _admin_session():
 
 def _pick_event(s, event_id: str | None) -> dict:
     if event_id:
-        row = s.execute(
-            text("SELECT id, tenant_id, name, status, max_participants, max_teams FROM app.events WHERE id = CAST(:e AS uuid)"),
-            {"e": event_id},
-        ).mappings().first()
+        row = (
+            s.execute(
+                text(
+                    "SELECT id, tenant_id, name, status, max_participants, max_teams FROM app.events WHERE id = CAST(:e AS uuid)"
+                ),
+                {"e": event_id},
+            )
+            .mappings()
+            .first()
+        )
     else:
-        row = s.execute(
-            text("SELECT id, tenant_id, name, status, max_participants, max_teams FROM app.events ORDER BY created_at DESC LIMIT 1")
-        ).mappings().first()
+        row = (
+            s.execute(
+                text(
+                    "SELECT id, tenant_id, name, status, max_participants, max_teams FROM app.events ORDER BY created_at DESC LIMIT 1"
+                )
+            )
+            .mappings()
+            .first()
+        )
     if row is None:
         raise SystemExit("no target event found (run the seed first, or pass --event-id)")
     return dict(row)
@@ -142,9 +154,13 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Import teams/participants from a CSV into the local bughunt DB.")
     ap.add_argument("--csv", required=True, help="Path to the attendance CSV")
     ap.add_argument("--event-id", help="Target event UUID (default: latest event)")
-    ap.add_argument("--password", default=None, help="Password for created accounts (default: dev password on loopback only)")
+    ap.add_argument(
+        "--password", default=None, help="Password for created accounts (default: dev password on loopback only)"
+    )
     ap.add_argument("--dry-run", action="store_true", help="Parse and report without writing")
-    ap.add_argument("--allow-nonlocal", action="store_true", help="Acknowledge a non-loopback DB target; requires --password")
+    ap.add_argument(
+        "--allow-nonlocal", action="store_true", help="Acknowledge a non-loopback DB target; requires --password"
+    )
     args = ap.parse_args()
 
     from sqlalchemy.engine import make_url
@@ -164,7 +180,9 @@ def main() -> None:
             "Pass --allow-nonlocal together with an explicit --password to override."
         )
     if args.allow_nonlocal and args.password is None:
-        sys.exit("refusing: --allow-nonlocal requires an explicit --password (the public dev default is refused off-box)")
+        sys.exit(
+            "refusing: --allow-nonlocal requires an explicit --password (the public dev default is refused off-box)"
+        )
     if args.password is None:
         args.password = DEV_PASSWORD
 
@@ -195,7 +213,9 @@ def main() -> None:
         email = _email_for(m.registration_no, m.name, idx)
         owner = seen_emails.get(email)
         if owner is not None:
-            raise SystemExit(f"duplicate generated email {email!r} for {owner!r} and {m.name!r}; fix the CSV or registration numbers")
+            raise SystemExit(
+                f"duplicate generated email {email!r} for {owner!r} and {m.name!r}; fix the CSV or registration numbers"
+            )
         seen_emails[email] = m.name
         planned.append((m, email))
 
@@ -203,7 +223,7 @@ def main() -> None:
     print(f"Teams: {len(team_order)}  Participants: {len(planned)}")
     for tname in team_order:
         parts = []
-        for m, email in planned:
+        for _m, email in planned:
             if m.team_name != tname:
                 continue
             tag = "LEAD " if m.is_lead else ""
@@ -215,8 +235,8 @@ def main() -> None:
         print("dry-run: no changes written")
         return
 
-    from app import security  # noqa: E402
-    from app.flow import init_participant_flow  # noqa: E402
+    from app import security
+    from app.flow import init_participant_flow
 
     password_hash = security.hash_password(args.password)
 
@@ -234,31 +254,42 @@ def main() -> None:
         print(f"Target event: {event['name']} ({event_id}, status={event['status']})")
 
         # Capacity check up front (best-effort; per-row checks also apply).
-        existing_team_count = int(s.execute(
-            text("SELECT count(*) FROM app.teams WHERE event_id = CAST(:e AS uuid)"),
-            {"e": event_id},
-        ).scalar_one())
-        new_team_names = [t for t in team_order if s.execute(
-            text("SELECT 1 FROM app.teams WHERE event_id = CAST(:e AS uuid) AND lower(name) = lower(:n)"),
-            {"e": event_id, "n": t},
-        ).first() is None]
+        existing_team_count = int(
+            s.execute(
+                text("SELECT count(*) FROM app.teams WHERE event_id = CAST(:e AS uuid)"),
+                {"e": event_id},
+            ).scalar_one()
+        )
+        new_team_names = [
+            t
+            for t in team_order
+            if s.execute(
+                text("SELECT 1 FROM app.teams WHERE event_id = CAST(:e AS uuid) AND lower(name) = lower(:n)"),
+                {"e": event_id, "n": t},
+            ).first()
+            is None
+        ]
         if existing_team_count + len(new_team_names) > int(event["max_teams"]):
             raise SystemExit(
                 f"team cap would be exceeded: existing={existing_team_count} new={len(new_team_names)} max_teams={event['max_teams']}"
             )
 
-        existing_member_count = int(s.execute(
-            text(
-                "SELECT count(DISTINCT tm.user_id) FROM app.team_members tm "
-                "JOIN app.teams t ON t.id = tm.team_id WHERE t.event_id = CAST(:e AS uuid)"
-            ),
-            {"e": event_id},
-        ).scalar_one())
+        existing_member_count = int(
+            s.execute(
+                text(
+                    "SELECT count(DISTINCT tm.user_id) FROM app.team_members tm "
+                    "JOIN app.teams t ON t.id = tm.team_id WHERE t.event_id = CAST(:e AS uuid)"
+                ),
+                {"e": event_id},
+            ).scalar_one()
+        )
         # Count how many emails are not already a member of this event.
         incoming_new = 0
-        for m, email in planned:
+        for _m, email in planned:
             existing_user = s.execute(
-                text("SELECT id FROM app.users WHERE lower(email) = lower(:e) AND tenant_id = CAST(:t AS uuid) LIMIT 1"),
+                text(
+                    "SELECT id FROM app.users WHERE lower(email) = lower(:e) AND tenant_id = CAST(:t AS uuid) LIMIT 1"
+                ),
                 {"e": email, "t": tenant_id},
             ).first()
             if existing_user is None:
@@ -303,14 +334,18 @@ def main() -> None:
                 created_teams += 1
                 print(f"team created: {tname} ({team_id}, join_code={join_code})")
 
-        for m, email in planned:
+        for _m, email in planned:
             team_id = team_ids[m.team_name]
-            user_row = s.execute(
-                text(
-                    "SELECT id, role FROM app.users WHERE lower(email) = lower(:e) AND tenant_id = CAST(:t AS uuid) LIMIT 1"
-                ),
-                {"e": email, "t": tenant_id},
-            ).mappings().first()
+            user_row = (
+                s.execute(
+                    text(
+                        "SELECT id, role FROM app.users WHERE lower(email) = lower(:e) AND tenant_id = CAST(:t AS uuid) LIMIT 1"
+                    ),
+                    {"e": email, "t": tenant_id},
+                )
+                .mappings()
+                .first()
+            )
 
             if user_row is None:
                 user_id = str(uuid7())
@@ -333,7 +368,9 @@ def main() -> None:
             else:
                 user_id = str(user_row["id"])
                 if user_row["role"] != "participant":
-                    raise SystemExit(f"user {email} exists but role is {user_row['role']}; refusing to attach as participant")
+                    raise SystemExit(
+                        f"user {email} exists but role is {user_row['role']}; refusing to attach as participant"
+                    )
                 # Keep existing account; refresh name/reg if they were missing.
                 s.execute(
                     text(
@@ -346,14 +383,18 @@ def main() -> None:
                 print(f"  user exists:  {m.name} <{email.lower()}> ({user_id})")
 
             # Membership in this event/team.
-            existing_membership = s.execute(
-                text(
-                    "SELECT tm.id, tm.team_id, t.name AS team_name FROM app.team_members tm "
-                    "JOIN app.teams t ON t.id = tm.team_id "
-                    "WHERE tm.user_id = CAST(:u AS uuid) AND t.event_id = CAST(:e AS uuid) LIMIT 1"
-                ),
-                {"u": user_id, "e": event_id},
-            ).mappings().first()
+            existing_membership = (
+                s.execute(
+                    text(
+                        "SELECT tm.id, tm.team_id, t.name AS team_name FROM app.team_members tm "
+                        "JOIN app.teams t ON t.id = tm.team_id "
+                        "WHERE tm.user_id = CAST(:u AS uuid) AND t.event_id = CAST(:e AS uuid) LIMIT 1"
+                    ),
+                    {"u": user_id, "e": event_id},
+                )
+                .mappings()
+                .first()
+            )
             if existing_membership is None:
                 s.execute(
                     text(
