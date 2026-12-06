@@ -331,3 +331,15 @@ because it changes shipped Wave-3 surface rather than only code comments:
   API-level `tenant` key, and the dangling
   `aria-describedby="roster-filter-note"` on the roster email filter
   (pre-existing; the referenced id never rendered anywhere).
+- **Review follow-up (2026-12-06, second pass over the follow-up branch).**
+  The first follow-up's key synthesis was conditional on a description
+  existing: the control's key appeared with the error and vanished with it,
+  so React remounted the control across the invalid-to-valid transition
+  (FlagPanel's Category select loses focus the moment its error clears).
+  Fixed: the matched control is now cloned with the same stable key whether
+  or not a description is attached, with the merged describedby applied only
+  when there is one; the control's own tokens pass through untouched
+  otherwise. Pinned by identity regression tests for both the select-wrap and
+  the keyless sibling-pair shapes; the two-child test now asserts against
+  the datalist's own opening tag and exercises the production keyless
+  children.

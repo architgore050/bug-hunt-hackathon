@@ -195,6 +195,17 @@ current tree before starting.
   API-level `tenant` key), and the pre-existing dangling
   `aria-describedby="roster-filter-note"` on the roster email filter
   (removed; the referenced id never rendered).
+  **2026-12-06 review follow-up (second pass over this PR):** the review of
+  the follow-up branch itself found the synthesized control key was
+  conditional on a description existing, so the control remounted (and lost
+  focus) the moment a validation error cleared - FlagPanel's Category select
+  across the invalid-to-valid transition. Fixed: `describeControl` now clones
+  the matched control with the SAME stable key in both states and only
+  attaches the merged describedby when there is one, pinned by two identity
+  regression tests (select-wrap and keyless sibling-pair shapes) plus a
+  hardened datalist assertion (the opening tag itself is checked for
+  aria-describedby; the pair's children are keyless, matching the production
+  call site).
   **Landed 2026-12-02, the migration-0003 slice only:**
   `0025_event_scoped_flow_uniqueness.sql` (constraint/concurrency tests in
   `tests/test_flow_uniqueness_event_scope.py`); the other DB-4 sub-items above
