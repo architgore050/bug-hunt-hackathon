@@ -188,7 +188,7 @@ def test_computed_diff_submission_from_draft(client):
 
 
 def test_l3_workspace_brief_is_gate_delivered_only(client):
-    """The Level 3 brief (repair set, agent rules, handoff draft) rides the
+    """The Level 3 brief (repair set; no coding agent) rides the
     gate-checked workspace entry and never the ungated explain read."""
     pc = _team_at_level3(client)
     ws = enter_workspace(pc, 3)

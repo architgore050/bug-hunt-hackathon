@@ -138,6 +138,13 @@ APP_API_NARROWED_TABLE_PRIVILEGES = {
     # scripts/migrate.sh (pgadmin) is the sole writer; the runtime only probes
     # the table in readyz (http_stack.py).
     "schema_migrations": {"SELECT"},
+    # 0037: the participant reads the runtime penalty (scoring and the opt-in
+    # modal need it) but never writes the single source of truth; the admin
+    # plane holds the write.
+    "copy_paste_settings": {"SELECT"},
+    # 0037: the participant appends one per-level opt-in and reads its own
+    # state; it never updates or deletes the record (per-level truth).
+    "copy_paste_optins": {"SELECT", "INSERT"},
 }
 
 

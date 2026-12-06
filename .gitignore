@@ -17,7 +17,7 @@ organizer/sidequest-pack/
 # Python
 __pycache__/
 *.pyc
-.venv/
+.venv
 venv/
 .pytest_cache/
 .coverage
