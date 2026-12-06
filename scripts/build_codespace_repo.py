@@ -37,10 +37,20 @@ OPTION_TREES = {
 }
 
 # Files under codespace/ that become the .devcontainer/ harness plus the guide.
-# The devcontainer.json, Dockerfile, post-create.sh and welcome.txt are copied
-# into .devcontainer/; the participant guide is copied to the repo root.
-DEVCONTAINER_FILES = ["devcontainer.json", "Dockerfile", "post-create.sh", "welcome.txt"]
+# The devcontainer.json, Dockerfile, post-create.sh, welcome.txt and the agent
+# session scripts are copied into .devcontainer/ (the Dockerfile builds from
+# that context); the participant guide and the app launcher are copied to the
+# repository root.
+DEVCONTAINER_FILES = [
+    "devcontainer.json",
+    "Dockerfile",
+    "post-create.sh",
+    "welcome.txt",
+    "agent-entrypoint.sh",
+    "agent-run.sh",
+]
 GUIDE_FILE = "PARTICIPANT_GUIDE.md"
+START_APP_FILE = "start-app.sh"
 GITIGNORE_FILE = ".gitignore"
 
 # Written into a fresh output directory; its presence marks a previously
@@ -97,10 +107,17 @@ def copy_harness(out: Path) -> None:
         shutil.copy2(src, devcontainer / name)
     # The post-create script must be executable.
     (devcontainer / "post-create.sh").chmod(0o755)
+    for name in ("agent-entrypoint.sh", "agent-run.sh"):
+        (devcontainer / name).chmod(0o755)
     guide_src = CODESPACE / GUIDE_FILE
     if not guide_src.exists():
         fail(f"codespace guide missing: {GUIDE_FILE}")
     shutil.copy2(guide_src, out / "CODESPACE.md")
+    start_app_src = CODESPACE / START_APP_FILE
+    if not start_app_src.exists():
+        fail(f"codespace app launcher missing: {START_APP_FILE}")
+    shutil.copy2(start_app_src, out / START_APP_FILE)
+    (out / START_APP_FILE).chmod(0o755)
     # Ignore dependency, runtime, agent-log and credential artifacts so nothing
     # secret or noisy is committed; credentials live under $CODEX_HOME anyway.
     # Never silently replace a file that came from the participant tree.
@@ -169,7 +186,7 @@ def main() -> None:
     print(f"codespace repo ready: {out}")
     print(f"  option: {args.option} ({tree.name})")
     print(f"  participant files: {len(files)}")
-    print("  harness: .devcontainer/ + CODESPACE.md")
+    print(f"  harness: .devcontainer/ + CODESPACE.md + {START_APP_FILE}")
     print("  leakage lint: passed (no organizer material)")
     print("next: git init && git add -A && git commit && git push, then open in Codespaces")
 

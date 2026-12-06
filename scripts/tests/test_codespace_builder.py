@@ -49,7 +49,13 @@ class CodespaceBuilderTest(unittest.TestCase):
         self.assertTrue(post_create.is_file())
         self.assertTrue(post_create.stat().st_mode & 0o111, "post-create.sh must be executable")
         self.assertTrue((devcontainer / "welcome.txt").is_file())
+        for script in ("agent-entrypoint.sh", "agent-run.sh"):
+            self.assertTrue((devcontainer / script).is_file())
+            self.assertTrue((devcontainer / script).stat().st_mode & 0o111, f"{script} must be executable")
         self.assertTrue((out / "CODESPACE.md").is_file())
+        start_app = out / "start-app.sh"
+        self.assertTrue(start_app.is_file())
+        self.assertTrue(start_app.stat().st_mode & 0o111, "start-app.sh must be executable")
         self.assertTrue((out / ".gitignore").is_file())
         self.assertTrue((out / ".codespace-build-marker").is_file())
         self.assertFalse((out / "agent").exists(), "the agent/ brief must never ship")
