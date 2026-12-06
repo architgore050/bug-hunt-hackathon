@@ -28,6 +28,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .. import level_settings
 from ..config import settings
 from ..db import db_now, uuid7
 from ..errors import ApiError
@@ -178,6 +179,16 @@ def admit_session(
         or int(ws["level_no"]) != level_no
     ):
         raise ApiError("NOT_FOUND")  # non-enumerating
+    event_cfg = (
+        session.execute(
+            text("SELECT config FROM app.events WHERE id = CAST(:e AS uuid)"), {"e": event_id}
+        ).scalar_one_or_none()
+        or {}
+    )
+    if not level_settings.execution_allowed(event_cfg, level_no):
+        # Per-event practice policy: Level 1 never has a runner; Level 2+ only
+        # when the event config enables it at or below this level.
+        raise ApiError("EXECUTION_DISABLED", message="The command runner is not enabled for this level.")
     if int(ws["auth_version"]) != int(auth_version):
         raise ApiError("WORKSPACE_LEASE_EXPIRED", message="The workspace authorization changed; reopen the level.")
     state = "active"
@@ -359,6 +370,14 @@ def queue_practice_command(
     level_no = int(session_row["level_no"])
     if int(lease_claims["lvl"]) != level_no:
         raise ApiError("AUTH_FORBIDDEN")
+    event_cfg = (
+        session.execute(
+            text("SELECT config FROM app.events WHERE id = CAST(:e AS uuid)"), {"e": event_id}
+        ).scalar_one_or_none()
+        or {}
+    )
+    if not level_settings.execution_allowed(event_cfg, level_no):
+        raise ApiError("EXECUTION_DISABLED", message="The command runner is not enabled for this level.")
     # Finding 11: session-lease expiry is verified against the PostgreSQL
     # clock inside this request transaction (consistent with workspace lease
     # discipline, §10.2/§6.2)  -  the JWT decode remains a host-clock pre-filter.

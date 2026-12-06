@@ -168,6 +168,21 @@ export function useStateQuery() {
 
 /* ---------- Continue / Resume derivation (pure) ---------- */
 
+/**
+ * Per-event level enablement from a server payload. An absent map returns true
+ * (unknown is not a reason to hide a surface; the server map always arrives on
+ * /v1/state and /v1/config), and the browser never enables a level on its own.
+ */
+export function levelEnabled(levelsEnabled: Record<string, boolean> | undefined | null, levelNo: number): boolean {
+  if (!levelsEnabled) return true
+  return levelsEnabled[String(levelNo)] === true
+}
+
+/** The enabled level numbers, ascending. */
+export function enabledLevelNumbers(levelsEnabled: Record<string, boolean> | undefined | null): number[] {
+  return [1, 2, 3, 4].filter((n) => levelEnabled(levelsEnabled, n))
+}
+
 export interface ResumeTarget {
   kind: 'pre_event' | 'explain' | 'exec' | 'completed' | 'unknown'
   /** Human label for the single primary dashboard action. */
@@ -198,9 +213,9 @@ export function deriveResume(progress: ProgressResponse | null | undefined, leve
       kind: 'completed',
       label: 'Event complete',
       target: null,
-      level_no: 4,
+      level_no: pointer.level_no,
       node: null,
-      note: 'All four levels are submitted. Results appear here as evaluations finish.',
+      note: 'All levels are submitted. Results appear here as evaluations finish.',
     }
   }
 

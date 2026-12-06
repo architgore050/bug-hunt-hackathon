@@ -1,21 +1,26 @@
-# Local multi-student agent hosting
+# Local multi-student app hosting
 
 - Project: Bug Hunt CTF platform (Fall Back event, Software Development Club, VIT Bhopal University)
-- Status: CURRENT deployment model for the optional Level 3 coding-agent path: 35 student containers on one organizer laptop. The cloud Codespace in [`CODESPACE_ORGANIZER_WIRING.md`](CODESPACE_ORGANIZER_WIRING.md) remains an alternative.
+- Status: CURRENT deployment model for per-student app hosting: 35 student containers on one organizer laptop. Each container serves the Marina app on unique host ports; the coding-agent IDE is OFF by default and only starts with `--agents`. The cloud Codespace in [`CODESPACE_ORGANIZER_WIRING.md`](CODESPACE_ORGANIZER_WIRING.md) remains an alternative.
 - Audience: organizers and the build team
 
-This document covers running the optional coding-agent workspace as many
-isolated containers on one organizer host instead of cloud Codespaces. The
-workspace ships TWO coding agents, both launched by command: the OpenAI Codex
-CLI (`codex`) and the open-source Gemini CLI (`gemini`). Aider is not part of
-this workspace. The runner is
-[`scripts/run_agent_containers.py`](../scripts/run_agent_containers.py); the
-image is built from [`codespace/Dockerfile`](../codespace/Dockerfile).
+This document covers running the per-student workspace as many isolated
+containers on one organizer host instead of cloud Codespaces. The primary
+purpose is app hosting: every student gets their own Marina app (Option A or B)
+on their own host port. The workspace can additionally ship two coding agents,
+launched by command when enabled: the OpenAI Codex CLI (`codex`) and the
+open-source Gemini CLI (`gemini`). Aider is not part of this workspace. The
+runner is [`scripts/run_agent_containers.py`](../scripts/run_agent_containers.py);
+the image is built from [`codespace/Dockerfile`](../codespace/Dockerfile).
 
 ```bash
 docker build -t fallback-agent:latest codespace/
+# App hosting (the default): no agent session is created.
 python3 scripts/run_agent_containers.py start --students 35 \
     --image fallback-agent:latest --repo /tmp/marina-codespace-a --bootstrap
+# Optional coding-agent IDE on top (off by default).
+python3 scripts/run_agent_containers.py start --students 35 \
+    --image fallback-agent:latest --repo /tmp/marina-codespace-a --bootstrap --agents
 python3 scripts/run_agent_containers.py status --students 35
 python3 scripts/run_agent_containers.py stop --students 35          # volumes kept
 python3 scripts/run_agent_containers.py stop --students 35 --purge  # credentials + chats deleted
@@ -24,6 +29,10 @@ python3 scripts/run_agent_containers.py stop --students 35 --purge  # credential
 `--bootstrap` runs `.devcontainer/post-create.sh` in each container (dependency
 install). Without it the organizer runs it later, or installs dependencies
 before the event.
+
+Nothing is started automatically: `start` is the only command that creates
+containers, and the entrypoint serves the app while keeping the agent IDE off
+unless `AGENT_HOSTING_ENABLED=1` is set by `--agents`.
 
 ## App ports and LAN access
 
@@ -40,10 +49,13 @@ same time on the same host IP:
 
 `--port-a-base` / `--port-b-base` change the bases, `--bind-address` changes
 the bind address (default `0.0.0.0` for LAN access), and `--no-ports` disables
-the mapping. The runner prints each student's URLs on `start`, and `status`
-shows the live mappings. Docker's published ports bypass most host firewall
-rules (Docker writes its own iptables chains), so put the host on the venue LAN
-only and do not expose it to an untrusted network.
+the mapping. On `start` the runner prints, for every student and every option,
+the student link `http://<organizer-lan-ip>:<port>/` (the LAN IP is
+auto-detected; override it with `--public-host`) plus
+`http://localhost:<port>/` for a browser on the organizer's own laptop.
+`status` shows the live mappings. Docker's published ports bypass most host
+firewall rules (Docker writes its own iptables chains), so put the host on the
+venue LAN only and do not expose it to an untrusted network.
 
 Inside the container the app must listen on every interface, because the port
 mapping forwards to the container address, not to its loopback. The assembled

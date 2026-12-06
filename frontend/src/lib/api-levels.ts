@@ -74,6 +74,8 @@ export interface LevelSummary {
 export interface LevelsResponse {
   levels: LevelSummary[]
   pointer: NodePointer | null
+  /** Per-event level enablement; absent keeps the two-level default. */
+  levels_enabled?: Record<string, boolean>
 }
 
 export interface RepoOptionCard {

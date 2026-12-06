@@ -114,6 +114,7 @@ from .routers import (
     auth,
     execution_admin,
     leaderboard,
+    projector,
     review,
     workspace_admin,
 )
@@ -135,6 +136,7 @@ STAFF_ROUTERS = (
     admin_sidequest,
     workspace_admin,
     execution_admin,
+    projector,
 )
 
 

@@ -48,6 +48,10 @@ sys.path.insert(0, str(BACKEND))
 from staff_identity import staff_identity_app_session  # noqa: E402,F401  (pytest fixture registration)
 
 TEST_DB = os.environ.get("TEST_DB", "bughunt_test")
+# Keep the suite clock-independent: the seed's event-day schedule (16:15-17:45
+# IST on 6 December 2026) is selected by "auto" on that date, but tests need
+# the synthetic Level 1-open / Level 2-armed shape at any hour.
+os.environ["SEED_EVENT_SCHEDULE"] = "synthetic"
 # Port follows PGPORT (dev cluster default 5434; the CI service container
 # exports PGPORT=5433). Keep scripts/dev_db.sh and backend/.env in sync.
 PGPORT = os.environ.get("PGPORT", "5434")
@@ -224,6 +228,14 @@ def seeded_db(_test_db, _gt_engine):
     """
     from seed import main as seed_main
 
+    # The full four-level flow is the default under test. The shipped event
+    # default runs Levels 1-2 only (levels 3/4 off); tests that pin the
+    # two-level shape override the event config themselves
+    # (test_level_settings.py). Keeping the other suites on four levels avoids
+    # rewriting every Level 3/4 workspace test.
+    import seed as seed_module
+
+    seed_module.EVENT_CONFIG.setdefault("levels", {})["enabled"] = {"1": True, "2": True, "3": True, "4": True}
     seed_main(reset=True, app_url=APP_URL, gt_url=GT_URL, admin_url=ADMIN_URL)
     return TEST_DB
 

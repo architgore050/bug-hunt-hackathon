@@ -31,9 +31,10 @@ router = APIRouter(tags=["workspace"])
 
 
 class LeaseIn(BaseModel):
-    # Finding (lease level gate): only the editable levels carry a workspace
-    # lease; Levels 1-2 are submitted through the levels API, never here.
-    level_no: int = Field(ge=3, le=4)
+    # Finding (lease level gate): Levels 3-4 always carry a workspace lease;
+    # Level 2 carries one only when the event enables the bounded practice
+    # runner there (the service re-checks the policy). Level 1 never does.
+    level_no: int = Field(ge=2, le=4)
 
 
 class LeaseRenewIn(BaseModel):

@@ -24,7 +24,7 @@ from datetime import timedelta
 
 from sqlalchemy import text
 
-from . import flow, security
+from . import flow, level_settings, security
 from .audit import audit_write
 from .db import app_session, uuid7
 from .errors import ApiError
@@ -298,6 +298,10 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
             .mappings()
             .first()
         )
+        if not level_settings.level_enabled(flow.event_config(s, event_id), level_no):
+            # A level the event does not run is never auto-submitted, even if
+            # its stage row is still active in the database.
+            return None
         # DB-4: every pointer/progress read and write below keys on the
         # stage's event_id together with the user id (the merged flow.py
         # signature is event-scoped), never the user id alone — a user's
@@ -367,7 +371,9 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
                 event_scope=f"event:{event_id}",
             )
             if not revisit:
-                nxt = flow.next_position(level_no, "exec")
+                nxt = flow.next_position(
+                    level_no, "exec", last_level=level_settings.last_active_level(flow.event_config(s, event_id))
+                )
                 assert nxt is not None
                 flow.advance_pointer(s, event_id, user_id, nxt[0], nxt[1])
             return "missed"
@@ -430,7 +436,9 @@ def _auto_submit_one(member: dict, user_id: str, level_no: int, stage: dict) -> 
             s, event_id, user_id, level_no, "auto_submitted", submission_id=submission_id, submitted_at=now
         )
         if not revisit:
-            nxt = flow.next_position(level_no, "exec")
+            nxt = flow.next_position(
+                level_no, "exec", last_level=level_settings.last_active_level(flow.event_config(s, event_id))
+            )
             assert nxt is not None
             flow.advance_pointer(s, event_id, user_id, nxt[0], nxt[1])
             if nxt[1] == "explain" and nxt[0] <= flow.LEVEL_COUNT:

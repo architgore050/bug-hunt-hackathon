@@ -71,7 +71,7 @@ Your Level 3 repairs are frozen. Add a regression test for each repaired ticket 
 
 ### 3.5 Copy/paste in the workspace
 
-There is no platform-provided coding agent. Copy and paste are blocked by default in every level workspace. When you try to copy or paste, a dialog offers exactly two choices:
+There is no platform-provided coding agent. Copy and paste are blocked in every level workspace. On Levels 1 and 2 the block is absolute: there is no opt-in, no penalty and no dialog, and no setting can enable copy/paste there. On Levels 3 and 4, when you try to copy or paste, a dialog offers exactly two choices:
 
 - Accept the penalty: copy/paste is enabled for THIS level only, and the organizer-set penalty percent is applied to this level's points. The percent is shown in the dialog and in your results breakdown; the seeded default is 25%.
 - Decline: keep working with copy/paste blocked.

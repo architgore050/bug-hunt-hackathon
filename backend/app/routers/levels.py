@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from .. import artifact_lifecycle, copy_paste, flow, security, storage
+from .. import artifact_lifecycle, copy_paste, flow, level_settings, security, storage
 from ..audit import audit_write
 from ..db import app_session, db_now, uuid7
 from ..deps import Principal, get_principal, rate_limit, require_rules_accepted
@@ -103,6 +103,32 @@ def _configured_max_points(config: dict | None) -> float | None:
 def _require_live_event(member: dict) -> None:
     if member["event_status"] not in ("ready", "live", "closed", "finalized"):
         raise ApiError("LEVEL_NOT_OPEN", message="The event is not running yet.")
+
+
+def _require_level_enabled(member: dict, level_no: int) -> None:
+    """Refuse a level the event does not run (levels 3/4 default off).
+
+    Stable error code so the frontend can hide the surface entirely instead of
+    rendering a broken link. The event config is read from the trusted
+    membership row in the same transaction.
+    """
+    if not level_settings.level_enabled(member.get("event_config"), level_no):
+        raise ApiError("LEVEL_DISABLED", message="This level is not part of this event.")
+
+
+def _display_pointer(ptr: dict | None, event_config: dict | None) -> dict | None:
+    """Clamp a pointer that sits on a now-disabled level for display only.
+
+    Disabling a level mid-event must never dead-end the dashboard on a hidden
+    node: the last active level's terminal node is shown instead. The stored
+    pointer is untouched (forward-only), and the submit/gate paths refuse the
+    disabled level independently.
+    """
+    if ptr is None:
+        return None
+    if level_settings.level_enabled(event_config, int(ptr["level_no"])):
+        return {"level_no": ptr["level_no"], "node": ptr["node"]}
+    return {"level_no": level_settings.last_active_level(event_config), "node": "done"}
 
 
 def _require_released_stage_content(s, member: dict, p: Principal, level_no: int | None = None) -> None:
@@ -248,7 +274,17 @@ def list_levels(p: Principal = Depends(get_principal)):
         now = db_now(s)
         levels = []
         for r in rows:
-            gate = flow.compute_gate(s, str(member["event_id"]), p.id, str(member["team_id"]), int(r["ordinal"]), now)
+            if not level_settings.level_enabled(member["event_config"], int(r["ordinal"])):
+                continue
+            gate = flow.compute_gate(
+                s,
+                str(member["event_id"]),
+                p.id,
+                str(member["team_id"]),
+                int(r["ordinal"]),
+                now,
+                event_config_json=member["event_config"],
+            )
             window = flow.level_window(s, dict(r), p.id, now)
             levels.append(
                 {
@@ -284,7 +320,8 @@ def list_levels(p: Principal = Depends(get_principal)):
             )
     return {
         "levels": levels,
-        "pointer": {"level_no": ptr["level_no"], "node": ptr["node"]} if ptr else None,
+        "pointer": _display_pointer({"level_no": ptr["level_no"], "node": ptr["node"]} if ptr else None, member["event_config"]),
+        "levels_enabled": {str(n): n in level_settings.active_level_numbers(member["event_config"]) for n in range(1, 5)},
     }
 
 
@@ -296,6 +333,7 @@ def level_gate(level_no: int, p: Principal = Depends(get_principal)):
     with app_session() as s:
         member = _member(s, p)
         _require_live_event(member)
+        _require_level_enabled(member, level_no)
         flow.init_participant_flow(s, str(member["event_id"]), p.id)
         now = db_now(s)
         gate = flow.compute_gate(s, str(member["event_id"]), p.id, str(member["team_id"]), level_no, now)
@@ -313,6 +351,7 @@ def level_content(level_no: int, p: Principal = Depends(get_principal)):
     with app_session() as s:
         member = _member(s, p)
         _require_live_event(member)
+        _require_level_enabled(member, level_no)
         flow.init_participant_flow(s, str(member["event_id"]), p.id)
         stage = _level_stage_for_event(s, str(member["event_id"]), level_no)
         cfg = stage["config"] or {}
@@ -404,6 +443,7 @@ def level_workspace(level_no: int, p: Principal = Depends(get_principal)):
     with app_session() as s:
         member = _member(s, p)
         _require_live_event(member)
+        _require_level_enabled(member, level_no)
         flow.init_participant_flow(s, str(member["event_id"]), p.id)
         now = db_now(s)
         flow.require_gate(s, str(member["event_id"]), p.id, str(member["team_id"]), level_no, now)
@@ -454,7 +494,11 @@ def level_workspace(level_no: int, p: Principal = Depends(get_principal)):
         )
         eff_end = flow._effective_end(s, stage, p.id)
         cfg = stage["config"] or {}
-        copy_paste_status_block = copy_paste.optin_status(s, stage_id=str(stage["id"]), team_id=str(member["team_id"]))
+        copy_paste_status_block = (
+            copy_paste.optin_status(s, stage_id=str(stage["id"]), team_id=str(member["team_id"]))
+            if level_no >= copy_paste.OPT_IN_MIN_LEVEL
+            else copy_paste.hard_blocked_status(s, stage_id=str(stage["id"]), team_id=str(member["team_id"]))
+        )
     return {
         "level_no": level_no,
         "stage_id": str(stage["id"]),
@@ -520,6 +564,14 @@ def copy_paste_opt_in(level_no: int, request: Request, p: Principal = Depends(ge
         member = _member(s, p)
         _require_live_event(member)
         event_id = str(member["event_id"])
+        _require_level_enabled(member, level_no)
+        if level_no < copy_paste.OPT_IN_MIN_LEVEL:
+            # Levels 1-2 are hard-blocked: the penalty opt-in is not the
+            # mechanism for them (no modal, no row, no score scaling).
+            raise ApiError(
+                "COPY_PASTE_NOT_OPTIONAL",
+                message="Copy/paste cannot be enabled on this level.",
+            )
         flow.init_participant_flow(s, event_id, p.id)
         now = db_now(s)
         flow.require_gate(s, event_id, p.id, str(member["team_id"]), level_no, now)
@@ -566,6 +618,7 @@ def copy_paste_status(level_no: int, p: Principal = Depends(get_principal)):
     with app_session() as s:
         member = _member(s, p)
         _require_live_event(member)
+        _require_level_enabled(member, level_no)
         stage = _level_stage_for_event(s, str(member["event_id"]), level_no)
         status = copy_paste.optin_status(s, stage_id=str(stage["id"]), team_id=str(member["team_id"]))
         status["level_no"] = level_no
@@ -583,6 +636,7 @@ def get_level_draft(level_no: int, p: Principal = Depends(get_principal)):
         raise ApiError("NOT_FOUND")
     with app_session() as s:
         member = _member(s, p)  # membership gate: drafts never exist without a team
+        _require_level_enabled(member, level_no)
         row = (
             s.execute(
                 text(
@@ -606,6 +660,7 @@ def put_level_draft(level_no: int, body: DraftIn, p: Principal = Depends(get_pri
         raise ApiError("NOT_FOUND")
     with app_session() as s:
         member = _member(s, p)
+        _require_level_enabled(member, level_no)
         ptr = flow.get_pointer(s, str(member["event_id"]), p.id)
         revisit = flow.level1_revisit_allowed(s, str(member["event_id"]), p.id, str(member["team_id"]), level_no)
         if ptr is None or (int(ptr["level_no"]) != level_no and not revisit):
@@ -688,6 +743,7 @@ def recover_missed_level(level_no: int, request: Request, p: Principal = Depends
     with app_session() as s:
         member = _member(s, p)
         _require_live_event(member)
+        _require_level_enabled(member, level_no)
         stage = _level_stage_for_event(s, str(member["event_id"]), level_no)
         now = db_now(s)
         eff_end = flow._effective_end(s, stage, p.id)
@@ -1115,14 +1171,23 @@ def my_progress(p: Principal = Depends(get_principal)):
         require_event_in_tenant(s, str(member["event_id"]), p.tenant_id)
         _require_live_event(member)
         flow.init_participant_flow(s, str(member["event_id"]), p.id)
+        active = level_settings.active_level_numbers(member["event_config"])
         ptr = flow.get_pointer(s, str(member["event_id"]), p.id)
         progress = flow.get_all_progress(s, str(member["event_id"]), p.id)
         teammates = flow.teammate_view(s, str(member["event_id"]), str(member["team_id"]))
         choice = _team_choice(s, str(member["team_id"]))
         now = db_now(s)
         gates = {
-            n: flow.compute_gate(s, str(member["event_id"]), p.id, str(member["team_id"]), n, now)
-            for n in range(1, flow.LEVEL_COUNT + 1)
+            n: flow.compute_gate(
+                s,
+                str(member["event_id"]),
+                p.id,
+                str(member["team_id"]),
+                n,
+                now,
+                event_config_json=member["event_config"],
+            )
+            for n in active
         }
         # The revisit flag is resolved inside the transaction: it reads the
         # Level 1 stage window against the same server clock as the gates.
@@ -1136,9 +1201,12 @@ def my_progress(p: Principal = Depends(get_principal)):
                 ),
             }
             for r in progress
+            if int(r["level_no"]) in active
         ]
     return {
-        "pointer": {"level_no": ptr["level_no"], "node": ptr["node"]} if ptr else None,
+        "pointer": _display_pointer(
+            {"level_no": ptr["level_no"], "node": ptr["node"]} if ptr else None, member["event_config"]
+        ),
         "levels": level_rows,
         "teammates": [
             {
@@ -1176,6 +1244,7 @@ def _readable_level(s, p: Principal, member: dict, requested: int | None) -> int
     level = int(ptr["level_no"]) if requested is None else int(requested)
     if not 1 <= level <= flow.LEVEL_COUNT:
         raise ApiError("NOT_FOUND")
+    _require_level_enabled(member, level)
     if level > int(ptr["level_no"]):
         raise ApiError("LEVEL_NOT_OPEN", message="That level has not opened for your team yet.")
     return level
@@ -1325,6 +1394,7 @@ def upload_artifact(
     with app_session() as s:
         member = _member(s, p)
         _require_live_event(member)
+        _require_level_enabled(member, level)
         ptr = flow.get_pointer_for_update(s, str(member["event_id"]), p.id)
         revisit = flow.level1_revisit_allowed(s, str(member["event_id"]), p.id, str(member["team_id"]), level)
         if ptr is None or (int(ptr["level_no"]) != level and not revisit):
@@ -1544,6 +1614,7 @@ def submit_level(
         _require_live_event(member)
         event_id = str(member["event_id"])
         team_id = str(member["team_id"])
+        _require_level_enabled(member, level_no)
         flow.init_participant_flow(s, event_id, p.id)
 
         # --- idempotency reservation (same contract as the v1 flow) ----------
@@ -1851,7 +1922,7 @@ def submit_level(
         if not revisit:
             # A revisit (walk-in Level 1 behind the pointer) records the
             # submission but never moves the pointer backwards.
-            nxt = flow.next_position(level_no, "exec")
+            nxt = flow.next_position(level_no, "exec", last_level=level_settings.last_active_level(member["event_config"]))
             assert nxt is not None
             flow.advance_pointer(s, event_id, p.id, nxt[0], nxt[1])
             if nxt[1] == "explain" and nxt[0] <= flow.LEVEL_COUNT:
@@ -1956,6 +2027,7 @@ def run_hidden_tests(level_no: int, request: Request, p: Principal = Depends(get
     with app_session() as s:
         member = _member(s, p)
         _require_live_event(member)
+        _require_level_enabled(member, level_no)
         require_team_in_tenant(s, str(member["team_id"]), p.tenant_id)
         require_event_in_tenant(s, str(member["event_id"]), p.tenant_id)
         # Review finding 2 (codebase audit): the runner receives the
