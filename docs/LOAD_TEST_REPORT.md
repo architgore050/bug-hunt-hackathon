@@ -91,7 +91,7 @@ and keep the raw tool output in an attachment or the run log. The
 
 ## 6. Acceptance rule
 
-The rehearsal must pass at the approved cap before `max_participants` is raised above the seeded 50 participants (ADR-011, L-14). "Pass" means: script-produced p95 targets for `/state` and `/time` met, submission ack p95 met during the burst, zero 5xx responses in the run, and a separately recorded manual check that state updates become visible within 5 s. A failure does not block the event; it caps the participant count at the highest passing level and triggers the degradation ladder in DEPLOYMENT_RUNBOOK.md.
+The rehearsal must pass at the approved cap before the event cap is treated as load-verified above that headcount (ADR-011, L-14). "Pass" means: script-produced p95 targets for `/state` and `/time` met, submission ack p95 met during the burst, zero 5xx responses in the run, and a separately recorded manual check that state updates become visible within 5 s. A failure does not block the event; it caps the participant count at the highest passing level and triggers the degradation ladder in DEPLOYMENT_RUNBOOK.md.
 
 ## 7. Capacity reasoning
 
