@@ -1,4 +1,4 @@
-Status: describes the implementation as of 2026-12-05 (migrations 0001 through 0035 included; v3.6 tables added 2026-11-30, DB-4 hardening Wave 3 - gt constraint hardening and tenant-scoped email - landed through 0031 on 2026-12-04, the audit F-027 login-probe index 0032 same day, and the DB-4 completion migration 0033 (submission idempotency replay key event-scoped, PR-75 fresh-context review F-5) on 2026-12-05; the DB-4 files were renumbered to 0030-0032 because the origin/main merge consumed the 0026-0029 slots)
+Status: describes the implementation as of 2026-12-05 (migrations 0001 through 0035 included; v3.6 tables added 2026-11-30, DB-4 hardening Wave 3 - gt constraint hardening and tenant-scoped email - landed through 0031 on 2026-12-04, the audit F-027 login-probe index 0032 same day, and the DB-4 completion migration 0033 (submission idempotency replay key event-scoped, PR-75 fresh-context review F-5) on 2026-12-05; the DB-4 files were renumbered to 0030-0032 because the origin/main merge consumed the 0026-0029 slots; 0037 adds the copy/paste opt-in tables, 2026-12-06)
 
 # Data Model
 
@@ -73,6 +73,8 @@ Readable and writable by `app_api` and `gt_admin`.
 
 - `jobs`: `kind VARCHAR(40)`, `payload JSONB`, `status VARCHAR(12) DEFAULT 'queued'` (queued | running | done | dead), `attempts DEFAULT 0`, `max_attempts DEFAULT 5`, `run_after`, `lease_until` (120 s claim lease), `lease_owner` (migration 0012: worker id holding the current lease, NULL when pending/done), `last_error TEXT`, `updated_at`. Indexes: status, `(status, run_after)` (claim path), kind. All queue time decisions (claim due-check, lease expiry sweep, retry backoff, completion timestamp) read the PostgreSQL clock via `db_now()`/`clock_timestamp()`, never the host clock.
 - `feature_flags` (migration 0014): runtime kill-switch overlay `name` (allow-listed catalog), `enabled`, `reason`, `changed_by`, `changed_at`, `expires_at`. Effective value is overlay AND the fail-closed environment ceiling; writes only via the audited admin step-up endpoint.
+- `copy_paste_settings` (migration 0037): singleton row (`id BOOLEAN PK DEFAULT TRUE CHECK (id)`) carrying `penalty_percent NUMERIC(5,2) NOT NULL DEFAULT 25 CHECK (0..100)`, `updated_at`, `updated_by`. Single source of truth for the per-level copy/paste opt-in penalty; written only through the audited admin step-up endpoint (`POST /v1/admin/copy-paste-penalty`), read by scoring and served to participants. Never hardcoded in clients.
+- `copy_paste_optins` (migration 0037): an accepted per-level opt-in (`tenant_id`, `event_id`, `stage_id`, `team_id`, `accepted_by`, `accepted_at`) with `UNIQUE (stage_id, team_id)`. Server-owned and append-only for runtime roles (no UPDATE/DELETE). Because it is keyed per level, the next level has no row and starts blocked again.
 
 ### Malpractice and incidents (migration 0015)
 
