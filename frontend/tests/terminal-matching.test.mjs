@@ -283,6 +283,17 @@ test('ArrowDown walks newer entries and ends back on the empty input line', asyn
   })
 })
 
+test('a cursor one past the newest entry still recalls the newest command', async () => {
+  await withTerminalModule((mod) => {
+    const history = ['npm test', 'npm run tc:l1']
+    // The panel parks the cursor at history.length + 1 right after a submit.
+    assert.deepEqual(mod.cycleHistory(history, history.length + 1, 'up'), {
+      index: 1,
+      value: 'npm run tc:l1',
+    })
+  })
+})
+
 test('cycling an empty history is a stable no-op', async () => {
   await withTerminalModule((mod) => {
     assert.deepEqual(mod.cycleHistory([], 0, 'up'), { index: 0, value: '' })

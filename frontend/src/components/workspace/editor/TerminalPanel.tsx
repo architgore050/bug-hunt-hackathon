@@ -71,7 +71,9 @@ export function TerminalPanel(props: {
     const typed = input
     if (!typed.trim()) return
     setInput('')
-    setHistoryIndex(history.length)
+    // One past the newest entry; cycleHistory clamps so the first ArrowUp
+    // recalls the command that was just submitted.
+    setHistoryIndex(history.length + 1)
     submit(typed)
   }, [input, history.length, submit])
 
