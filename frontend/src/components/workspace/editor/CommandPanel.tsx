@@ -64,8 +64,10 @@ function toJobView(next: PracticeJobStatus): CommandJobView | null {
 
 export function CommandPanel(props: {
   workspaceId: string | null
-  /** Editable level number (server-owned); command contexts run on 3-4. */
+  /** Server-owned level number; the runner exists from `minLevel` (never Level 1). */
   levelNo: number
+  /** Lowest level the event lets use the runner (from /v1/config). */
+  minLevel?: number
   /** The challenge version the allowlist + dispatch are keyed to. */
   challengeVersionId: string | null
   /** Server-published allowlist; null = not loaded yet, [] = none published. */
@@ -73,7 +75,7 @@ export function CommandPanel(props: {
   /** Commands disabled entirely (read-only levels: disabled in UI and API). */
   disabled: boolean
 }): JSX.Element {
-  const { workspaceId, levelNo, challengeVersionId, allowedCommands, disabled } = props
+  const { workspaceId, levelNo, minLevel = 3, challengeVersionId, allowedCommands, disabled } = props
 
   const [commands, setCommands] = useState<WorkspaceCommandSpec[] | null>(allowedCommands)
   const [selectedKey, setSelectedKey] = useState<string>('')
@@ -94,7 +96,7 @@ export function CommandPanel(props: {
     }
   }, [])
 
-  const canUseRunner = workspaceId !== null && challengeVersionId !== null && levelNo >= 3
+  const canUseRunner = workspaceId !== null && challengeVersionId !== null && levelNo >= minLevel && levelNo >= 2
 
   // When the server allowlist arrives via props, adopt it; otherwise fetch it
   // from the shipped execution allowlist endpoint (keyed by challenge version).
@@ -200,7 +202,7 @@ export function CommandPanel(props: {
     // editable and the challenge is linked, only the workspace id is pending)
     // from a genuine "no editable workspace" so the panel never claims the
     // terminal is gone while it is merely warming up.
-    const pendingLease = !disabled && levelNo >= 3 && challengeVersionId !== null && workspaceId === null
+    const pendingLease = !disabled && levelNo >= minLevel && levelNo >= 2 && challengeVersionId !== null && workspaceId === null
     return (
       <EmptyState
         title={pendingLease ? 'Preparing the command runner…' : 'Commands are unavailable here'}

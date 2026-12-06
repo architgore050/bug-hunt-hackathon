@@ -24,6 +24,8 @@ import AdminSidequestEditor from './pages/admin/SidequestEditor'
 import AdminGroundTruthBugs from './pages/admin/GroundTruthBugs'
 import AdminGroundTruthFlags from './pages/admin/GroundTruthFlags'
 import AdminLogin from './pages/admin/AdminLogin'
+import Projector from './pages/admin/Projector'
+import PodiumControl from './pages/admin/PodiumControl'
 
 // REM-002 Wave 4 (spec §4.8): the STAFF artifact (admin.html entry,
 // dist/staff). Admin + reviewer surfaces only; this module and everything
@@ -73,6 +75,17 @@ export default function StaffApp() {
         }
       />
 
+      {/* Venue projector: full-screen, no console chrome, staff session only.
+          The mode is server-decided from the event schedule. */}
+      <Route
+        path="/projector"
+        element={
+          <RequireRole roles={['reviewer', 'organizer', 'admin']} loginPath="/admin/login">
+            <Projector />
+          </RequireRole>
+        }
+      />
+
       {/* Organizer / admin console with persistent sidebar */}
       <Route
         path="/admin"
@@ -89,6 +102,7 @@ export default function StaffApp() {
         <Route path="registration-import" element={<AdminRegistrationImport />} />
         <Route path="evaluations" element={<AdminEvaluations />} />
         <Route path="scoreboard" element={<AdminScoreboard />} />
+        <Route path="podium" element={<PodiumControl />} />
         <Route path="malpractice" element={<AdminMalpractice />} />
         <Route path="infrastructure" element={<AdminInfrastructure />} />
         <Route path="event-config" element={<AdminSetup />} />

@@ -34,7 +34,7 @@ from sqlalchemy.exc import IntegrityError
 # disposes the import-time engine, so a frozen `from ..db import app_engine`
 # would read a dead pool in /v1/admin/system/health after boot.
 from .. import db as app_db_module
-from .. import flow, security, walkin
+from .. import flow, level_settings, security, walkin
 from ..audit import audit_verify, audit_write
 from ..config import settings
 from ..db import app_session, db_now, health_probe, uuid7
@@ -535,6 +535,10 @@ def revise_config(event_id: str, body: ConfigIn, request: Request, p: Principal 
     # F-C-13: all validation runs BEFORE the freeze transaction starts, so a
     # rejected freeze can never leave a partially applied configuration.
     _validated_weights(body.config, require_complete=body.freeze)
+    for problem in level_settings.validate_levels_config(body.config) + level_settings.validate_execution_config(
+        body.config
+    ):
+        raise ApiError("VALIDATION_ERROR", details={"config": problem})
     scoring = body.config.get("scoring")
     if isinstance(scoring, dict) and scoring.get("ctf_bonus_cap_points") is not None:
         cap = scoring["ctf_bonus_cap_points"]

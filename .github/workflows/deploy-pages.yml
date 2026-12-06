@@ -75,9 +75,17 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          BACKEND_ORIGIN: https://api.echoflow.in
+          # Current API origin (for example the API quick tunnel URL). It is
+          # ephemeral, so it lives in a repository/environment variable, never
+          # in this file. Leave the variable unset to keep the existing Pages
+          # secret untouched.
+          BACKEND_ORIGIN: ${{ vars.BACKEND_ORIGIN }}
         run: |
-          echo "$BACKEND_ORIGIN" | npx wrangler pages secret put BACKEND_ORIGIN --project-name="$PAGES_PROJECT" 
+          if [ -z "$BACKEND_ORIGIN" ]; then
+            echo "::notice::BACKEND_ORIGIN is not set; keeping the existing Pages secret."
+            exit 0
+          fi
+          echo "$BACKEND_ORIGIN" | npx wrangler pages secret put BACKEND_ORIGIN --project-name="$PAGES_PROJECT"
 
       - name: Deploy to Cloudflare Pages
         working-directory: frontend

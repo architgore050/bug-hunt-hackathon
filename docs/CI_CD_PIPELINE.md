@@ -93,19 +93,22 @@ Actions are pinned to full commit SHAs with version comments, matching `ci.yml`:
 ## 2. Secrets needed
 
 - No repository secrets are required by the required jobs or the advisory CodeQL workflow. The secret scan and CodeQL read the automatically provided `GITHUB_TOKEN`; backend test shards use the conftest-provided test secret and dev role credentials scoped to their own throwaway service database; frontend jobs need nothing.
-- The Pages deploy uses the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (least-privilege, never echoed). If backend image push / SSH automation is added later, introduce exactly the tokens those steps need as GitHub Actions secrets under the same rules.
+- The Pages deploy uses the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (least-privilege, never echoed) plus the optional repository or environment variable `BACKEND_ORIGIN` (the current API origin; a quick tunnel URL is ephemeral and must never be hardcoded). If backend image push / SSH automation is added later, introduce exactly the tokens those steps need as GitHub Actions secrets under the same rules.
 - Secret hygiene (SEC-04 area): no production JWT secret in CI; the production `JWT_SECRET` lives only in the VM env file.
 
 ## 3. What CI deliberately does NOT do (yet)
 
-- Frontend CD is manual-only by owner decision: `deploy-pages.yml` publishes the
-  participant SPA to Cloudflare Pages (project `bughunt-frontend`) only when an
-  operator runs it via `workflow_dispatch` from `main` — the workflow refuses
-  any other ref, so an unreviewed branch can never reach production. Every
-  merge/push stays CI-only (the `frontend-quality` job already builds and
-  scans both artifacts on every pull request). Backend deploys remain manual
-  per `DEPLOYMENT_RUNBOOK.md` until a compose-based pipeline is proven on the
-  real VM.
+- Frontend CD is gated to `main`: `deploy-pages.yml` publishes the
+  participant SPA to Cloudflare Pages (project `fallback-sdc`, live at
+  `https://fallback-sdc-6v0.pages.dev`) on pushes to `main` that touch
+  `frontend/**` or the workflow file, and via `workflow_dispatch` from `main`.
+  The workflow refuses any other ref, so an unreviewed branch can never reach
+  production. It updates the Pages secret `BACKEND_ORIGIN` only when the
+  repository or environment variable of the same name is set, because a quick
+  tunnel URL changes on every restart. Every merge/push stays CI-only (the
+  `frontend-quality` job already builds and scans both artifacts on every pull
+  request). Backend deploys remain manual per `DEPLOYMENT_RUNBOOK.md` until a
+  compose-based pipeline is proven on the real host.
 - No arm64 image builds or image scanning (the committed Dockerfile has no image build or arm64 test in CI yet; the D1 guide requires arm64-tested images before event day).
 - No load rehearsal and no external penetration test: both are readiness gates that a workflow cannot satisfy.
 - Branch protection is a GitHub repository setting, not a workflow step; its status must be checked on GitHub and cannot be inferred from this file.

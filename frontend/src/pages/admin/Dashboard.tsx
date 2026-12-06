@@ -1317,8 +1317,9 @@ function CopyPastePenaltySection({ role }: { role: Role | null }) {
   return (
     <Panel exhibit="EX-12" title="Copy/paste opt-in penalty">
       <p className="muted small" style={{ marginTop: 0 }}>
-        No coding agent is provided. Copy/paste is blocked in every level; a team can accept this penalty to enable it
-        for one level only, and the next level starts blocked again. The percent is read from{' '}
+        No coding agent is provided. Copy/paste is hard-blocked on Levels 1 and 2 (no opt-in, no penalty, no config
+        can enable it). On Levels 3 and 4 a team can accept this penalty to enable it for one level only, and the next
+        level starts blocked again. The percent is read from{' '}
         <span className="mono">{q.data?.source ?? 'app.copy_paste_settings'}</span> at scoring time (never hardcoded)
         and applies to points awarded after the change, because the score ledger is append-only.
       </p>

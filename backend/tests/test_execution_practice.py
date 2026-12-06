@@ -15,7 +15,7 @@ from app.execution import control
 from app.workspace import encode_document, reset_admission_state
 from conftest import login
 from fastapi.testclient import TestClient
-from flow_helpers import TEAM1, advance_team, flow_client, go_live, open_level_window
+from flow_helpers import TEAM1, advance_team, db_exec, flow_client, go_live, open_level_window
 from sqlalchemy import text
 
 
@@ -419,3 +419,29 @@ def test_testing_official_jobs_and_queue_state_contract(client, practice_env, mo
     for field in ("capacity", "queue", "fallback_slot", "official_drain_estimate", "advisory", "workers"):
         assert field in state, field
     assert state["official_drain_estimate"]["attempts"] == 2 * state["official_drain_estimate"]["submissions"]
+
+
+def test_level_two_runner_follows_event_policy(client, practice_env):
+    """The bounded runner is a Level 2+ practice surface when the event config
+    enables it; Level 1 stays terminal-free and disabling the policy closes it."""
+    go_live(client)
+    advance_team(client, TEAM1, upto_level=1)
+    open_level_window(2)
+    pc = flow_client(client, TEAM1[0])
+    ws = pc.get("/v1/levels/2/workspace")
+    assert ws.status_code == 200, ws.text
+    lease = pc.post("/v1/workspaces/lease", json={"level_no": 2})
+    assert lease.status_code == 200, lease.text
+    workspace_id = lease.json()["workspace_id"]
+    # Level 1 never gets a workspace lease or a terminal.
+    assert pc.post("/v1/workspaces/lease", json={"level_no": 1}).status_code == 422
+    admit = pc.post("/v1/execution/sessions", json={"workspace_id": workspace_id, "level_no": 2})
+    assert admit.status_code == 200, admit.text
+
+    # The event config is the single switch: with practice disabled the
+    # Level 2 lease and command context close again.
+    db_exec("UPDATE app.events SET config = jsonb_set(config, '{execution,practice_enabled}', 'false')")
+    assert pc.post("/v1/workspaces/lease", json={"level_no": 2}).status_code == 403
+    denied = pc.post("/v1/execution/sessions", json={"workspace_id": workspace_id, "level_no": 2})
+    assert denied.status_code == 503
+    assert denied.json()["error"]["code"] == "EXECUTION_DISABLED"

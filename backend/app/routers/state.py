@@ -19,6 +19,7 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy import text
 
+from .. import level_settings
 from ..db import app_session, db_now
 from ..deps import Principal, get_principal, require_role
 from ..errors import ApiError
@@ -131,7 +132,7 @@ def round_state(
             s.execute(
                 text(
                     "SELECT st.id, st.name, st.kind, st.status, st.starts_at, st.ends_at, st.grace_seconds, "
-                    "st.config, e.id AS event_id, e.status AS event_status, e.rules_version "
+                    "st.config, e.id AS event_id, e.status AS event_status, e.rules_version, e.config AS event_config "
                     "FROM app.stages st JOIN app.events e ON e.id = st.event_id "
                     "WHERE e.status IN ('ready','live','closed','finalized') AND st.kind <> 'level' "
                     "AND e.tenant_id = CAST(:tid AS uuid) "
@@ -197,6 +198,11 @@ def round_state(
         "announcements_version": int(ann_v),
         "leaderboard_version": int(lb[0] or 0),
         "leaderboard_visibility": lb[1] or "hidden",
+        # Per-event level enablement (levels 3/4 default off): one server-owned
+        # map for every surface that must hide a level the event does not run.
+        "levels_enabled": {
+            str(n): n in level_settings.active_level_numbers(stage["event_config"]) for n in range(1, 5)
+        },
     }
     # REM-055: server_time changes every call, so it is excluded from the
     # ETag payload (it would defeat caching); the pollable competition state
@@ -284,6 +290,12 @@ def participant_config(
         # reduces that level's points by this percent (single source of truth:
         # app.copy_paste_settings; NOT hardcoded; admin-configurable at runtime).
         "copy_paste_penalty_percent": _copy_paste_penalty_percent(s),
+        # Per-event level enablement and the bounded practice runner policy.
+        # The frontend hides a disabled level and only offers the terminal from
+        # execution_min_level (Level 1 never has one).
+        "levels_enabled": {str(n): n in level_settings.active_level_numbers(ev) for n in range(1, 5)},
+        "execution_min_level": level_settings.execution_policy(ev)[1],
+        "execution_practice_enabled": level_settings.execution_policy(ev)[0],
         "limits": {k: cfg.get(k) for k in safe_keys if cfg.get(k) is not None},
         "schedule": ev.get("schedule", []),
     }
