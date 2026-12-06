@@ -170,8 +170,8 @@ against `max_teams`, `max_participants`, per-team `max_team_members`, in the
 same transaction while the event row is locked. Import is refused for
 `closed` / `finalized` / `archived` events.
 
-**Capacity.** The seeded Fall Back preset is provisional (50 participants /
-12 teams; `backend/seed.py`) while the live registration export can hold more
+**Capacity.** The seeded Fall Back preset is provisional (1000 participants /
+1000 teams; `backend/seed.py`) while the live registration export can hold more
 teams than that. Preview therefore reports `TEAM_CAP_EXCEEDED` /
 `PARTICIPANT_CAP_EXCEEDED` instead of overriding the event policy. When the
 roster is larger, raise the event's caps before importing. There is no console

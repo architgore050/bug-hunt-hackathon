@@ -96,8 +96,8 @@ enforce the blocking ones).
    (dev default) and `auto_after_grace_s`. 
    Owner decision: choose the
    production policy and default option; blocks READY.
-7. Load test at the expected headcount. The platform caps (50 participants /
-   12 teams) are provisional (ADR-011); the four-level endpoints add polling
+7. Load test at the expected headcount. The platform caps (1000 participants /
+   1000 teams) are provisional (ADR-011); the four-level endpoints add polling
    surfaces that should be included in the next load-test run. 
    Owner decision: confirm expected teams x participants and run the profile;
    blocks READY.

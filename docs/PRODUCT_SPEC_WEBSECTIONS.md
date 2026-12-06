@@ -395,7 +395,7 @@ report form (EX-R).
 ### 7.1 Operations dashboard (/admin)
 
 - Event picker plus the event lifecycle table (EX-01): create event form
-  (name, slug, duration default 180, caps default 50 participants and 12
+  (name, slug, duration default 180, caps default 1000 participants and 1000
   teams, timezone Asia/Kolkata), status transitions rendered per the backend
   state machine (draft to configured; configured to ready or back to draft;
   ready to live; live to closed; closed to finalized; finalized to archived)
