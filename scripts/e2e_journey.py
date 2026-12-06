@@ -51,7 +51,7 @@ import json
 import sys
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -351,7 +351,11 @@ def ensure_level_window(oc: httpx.Client, event_id: str, level_no: int, *, minut
     admin action clears ended_at), so the journey relies on a fresh seed.
     """
     ensure_step_up(oc)
-    now = datetime.fromisoformat(oc.get(f"{STAFF_BASE}/v1/time").json()["server_time"])
+    # /v1/time is anchored on the server clock; older deployments expose only
+    # server_time_ms, so read that and fall back to the local UTC clock.
+    payload = oc.get(f"{STAFF_BASE}/v1/time").json()
+    raw_ms = payload.get("server_time_ms")
+    now = datetime.fromtimestamp(raw_ms / 1000, tz=UTC) if isinstance(raw_ms, (int, float)) else datetime.now(UTC)
     stages = {
         int(s["ordinal"]): s
         for s in oc.get(f"{STAFF_BASE}/v1/admin/events/{event_id}/live").json()["stages"]
