@@ -17,7 +17,7 @@ in milliseconds is the rate limiter window, documented below.
 | `sessionTtlSeconds` | 604800 (7 days) | - | seconds | session cookie Max-Age and session row expiry (`http/middleware/session.js`) |
 | `jsonBodyLimitBytes` | 65536 | - | bytes | `express.json({limit})` in `server.js` |
 | `digestIntervalSeconds` | 300 | `MARINA_DIGEST_S` | seconds | digest worker cadence (`workers/digest.js`) |
-| `port` | 4173 | `MARINA_PORT` | TCP port | HTTP listener |
+| `port` | 4172 | `MARINA_PORT` | TCP port | HTTP listener (the optional split frontend server in `scripts/serve-frontend.js` listens on 4173) |
 | `host` | 127.0.0.1 | `MARINA_HOST` | address | HTTP listener |
 | `databaseFile` | `data/marina.sqlite` | `MARINA_DB` | path | `db/client.js`; `:memory:` is supported |
 | default page limit | 25 | `MARINA_PAGE_LIMIT` | rows | list endpoints via `domain/pagination.js` `clampLimit` |

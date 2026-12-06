@@ -1,7 +1,7 @@
 """Environment overrides. Anything set here wins over config/default.py.
 
-MARINA_PORT       legacy config-shape knob; unused (listener fixed at 127.0.0.1:8081).
-MARINA_HOST       legacy config-shape knob; unused (listener fixed at 127.0.0.1:8081).
+MARINA_PORT       legacy config-shape knob; unused (listener fixed at 127.0.0.1:4174).
+MARINA_HOST       legacy config-shape knob; unused (listener fixed at 127.0.0.1:4174).
 MARINA_DB         sqlite database file path; ":memory:" is supported.
 MARINA_PAGE_LIMIT default page size for list endpoints, in rows.
 MARINA_DIGEST_S   admin digest worker cadence, in seconds.

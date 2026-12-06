@@ -1,8 +1,10 @@
 # Marina HTTP API
 
-Base URL: `http://localhost:4173`. All bodies are JSON; all timestamps are
-ISO-8601 UTC strings. Session auth uses the HttpOnly cookie `marina_sid`,
-set by register and login and required where noted.
+Base URL: `http://localhost:4172` (the Express backend). The optional split
+frontend server on `http://localhost:4173` serves the UI and proxies `/api` to
+4172. All bodies are JSON; all timestamps are ISO-8601 UTC strings. Session
+auth uses the HttpOnly cookie `marina_sid`, set by register and login and
+required where noted.
 
 ## Auth
 

@@ -31,7 +31,7 @@ Team membership is set up by the organizers before the event. After you sign in,
 - Arrive early enough to complete registration and technical setup before the briefing. The exact room and start time are announced by the club.
 - Your laptop and charger, student ID, and the browser you will use.
 - Use a current Chromium-based browser or Firefox. The platform is verified at phone through desktop widths in Chromium; Firefox works, other browsers are untested.
-- Node.js 22.5 or newer on your machine: the challenge app runs locally with `npm install` and `npm start` and opens on http://localhost:4173. Nothing you build or fix is uploaded anywhere; only your reports and, at Levels 3 and 4, your fix artifact go to the platform.
+- Node.js 22.5 or newer on your machine: the challenge app runs locally with `npm install` and `npm start` and opens on http://localhost:4172. Nothing you build or fix is uploaded anywhere; only your reports and, at Levels 3 and 4, your fix artifact go to the platform.
 - The venue network serves the platform and blocks outside AI services during the round. Personal hotspots are not allowed for the main task.
 
 ## 2. The dashboard (your status page)
@@ -50,6 +50,8 @@ The dashboard is the first screen after sign-in (`/dashboard`). It refreshes its
 The competition runs as four levels. Your team advances through them in order, with no backtracking, and a level opens for you only when every teammate has submitted (or been auto-submitted) the previous level. The team lead locks one of the two repository options (A or B) before Level 1 opens; both options are the same application on different stacks, and both carry the same defects.
 
 Each level has two nodes: an **explain** node (read the brief, then enter) and an **exec** node (the timed work, where you submit). The server owns the pointer that records where you are; route guards in the browser are only for convenience, never a boundary.
+
+Advancement is navigation, never a wait: after you submit you land on the leaderboard, and its next-step button opens the next level's explanation. You do not wait for evaluation, results or publication to move on. Each level opens its explanation 15 minutes before execution starts (organizers may change this), so the brief is always readable before the clock matters. When a level's time runs out it is locked: you cannot return to it, the server submits your saved draft, and the leaderboard offers the next level.
 
 ### 3.1 Level 1: Find the Bugs
 

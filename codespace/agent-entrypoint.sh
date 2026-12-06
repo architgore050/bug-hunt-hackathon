@@ -4,7 +4,7 @@
 # Two independent jobs:
 #
 # 1. APP HOSTING (always on): serve the Marina challenge app on the container
-#    ports the organizer mapped (Option A 4173, Option B 8081), bound to
+#    ports the organizer mapped (Option A 4172, Option B 4174), bound to
 #    0.0.0.0 so the per-student host port works over the LAN. Students try the
 #    app from their own browser; nothing here opens a browser on the host.
 #    Set AGENT_APP_AUTOSTART=0 to keep a container shell-only.

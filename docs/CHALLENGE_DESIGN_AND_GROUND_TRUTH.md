@@ -55,7 +55,7 @@ built-in `node:sqlite`, a plain browser front end). It was built against five
 goals:
 
 1. Small and runnable. A team clones or receives the folder, runs `npm ci`
-   and `npm start`, and opens http://localhost:4173. Data lives in
+   and `npm start`, and opens http://localhost:4172. Data lives in
    `data/marina.sqlite`, created on first start. No external services.
 2. A realistic full-stack surface. The defect set deliberately spans the three
    layers participants will meet in real work: backend routes

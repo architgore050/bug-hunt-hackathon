@@ -10,7 +10,7 @@ import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { fetchLevelContent } from '../../lib/api-levels'
 import type { LevelContentResponse } from '../../lib/api-levels'
-import { guardRedirect, revisitLevelNumbers } from '../../lib/guards'
+import { guardRedirect, closedLevelNumbers, revisitLevelNumbers } from '../../lib/guards'
 import { useLevelsQuery, useProgressQuery, useServerNow, useTeamQuery } from '../../lib/event-session'
 import { EventProgressBar } from '../../components/event/ProgressBar'
 import { EventWarnings } from '../../components/event/Warnings'
@@ -41,11 +41,14 @@ export default function LevelExplain() {
 
   const pointer = progressQ.data?.pointer ?? null
 
-  // Guard: submitted, future or locked levels redirect to the current node.
+  // Guard: submitted, future, locked or closed levels redirect to the current
+  // node; a closed level redirects to the leaderboard, which offers the next
+  // level button.
   const revisitLevels = useMemo(() => revisitLevelNumbers(progressQ.data?.levels), [progressQ.data])
+  const closedLevels = useMemo(() => closedLevelNumbers(levelsQ.data, nowMs), [levelsQ.data, nowMs])
   const redirect = useMemo(
-    () => guardRedirect(pointer, n, 'explain', revisitLevels),
-    [pointer, n, revisitLevels],
+    () => guardRedirect(pointer, n, 'explain', revisitLevels, closedLevels),
+    [pointer, n, revisitLevels, closedLevels],
   )
 
   if (!Number.isInteger(n) || n < 1 || n > 4) {
@@ -53,10 +56,27 @@ export default function LevelExplain() {
   }
   if (redirect) return <Navigate to={redirect} replace />
   if (contentQ.isPending && !contentQ.data) return <LoadingShell label="Loading level explanation" />
-  if (contentQ.isError) return <ContentError error={contentQ.error} onRetry={() => void contentQ.refetch()} />
+  if (contentQ.isError) {
+    const code = contentQ.error instanceof ApiRequestError ? contentQ.error.code : 'UNKNOWN'
+    if (code === 'ROUND_ENDED') return <Navigate to="/app/leaderboard" replace />
+    return <ContentError error={contentQ.error} onRetry={() => void contentQ.refetch()} />
+  }
 
   const content = contentQ.data!
   const summary = levelsQ.data?.levels.find((l) => l.level_no === n) ?? null
+  const startsAtMs = content.starts_at ? new Date(content.starts_at).getTime() : null
+  const opensAtMs = content.explanation_opens_at ? new Date(content.explanation_opens_at).getTime() : null
+  const startsInMs = startsAtMs !== null && nowMs !== null ? startsAtMs - nowMs : null
+  const opensInMs = opensAtMs !== null && nowMs !== null ? opensAtMs - nowMs : null
+  const explainMinutes = content.explain_minutes ?? 15
+  const periodChip =
+    startsInMs === null
+      ? null
+      : startsInMs <= 0
+        ? 'execution window open'
+        : opensInMs !== null && opensInMs > 0
+          ? `explanation opens in ${Math.max(1, Math.ceil(opensInMs / 60000))}m`
+          : `execution opens in ${Math.max(1, Math.ceil(startsInMs / 60000))}m`
 
   return (
     <div>
@@ -68,8 +88,8 @@ export default function LevelExplain() {
           <div className="banner banner-tone-info" role="status">
             <span className="banner-title">Walk-in head start</span>
             <div className="small">
-              Your team joined during Level 1, so you start at Level 2. Level 1 stays open here until you finish it;
-              submitting it never moves you backwards.
+              Your team joined during Level 1, so you start at Level 2. Level 1 stays open here until you finish it
+              or its window ends; submitting it never moves you backwards.
             </div>
           </div>
         )}
@@ -85,9 +105,30 @@ export default function LevelExplain() {
                 {content.ends_at_effective ? `closes ${fmtDateTime(content.ends_at_effective)}` : 'no deadline published'}
               </Chip>
               {summary && <Chip tone="info">{`grace ${summary.grace_seconds}s`}</Chip>}
+              <Chip tone="info">{`explanation ${explainMinutes}m`}</Chip>
+              {periodChip && <Chip tone="muted">{periodChip}</Chip>}
             </>
           }
         />
+
+        <Panel exhibit={`EX-${n}.0`} title="Explanation period">
+          <p className="small" style={{ marginTop: 0 }}>
+            Every round opens its explanation {explainMinutes} minutes before execution starts, so you can read
+            the brief without losing working time.
+          </p>
+          {content.explanation_opens_at ? (
+            <p className="small muted">
+              Explanation opens {fmtDateTime(content.explanation_opens_at)}. Execution starts{' '}
+              {content.starts_at ? fmtDateTime(content.starts_at) : 'when the organizers start the level'}.
+            </p>
+          ) : (
+            <p className="small muted">The schedule for this level is not published yet.</p>
+          )}
+          <p className="small muted" style={{ marginBottom: 0 }}>
+            Advancement is navigation. After you submit you land on the leaderboard, and the next level button is
+            always available. You never wait for evaluation or results to move on.
+          </p>
+        </Panel>
 
         <Panel exhibit={`EX-${n}.1`} title="What you are doing">
           <PlainMarkdown text={content.explain_markdown} />

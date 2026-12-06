@@ -67,6 +67,7 @@
     "public/modules/tags.js",
     "public/modules/util.js",
     "public/styles.css",
+    "scripts/serve-frontend.js",
     "server.js",
     "services/auth.js",
     "services/bookmarks.js",
@@ -95,6 +96,7 @@
     "test/unit/domain/notes.test.js",
     "test/unit/domain/pagination.test.js",
     "test/unit/domain/search.test.js",
+    "test/unit/frontend/serve-frontend.test.js",
     "workers/digest.js"
   ]
 }

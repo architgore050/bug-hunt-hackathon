@@ -12,8 +12,11 @@ Requirements: Node.js 22.13 or newer.
 ```bash
 npm install
 npm start
-# open http://localhost:4173
+# open http://localhost:4172 (the Node app serves both the UI and the API)
 ```
+
+The optional split frontend server (`npm run start:frontend`) serves the UI on
+http://localhost:4173 and proxies to the backend on 4172.
 
 Data is stored in `data/marina.sqlite`, created and seeded on first start.
 Set `MARINA_DB` to point the app at a different file (`:memory:` works too).

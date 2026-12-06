@@ -17,8 +17,8 @@ in milliseconds is the rate limiter window, documented below.
 | `session_ttl_seconds` | 604800 (7 days) | - | seconds | session cookie Max-Age and session row expiry (`http/middleware/session.py`) |
 | `json_body_limit_bytes` | 65536 | - | bytes | JSON body byte guard in `main.py` |
 | `digest_interval_seconds` | 300 | `MARINA_DIGEST_S` | seconds | digest worker cadence (`workers/digest.py`) |
-| `port` | not applied | `MARINA_PORT` (read but unused) | TCP port | legacy config-shape knob; the listener is fixed at `127.0.0.1:8081` |
-| `host` | not applied | `MARINA_HOST` (read but unused) | address | legacy config-shape knob; the listener is fixed at `127.0.0.1:8081` |
+| `port` | not applied | `MARINA_PORT` (read but unused) | TCP port | legacy config-shape knob; the listener is fixed at `127.0.0.1:4174` |
+| `host` | not applied | `MARINA_HOST` (read but unused) | address | legacy config-shape knob; the listener is fixed at `127.0.0.1:4174` |
 | `database_file` | `data/marina.sqlite` | `MARINA_DB` | path | `db/client.py`; `:memory:` is supported |
 | `page_limit` | 25 | `MARINA_PAGE_LIMIT` | rows | list endpoints via `domain/pagination.py` `clamp_limit` |
 
@@ -45,10 +45,11 @@ back to 25. Explicit `?limit=` values are clamped to [1, 100] by
 
 ## Proxy and listener
 
-The included `nginx.conf` serves `public/` statically and proxies `/api` to
-`http://127.0.0.1:8081`. `python main.py` starts uvicorn on that fixed
-loopback target; the documented `uvicorn main:app --port 8081` command selects
-the same port. `MARINA_PORT` and `MARINA_HOST` are kept only for config-shape
-parity with Option A: no code path uses them to set the listener, so setting
-them has no effect on where the app binds. For the nginx deployment the app
-always listens on `127.0.0.1:8081`.
+The included `nginx.conf` listens on 4175, serves `public/` statically and
+proxies `/api` to `http://127.0.0.1:4174`. `python main.py` starts uvicorn on
+that fixed loopback target; the documented `uvicorn main:app --port 4174`
+command selects the same port. `MARINA_PORT` and `MARINA_HOST` are kept only
+for config-shape parity with Option A: no code path uses them to set the
+listener, so setting them has no effect on where the app binds. For the nginx
+deployment the app always listens on `127.0.0.1:4174` (nginx fronts it on
+4175).

@@ -325,8 +325,8 @@ class EventIn(BaseModel):
     # (make_interval(mins => duration_minutes)); positive is required. An upper
     # bound is an organizer policy decision the repository does not define.
     duration_minutes: int = Field(default=180, gt=0)
-    max_participants: int = 50
-    max_teams: int = 12
+    max_participants: int = 1000
+    max_teams: int = 1000
     timezone: str = "Asia/Kolkata"
 
 
@@ -371,7 +371,7 @@ def create_event(body: EventIn, request: Request, p: Principal = Depends(require
                             "ctf_bonus_cap_points": 100,
                         },
                         "public_summary": {},
-                        "capacity_note": "Provisional caps: 50 participants / 12 teams. Must be load-tested before the event (ADR-011).",
+                        "capacity_note": "Provisional caps: 1000 participants / 1000 teams. Must be load-tested before the event (ADR-011).",
                     }
                 ),
             },
