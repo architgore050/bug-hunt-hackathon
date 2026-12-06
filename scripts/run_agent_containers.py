@@ -263,9 +263,17 @@ def start(args: argparse.Namespace) -> int:
             print(f"{name}: docker run failed", file=sys.stderr)
             return 1
         if _volume_is_empty(index, args.image):
-            _run(["cp", f"{repo}/.", f"{name}:{WORKSPACE}"])
+            copy_status = _run(["cp", f"{repo}/.", f"{name}:{WORKSPACE}"])
+            if copy_status != 0:
+                print(f"{name}: workspace copy failed", file=sys.stderr)
+                return 1
         if args.bootstrap:
-            _run(["exec", name, "bash", "-lc", f"cd {WORKSPACE} && bash .devcontainer/post-create.sh"])
+            bootstrap_status = _run(
+                ["exec", name, "bash", "-lc", f"cd {WORKSPACE} && bash .devcontainer/post-create.sh"]
+            )
+            if bootstrap_status != 0:
+                print(f"{name}: post-create failed; run it manually in the container", file=sys.stderr)
+                return 1
         print(f"{name}: ready")
     return 0
 
