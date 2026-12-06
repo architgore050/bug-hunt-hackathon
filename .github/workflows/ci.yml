@@ -428,6 +428,14 @@ jobs:
       # privileged owner connection (pgadmin, trust auth in the service
       # container); no runtime role holds TRUNCATE.
       DATABASE_URL_ADMIN: postgresql+psycopg://pgadmin@127.0.0.1:5433/bughunt
+      # The live-stack journeys drive the full four-level flow with
+      # clock-independent windows. The shipped event default runs Levels 1-2
+      # only and switches to the event-day schedule on 6 December, which would
+      # close Level 1 at 16:45 IST and hide Levels 3/4 from the journey exactly
+      # when CI runs on the event day. Pin the synthetic windows and all four
+      # levels, matching backend/tests/conftest.py.
+      SEED_EVENT_SCHEDULE: synthetic
+      SEED_LEVELS_ENABLED: "1,2,3,4"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (actions/checkout)
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0 (actions/setup-python)

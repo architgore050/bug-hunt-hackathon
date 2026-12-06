@@ -483,6 +483,23 @@ def level_windows(now: datetime) -> dict:
     return LEVEL_WINDOWS
 
 
+def seeded_event_config() -> dict:
+    """EVENT_CONFIG with the environment overrides applied.
+
+    ``SEED_LEVELS_ENABLED`` is a comma list of level numbers (for example
+    "1,2,3,4") for demos and the live-stack journeys that drive Levels 3/4;
+    absent keeps the shipped two-level default. Level 1 is always on.
+    Mirrors ``SEED_EVENT_SCHEDULE``: the shipped event shape is the default,
+    the environment opts into a different one for a dev/demo run.
+    """
+    cfg = json.loads(json.dumps(EVENT_CONFIG))
+    raw = os.environ.get("SEED_LEVELS_ENABLED", "").strip()
+    if raw:
+        wanted = {int(part) for part in raw.split(",") if part.strip().isdigit()}
+        cfg.setdefault("levels", {})["enabled"] = {str(n): (n in wanted or n == 1) for n in range(1, 5)}
+    return cfg
+
+
 def _window_bounds(now: datetime, entry) -> tuple[datetime | None, datetime | None]:
     """(starts_at, ends_at) for a window entry in either table shape."""
     _status, start, end = entry
@@ -1011,7 +1028,7 @@ def main(
                 "(CAST(:i AS uuid), CAST(:t AS uuid), 'fall-back-2026', 'Fall Back - Full-Stack Software Debugging Challenge', "
                 "'configured', 'Asia/Kolkata', 180, 50, 12, 1, CAST(:c AS jsonb))"
             ),
-            {"i": event_id, "t": tenant_id, "c": json.dumps(EVENT_CONFIG)},
+            {"i": event_id, "t": tenant_id, "c": json.dumps(seeded_event_config())},
         )
         s.execute(
             text(

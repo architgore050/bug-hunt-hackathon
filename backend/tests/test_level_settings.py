@@ -135,3 +135,20 @@ def test_seed_event_schedule_is_the_published_windows(monkeypatch):
     assert windows[3][0] == windows[4][0] == "draft"
     monkeypatch.setenv("SEED_EVENT_SCHEDULE", "synthetic")
     assert seed.level_windows(moment) == seed.LEVEL_WINDOWS
+
+
+def test_seed_levels_enabled_override(monkeypatch):
+    """The seeded event runs the shipped two levels unless SEED_LEVELS_ENABLED
+    opts into more (the live-stack journeys set 1,2,3,4). Level 1 is always on."""
+    import seed
+
+    # The suite's seeded_db fixture flips the module-level EVENT_CONFIG to all
+    # four levels for the other suites; pin the shipped default here.
+    monkeypatch.setattr(seed, "EVENT_CONFIG", {"levels": {"enabled": {"1": True, "2": True, "3": False, "4": False}}})
+    monkeypatch.delenv("SEED_LEVELS_ENABLED", raising=False)
+    assert seed.seeded_event_config()["levels"]["enabled"] == {"1": True, "2": True, "3": False, "4": False}
+    monkeypatch.setenv("SEED_LEVELS_ENABLED", "1,2,3,4")
+    assert seed.seeded_event_config()["levels"]["enabled"] == {"1": True, "2": True, "3": True, "4": True}
+    # An invalid/partial list never disables Level 1 and ignores non-numbers.
+    monkeypatch.setenv("SEED_LEVELS_ENABLED", "3,four")
+    assert seed.seeded_event_config()["levels"]["enabled"] == {"1": True, "2": False, "3": True, "4": False}
