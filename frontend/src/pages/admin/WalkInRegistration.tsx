@@ -197,6 +197,10 @@ export default function WalkInRegistration() {
                     onChange={(e) => setParticipant({ ...participant, name: e.target.value })}
                   />
                 </Field>
+                <p className="muted small">
+                  While Level 1 is running, the team is credited the average Level 1 points of the other teams and
+                  starts at Level 2; Level 1 stays finishable for them. The server computes this, never the client.
+                </p>
                 <Field label="Team" htmlFor="walkin-team" required>
                   <select
                     id="walkin-team"
