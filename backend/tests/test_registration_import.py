@@ -246,11 +246,15 @@ def test_parse_real_layout_all_sections():
         },
         quadra_row("Kanika", "26BAI10354", "kanika@x.edu", "Kanika", "26BAI10354", "T", "T2", "M", "M3", "A", "A4"),
         {1: "46360.0", 26: "https://drive.google.com/open?id=x"},  # response data but no member identity
+        # no top-level leader: the first section member is the form filler/leader
+        {1: "46360.5", 5: "Duo (2): ₹119/-", 8: "Section Leader", 9: "SL1", 10: "Second", 11: "S2"},
+        # top-level leader without a registration number, repeated in the section
+        {1: "46360.6", 2: "Same Person", 5: "Duo (2): ₹119/-", 8: "Same Person", 9: "25XX10001"},
     ]
     data = make_xlsx(rows)
     teams, blank = parse_registration_xlsx(data, filename="t.xlsx")
-    # last row has response data but no member identity -> empty-member marker
-    assert len(teams) == 5
+    # row 5 has response data but no member identity -> empty-member marker
+    assert len(teams) == 7
     assert blank == 0
 
     solo = teams[0]
@@ -280,6 +284,25 @@ def test_parse_real_layout_all_sections():
 
     empty = teams[4]
     assert empty.members == []
+    # the form submitter (first member) is the leader on every team shape
+    assert solo.members[0].is_lead
+    assert duo.members[0].is_lead
+    assert trio.members[0].is_lead
+    assert quadra.members[0].is_lead
+
+    # no top-level leader: the first section member is the form filler/leader
+    no_top = teams[5]
+    assert [m.name for m in no_top.members] == ["Section Leader", "Second"]
+    assert no_top.members[0].is_lead
+    assert not no_top.members[1].is_lead
+
+    # top-level leader without reg no, repeated in the section: one member,
+    # with the section's registration number adopted
+    merged = teams[6]
+    assert len(merged.members) == 1
+    assert merged.members[0].name == "Same Person"
+    assert merged.members[0].registration_id == "25XX10001"
+    assert merged.members[0].is_lead
 
 
 def test_leader_email_from_either_column():
@@ -454,6 +477,17 @@ def test_preview_and_commit_idempotent(staff_client, staff_identity_app_session)
                 text("SELECT count(*) FROM app.teams WHERE event_id=CAST(:e AS uuid)"), {"e": event_id}
             ).scalar_one()
             == teams_before + 2
+        )
+        # Imported template names are provisional until the leader confirms them.
+        assert (
+            s.execute(
+                text(
+                    "SELECT bool_and(name_provisional) FROM app.teams "
+                    "WHERE event_id=CAST(:e AS uuid) AND name LIKE 'Team 0%'"
+                ),
+                {"e": event_id},
+            ).scalar_one()
+            is True
         )
         n = s.execute(
             text(

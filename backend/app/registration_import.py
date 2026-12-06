@@ -511,8 +511,18 @@ def parse_registration_xlsx(data: bytes, filename: str = "registrations.xlsx") -
             if key_reg and key_reg in by_reg:
                 # Same person listed twice (top-level + section); keep first.
                 continue
-            if not key_reg and key_name and key_name in by_name:
-                continue
+            if key_name and key_name in by_name:
+                # Same name again: the top-level leader row is always asked and
+                # may omit the registration number that the section repeats.
+                # Merge only while one side has no registration number; two
+                # members with the same name and DIFFERENT numbers stay distinct.
+                prev_idx = by_name[key_name]
+                prev_reg = deduped[prev_idx].registration_id.lower()
+                if not key_reg or not prev_reg:
+                    if key_reg and not prev_reg:
+                        deduped[prev_idx].registration_id = reg_val
+                        by_reg[key_reg] = prev_idx
+                    continue
             idx = len(deduped)
             deduped.append(
                 ParsedMember(
@@ -1165,10 +1175,12 @@ def commit_registration_import(
         if team_prev.team_status == "to_create":
             team_id = str(uuid7())
             join_code = secrets.token_hex(4).upper()
+            # The template-derived name is provisional: the team leader may
+            # confirm or replace it on first login (migration 0037).
             session.execute(
                 text(
-                    "INSERT INTO app.teams (id, event_id, name, join_code) "
-                    "VALUES (CAST(:id AS uuid), CAST(:e AS uuid), :name, :jc)"
+                    "INSERT INTO app.teams (id, event_id, name, join_code, name_provisional) "
+                    "VALUES (CAST(:id AS uuid), CAST(:e AS uuid), :name, :jc, true)"
                 ),
                 {"id": team_id, "e": event_id, "name": team_prev.proposed_name, "jc": join_code},
             )
