@@ -7,6 +7,8 @@
 #   - its own workspace bind mount,
 #   - its own home directory, /tmp and network namespace (no shared home, no
 #     shared database file, no container-runtime socket),
+#   - unique host ports for the challenge app, reachable from the student's own
+#     laptop over the LAN,
 #   - a hard memory cap and CPU/pids limits.
 #
 # The read-only image layers are shared by all containers (they are not
@@ -17,9 +19,13 @@
 #   agent_pool.sh build
 #   agent_pool.sh start [COUNT]        # default 35
 #   agent_pool.sh status
-#   agent_pool.sh signin STUDENT       # 1-based student number (NO_BROWSER flow)
-#   agent_pool.sh agent STUDENT        # start the CLI for that student
-#   agent_pool.sh shell STUDENT        # shell inside that student's container
+#   agent_pool.sh ports [COUNT]        # student -> unique host port URLs
+#   agent_pool.sh app STUDENT [node|fastapi]
+#   agent_pool.sh agent STUDENT       # durable tmux session running gemini
+#   agent_pool.sh attach STUDENT [agent|app]
+#   agent_pool.sh sessions STUDENT
+#   agent_pool.sh signin STUDENT      # same CLI, with sign-in guidance
+#   agent_pool.sh shell STUDENT       # extra terminals are independent execs
 #   agent_pool.sh measure [COUNTS...]  # default "1 5 10"; prints docker stats
 #   agent_pool.sh stop                # stop and remove containers, keep volumes
 #   agent_pool.sh destroy --yes       # remove containers AND student volumes
@@ -30,9 +36,14 @@
 #   AGENT_STATE_PREFIX     volume name prefix, default bughunt-agent-state
 #   AGENT_WORKSPACES_ROOT  per-student workspace root, default
 #                          $HOME/bughunt-agent-workspaces
+#   AGENT_USER             container user, default vscode (uid 1000)
 #   AGENT_MEMORY_LIMIT     per-container memory cap, default 512m
 #   AGENT_CPUS             per-container CPU cap, default 1
 #   AGENT_STUDENTS         default count, 35
+#   AGENT_APP_A_PORT_BASE  first host port for the Node app (4173), default 41000
+#   AGENT_APP_B_PORT_BASE  first host port for the FastAPI app (8081), default 42000
+#   AGENT_BIND_ADDR        host address for app ports, default 0.0.0.0 (LAN)
+#   AGENT_LAN_IP           organizer laptop LAN IP shown in links; auto-detected
 #   AGENT_SETTLE_SECONDS   wait after starting the CLI before measuring, default 8
 set -euo pipefail
 
@@ -42,15 +53,34 @@ IMAGE="${AGENT_IMAGE:-bughunt-agent:local}"
 PREFIX="${AGENT_PREFIX:-bughunt-agent}"
 STATE_PREFIX="${AGENT_STATE_PREFIX:-bughunt-agent-state}"
 WORKSPACES_ROOT="${AGENT_WORKSPACES_ROOT:-$HOME/bughunt-agent-workspaces}"
+AGENT_USER="${AGENT_USER:-vscode}"
+AGENT_HOME="${AGENT_HOME:-/home/${AGENT_USER}}"
 MEMORY_LIMIT="${AGENT_MEMORY_LIMIT:-512m}"
 CPUS="${AGENT_CPUS:-1}"
 STUDENTS="${AGENT_STUDENTS:-35}"
+APP_A_PORT_BASE="${AGENT_APP_A_PORT_BASE:-41000}"
+APP_B_PORT_BASE="${AGENT_APP_B_PORT_BASE:-42000}"
+BIND_ADDR="${AGENT_BIND_ADDR:-0.0.0.0}"
 SETTLE_SECONDS="${AGENT_SETTLE_SECONDS:-8}"
 LABEL="bughunt.agent.pool=true"
 
 student_id() { printf '%02d' "$1"; }
 container_name() { printf '%s-%s' "$PREFIX" "$(student_id "$1")"; }
 volume_name() { printf '%s-%s' "$STATE_PREFIX" "$(student_id "$1")"; }
+workspace_dir() { printf '%s/student-%s' "$WORKSPACES_ROOT" "$(student_id "$1")"; }
+host_port_a() { printf '%d' "$((APP_A_PORT_BASE + $1 - 1))"; }
+host_port_b() { printf '%d' "$((APP_B_PORT_BASE + $1 - 1))"; }
+
+lan_ip() {
+  if [ -n "${AGENT_LAN_IP:-}" ]; then printf '%s\n' "$AGENT_LAN_IP"; return; fi
+  local detected
+  detected="$(ip route get 1.1.1.1 2>/dev/null \
+    | awk '{for (i = 1; i <= NF; i++) if ($i == "src") {print $(i + 1); exit}}' || true)"
+  if [ -z "$detected" ]; then
+    detected="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+  fi
+  printf '%s\n' "${detected:-127.0.0.1}"
+}
 
 require_student() {
   case "${1:-}" in
@@ -62,6 +92,29 @@ require_student() {
   fi
 }
 
+port_in_use() {
+  local port="$1"
+  if command -v ss >/dev/null 2>&1; then
+    ss -ltn 2>/dev/null | awk 'NR > 1 {print $4}' | grep -qE "[:.]${port}$"
+  else
+    echo "ss is required to check host port availability" >&2
+    exit 2
+  fi
+}
+
+check_ports_free() {
+  local count="$1" i port
+  for i in $(seq 1 "$count"); do
+    for port in "$(host_port_a "$i")" "$(host_port_b "$i")"; do
+      if port_in_use "$port"; then
+        echo "host port $port is already in use; free it or change" >&2
+        echo "AGENT_APP_A_PORT_BASE / AGENT_APP_B_PORT_BASE" >&2
+        exit 2
+      fi
+    done
+  done
+}
+
 cmd_build() {
   docker build -t "$IMAGE" "$SCRIPT_DIR"
 }
@@ -70,10 +123,11 @@ cmd_start() {
   local count="${1:-}" i name volume workspace
   if [ -z "$count" ]; then count="$STUDENTS"; fi
   if [ "$count" -lt 1 ]; then echo "COUNT must be >= 1" >&2; exit 2; fi
+  check_ports_free "$count"
   for i in $(seq 1 "$count"); do
     name="$(container_name "$i")"
     volume="$(volume_name "$i")"
-    workspace="$WORKSPACES_ROOT/student-$(student_id "$i")"
+    workspace="$(workspace_dir "$i")"
     if docker container inspect "$name" >/dev/null 2>&1; then
       echo "skip $name (already exists)"
       continue
@@ -82,6 +136,8 @@ cmd_start() {
     mkdir -p "$workspace"
     # Deliberately no --privileged, no host network, no docker socket mount,
     # and no shared volume: the only writable state is this student's volume.
+    # App ports are published on unique host ports so every student can run
+    # the app at the same time on the same host IP.
     docker run -d --name "$name" \
       --label "$LABEL" \
       --hostname "$name" \
@@ -92,12 +148,18 @@ cmd_start() {
       --pids-limit 256 \
       --security-opt no-new-privileges \
       --tmpfs /tmp:rw,nosuid,nodev,size=256m \
+      --user "$AGENT_USER" \
+      -e HOME="$AGENT_HOME" \
       -e NO_BROWSER=true \
+      -e BROWSER=/bin/true \
       -e GEMINI_TELEMETRY_ENABLED=false \
-      -v "$volume:/home/node/.gemini" \
+      -e MARINA_HOST=0.0.0.0 \
+      -p "${BIND_ADDR}:$(host_port_a "$i"):4173" \
+      -p "${BIND_ADDR}:$(host_port_b "$i"):8081" \
+      -v "$volume:${AGENT_HOME}/.gemini" \
       -v "$workspace:/workspace" \
       "$IMAGE" sleep infinity >/dev/null
-    echo "started $name (volume $volume, workspace $workspace)"
+    echo "started $name (volume $volume, workspace $workspace, app ports $(host_port_a "$i")/$(host_port_b "$i"))"
   done
 }
 
@@ -111,10 +173,27 @@ cmd_all_pool_ids() {
 
 cmd_status() {
   docker ps -a --filter "label=$LABEL" \
-    --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
+    --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
   echo
   echo "student state volumes:"
   docker volume ls --filter "name=^${STATE_PREFIX}-" --format 'table {{.Name}}'
+}
+
+cmd_ports() {
+  local count="${1:-$STUDENTS}" ip i
+  if [ "$count" -lt 1 ] || [ "$count" -gt "$STUDENTS" ]; then
+    echo "COUNT must be between 1 and $STUDENTS" >&2
+    exit 2
+  fi
+  ip="$(lan_ip)"
+  printf '%-8s %-32s %-32s\n' student "Node app (container 4173)" "FastAPI app (container 8081)"
+  for i in $(seq 1 "$count"); do
+    printf '%-8s %-32s %-32s\n' "$(student_id "$i")" \
+      "http://${ip}:$(host_port_a "$i")/" \
+      "http://${ip}:$(host_port_b "$i")/"
+  done
+  echo
+  echo "Open these on the STUDENT's own laptop, not on the organizer host."
 }
 
 cmd_stop() {
@@ -145,24 +224,93 @@ cmd_destroy() {
   echo "student volumes removed"
 }
 
-cmd_exec() {
-  local mode="$1" student="$2" name
+running_container() {
+  local student="$1" name
   require_student "$student"
   name="$(container_name "$student")"
   if ! docker container inspect -f '{{.State.Running}}' "$name" 2>/dev/null | grep -q true; then
     echo "$name is not running; start the pool first" >&2
     exit 2
   fi
-  case "$mode" in
-    signin)
-      echo "Sign in as student $student. The CLI prints a URL; open it in this"
-      echo "student's own browser profile and paste the authorization code back."
-      echo "Never copy ~/.gemini credentials between students."
-      docker exec -it "$name" gemini
+  printf '%s\n' "$name"
+}
+
+app_command() {
+  local student="$1" variant="${2:-auto}" workspace
+  workspace="$(workspace_dir "$student")"
+  if [ "$variant" = auto ]; then
+    if [ -f "$workspace/package.json" ]; then variant=node
+    elif [ -f "$workspace/main.py" ] || [ -f "$workspace/requirements.txt" ]; then variant=fastapi
+    else
+      echo "cannot detect the app variant in $workspace; pass node or fastapi" >&2
+      exit 2
+    fi
+  fi
+  case "$variant" in
+    node) echo "npm start" ;;
+    fastapi)
+      echo "python -m venv .venv 2>/dev/null; .venv/bin/pip install -q -r requirements.txt; exec .venv/bin/python -m uvicorn main:app --host 0.0.0.0 --port 8081"
       ;;
-    agent) docker exec -it "$name" gemini ;;
-    shell) docker exec -it "$name" bash ;;
+    *) echo "variant must be node or fastapi" >&2; exit 2 ;;
   esac
+}
+
+tmux_run() {
+  # Run a command in a durable tmux session. With a terminal, attach to it;
+  # without one (scripts, this verification harness), start it detached.
+  local name="$1" session="$2" command="$3"
+  if [ -t 0 ] && [ -t 1 ]; then
+    docker exec -it "$name" tmux new-session -A -s "$session" "$command"
+  else
+    docker exec -d "$name" tmux new-session -A -d -s "$session" "$command"
+    echo "session '$session' started detached; attach with: $0 attach <student> $session"
+  fi
+}
+
+cmd_app() {
+  local student="$1" variant="${2:-auto}" name command
+  name="$(running_container "$student")"
+  command="$(app_command "$student" "$variant")"
+  echo "student $student app: $command"
+  echo "open http://$(lan_ip):$(host_port_a "$student")/ (Node) or http://$(lan_ip):$(host_port_b "$student")/ (FastAPI) on your own laptop"
+  # tmux keeps the app alive if the terminal closes; -A re-attaches.
+  tmux_run "$name" app "$command"
+}
+
+cmd_agent() {
+  local student="$1" name
+  name="$(running_container "$student")"
+  # tmux keeps the agent alive when the terminal closes or the student
+  # disconnects; -A re-attaches to the running session. When the CLI exits,
+  # the session ends, and the next call starts it again from the cached
+  # credentials in this student's volume.
+  tmux_run "$name" agent gemini
+}
+
+cmd_signin() {
+  local student="$1"
+  echo "Sign in as student $student. The CLI prints a URL; open it in THIS"
+  echo "student's own browser profile and paste the authorization code back."
+  echo "Never copy ~/.gemini credentials between students."
+  cmd_agent "$student"
+}
+
+cmd_attach() {
+  local student="$1" session="${2:-agent}" name
+  name="$(running_container "$student")"
+  docker exec -it "$name" tmux attach -t "$session"
+}
+
+cmd_sessions() {
+  local student="$1" name
+  name="$(running_container "$student")"
+  docker exec "$name" tmux ls
+}
+
+cmd_shell() {
+  local student="$1" name
+  name="$(running_container "$student")"
+  docker exec -it "$name" bash
 }
 
 mib_from_stats() {
@@ -185,7 +333,7 @@ mib_from_size() {
 }
 
 cmd_measure() {
-  local counts=("$@") i n name used limit total max avg per_cap host_total
+  local counts=("$@") i n name used limit total max avg per_cap host_total ids
   if [ "${#counts[@]}" -eq 0 ]; then counts=(1 5 10); fi
   host_total="$(awk '/MemTotal/ {printf "%d", $2 / 1024}' /proc/meminfo)"
   echo "host MemTotal: ${host_total} MiB"
@@ -202,7 +350,6 @@ cmd_measure() {
     done
     sleep "$SETTLE_SECONDS"
     total=0; max=0
-    local ids
     ids="$(cmd_pool_ids)"
     if [ -z "$ids" ]; then echo "no pool containers running" >&2; exit 1; fi
     while read -r name used limit; do
@@ -224,11 +371,15 @@ case "${1:-}" in
   build) cmd_build ;;
   start) cmd_start "${2:-}" ;;
   status) cmd_status ;;
-  signin) cmd_exec signin "${2:-}" ;;
-  agent) cmd_exec agent "${2:-}" ;;
-  shell) cmd_exec shell "${2:-}" ;;
+  ports) cmd_ports "${2:-}" ;;
+  app) cmd_app "${2:-}" "${3:-auto}" ;;
+  agent) cmd_agent "${2:-}" ;;
+  attach) cmd_attach "${2:-}" "${3:-agent}" ;;
+  sessions) cmd_sessions "${2:-}" ;;
+  signin) cmd_signin "${2:-}" ;;
+  shell) cmd_shell "${2:-}" ;;
   measure) shift; cmd_measure "$@" ;;
   stop) cmd_stop ;;
   destroy) cmd_destroy "${2:-}" ;;
-  *) sed -n '2,40p' "$0"; exit 2 ;;
+  *) sed -n '2,52p' "$0"; exit 2 ;;
 esac
