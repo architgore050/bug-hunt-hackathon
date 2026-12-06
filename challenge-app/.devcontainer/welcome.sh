@@ -5,25 +5,34 @@ set -euo pipefail
 
 cat <<'MSG'
 
-=== Marina challenge Codespace ===
-This workspace is ready. Node.js and the Google Gemini CLI are installed, and
-the app dependencies have been fetched. No account or credential is baked in:
-you sign in with your own Google account on first use.
+=== Marina challenge Codespace (Node) ===
+This workspace is ready. Node.js and the open-source Google Gemini CLI are
+installed, and the app dependencies have been fetched. Nothing secret is baked
+in: no account, key, or event token is included, and you sign in with your own
+Google account on first use. The app itself runs offline; the agent needs
+network access to Google.
 
 First run
   1. Start the app:        npm start
   2. Open the forwarded port 4173 (the "Ports" panel has a one-click link).
   3. Start the coding agent:  gemini
-     Pick "Sign in with Google" and complete the browser sign-in. A personal
-     Google account needs no extra setup. A school or Workspace account may ask
-     for a Google Cloud project id first.
+     If offered, pick "Sign in with Google" and complete the browser sign-in.
+     Which options appear depends on Google's current rules for your account;
+     the CLI shows what yours can use. Whether a free allowance exists for
+     your account is set by Google, not by this event.
   4. Paste the Level 3 prompt template from your event brief, then work ticket
-     by ticket. Review every change before you accept it.
+     by ticket. Review every change before you accept it; you own your
+     submission. Check agent/AGENT_RULES.md first.
 
 Good to know
-  - Work only inside this repository. No network installs beyond package.json.
+  - This agent is optional. Whether it may be used for scoring is set by the
+    event rules in force; currently AI tools are prohibited for the main scored
+    task. When in doubt, ask at the organizers desk.
+  - Work only inside this repository. Do not paste secrets or event flag
+    material into the agent. App dependencies come only from package.json.
   - The full guide is in docs/CODESPACE.md.
-  - If the agent hits a quota limit, wait for the reset or continue by hand.
+  - If the agent hits a provider quota limit, wait for the reset or continue
+    by hand. Provider limits are not competition rules.
   - Full manual (no agent) fallback: the same app runs locally with Node 22.
 
 MSG
