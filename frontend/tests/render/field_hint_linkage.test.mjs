@@ -1,9 +1,10 @@
 // Render tests for the shared Field scaffold's describedby linkage: the hint
 // and error text Field renders must be reachable from the control they
 // describe (aria-describedby tied to ids derived from the control id), a
-// control's own aria-describedby (e.g. the roster filter's longer note on
-// Participants) must survive, and a field without hint or error must render
-// the control untouched.
+// control's own aria-describedby (a longer page-level note) must survive, a
+// control beside sibling elements must still be tied (the Challenges upload
+// form's input + datalist pair), and a field without hint or error must
+// render the control untouched.
 
 import { test } from 'node:test'
 import { createElement } from 'react'
@@ -97,6 +98,52 @@ test('Field keeps a control-provided aria-describedby and only extends it', asyn
     assert.ok(
       withHint.includes('aria-describedby="roster-note f-email-hint"'),
       'a hint extends the existing aria-describedby instead of clobbering it',
+    )
+
+    // A caller note that already names the scaffold's own hint id is not
+    // duplicated in the merged attribute.
+    const deduped = renderToString(
+      createElement(
+        Field,
+        { label: 'Filter by email', htmlFor: 'f-email', hint: 'Matches a fragment of the email.' },
+        createElement('input', { id: 'f-email', type: 'search', 'aria-describedby': 'f-email-hint' }),
+      ),
+    )
+    const dedupedBy = /aria-describedby="([^"]*)"/.exec(deduped)
+    assert.ok(dedupedBy, 'the control carries an aria-describedby')
+    assert.equal(
+      dedupedBy?.[1],
+      'f-email-hint',
+      'a token the caller already listed collapses instead of repeating',
+    )
+  } finally {
+    await stop()
+  }
+})
+
+test('Field ties its hint to a control beside a sibling (the input + datalist pair)', async () => {
+  const { load, stop } = await startHarness()
+  try {
+    const { Field } = await load('/src/ui/components.tsx')
+    // Two JSX children hand Field an ARRAY; the regression this pins is that
+    // the array shape must not silently drop the describedby linkage
+    // (Challenges' upload form renders exactly this shape).
+    const html = renderToString(
+      createElement(
+        Field,
+        { label: 'Challenge version id', htmlFor: 'f-ch-id', hint: 'Prefilled after creation; known ids kept in this browser.' },
+        createElement('input', { key: 'ctl', id: 'f-ch-id', className: 'input mono-input', list: 'known-ch-ids' }),
+        createElement('datalist', { key: 'known', id: 'known-ch-ids' }, createElement('option', { value: 'abc' })),
+      ),
+    )
+    assert.ok(html.includes('id="f-ch-id-hint"'), 'the hint div carries an id derived from the control id')
+    assert.ok(
+      html.includes('aria-describedby="f-ch-id-hint"'),
+      'the control is described by the hint text even beside a sibling element',
+    )
+    assert.ok(
+      !html.includes('aria-describedby="known-ch-ids'),
+      'the sibling datalist never receives the control describedby meant for the input',
     )
   } finally {
     await stop()
