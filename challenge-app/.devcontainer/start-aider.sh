@@ -3,7 +3,7 @@
 # and refuses to start without one, so you never run the agent unauthenticated.
 #
 # Any extra arguments are passed straight to Aider, for example:
-#   bash .devcontainer/start-aider.sh --model openrouter/anthropic/claude-3.5-sonnet
+#   bash .devcontainer/start-aider.sh --model <provider>/<model>
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -33,6 +33,11 @@ No API key found. The event does not provide one.
 
 Then run this script again.
 EOF
+  exit 1
+fi
+
+if ! command -v aider >/dev/null 2>&1; then
+  echo "Aider is not installed here. Open this in the Codespace, or run: pipx install aider-chat" >&2
   exit 1
 fi
 

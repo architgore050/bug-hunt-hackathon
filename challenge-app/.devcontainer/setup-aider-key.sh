@@ -11,10 +11,10 @@ CONFIG_DIR="${HOME}/.config/aider"
 CONFIG_FILE="${CONFIG_DIR}/env"
 
 case "$PROVIDER" in
-  gemini)     KEY_NAME="GEMINI_API_KEY";     DEFAULT_MODEL="gemini/gemini-2.0-flash" ;;
+  gemini)     KEY_NAME="GEMINI_API_KEY";     DEFAULT_MODEL="gemini/gemini-2.5-flash" ;;
   openrouter) KEY_NAME="OPENROUTER_API_KEY"; DEFAULT_MODEL="openrouter/google/gemini-2.0-flash-exp:free" ;;
-  openai)     KEY_NAME="OPENAI_API_KEY";     DEFAULT_MODEL="gpt-4o-mini" ;;
-  anthropic)  KEY_NAME="ANTHROPIC_API_KEY";  DEFAULT_MODEL="claude-3-5-sonnet-latest" ;;
+  openai)     KEY_NAME="OPENAI_API_KEY";     DEFAULT_MODEL="openai/gpt-4o-mini" ;;
+  anthropic)  KEY_NAME="ANTHROPIC_API_KEY";  DEFAULT_MODEL="anthropic/claude-sonnet-4-5" ;;
   deepseek)   KEY_NAME="DEEPSEEK_API_KEY";  DEFAULT_MODEL="deepseek/deepseek-chat" ;;
   *)
     echo "Unknown provider '$PROVIDER'. Use: gemini, openrouter, openai, anthropic, deepseek" >&2
@@ -37,8 +37,11 @@ fi
 umask 077
 {
   echo "# Aider credentials for this Codespace. Do not commit this file."
-  echo "export ${KEY_NAME}='${KEY}'"
-  echo "export AIDER_MODEL='${DEFAULT_MODEL}'"
+  # %q keeps keys and model names with quotes or spaces loadable by the shell.
+  printf 'export %s=%q\n' "$KEY_NAME" "$KEY"
+  printf 'export %s=%q\n' "AIDER_MODEL" "${AIDER_MODEL:-$DEFAULT_MODEL}"
+  # Aider samples analytics at random by default; keep usage data local.
+  echo "export AIDER_ANALYTICS=false"
 } > "$CONFIG_FILE"
 chmod 600 "$CONFIG_FILE"
 

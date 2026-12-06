@@ -20,7 +20,8 @@ RUN apt-get update \
 
 USER node
 # Install Aider in its own isolated environment (pipx) and put the launcher on
-# PATH for every shell, including non-interactive ones.
-RUN pipx install aider-chat \
+# PATH for every shell, including non-interactive ones. Pinned so the model
+# names in setup-aider-key.sh stay valid across rebuilds; bump both together.
+RUN pipx install aider-chat==0.86.2 \
     && pipx ensurepath
 ENV PATH="/home/node/.local/bin:${PATH}"
