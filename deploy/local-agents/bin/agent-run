@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Launch one Aider turn in this student's workspace, using only credentials
+# cached in this student's home volume. Used by the durable tmux session.
+set -euo pipefail
+
+cd /workspaces 2>/dev/null || cd "$HOME"
+
+CONFIG="$HOME/.config/aider/env"
+if [ -f "$CONFIG" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$CONFIG"
+  set +a
+fi
+
+if [ -z "${GEMINI_API_KEY:-}${OPENROUTER_API_KEY:-}${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}${DEEPSEEK_API_KEY:-}" ]; then
+  echo "No API key found. Run: bash .devcontainer/setup-aider-key.sh <provider>"
+  exit 1
+fi
+
+ARGS=()
+if [ -n "${AIDER_MODEL:-}" ]; then
+  ARGS+=(--model "$AIDER_MODEL")
+fi
+# Reopening after a disconnect or container restart resumes the saved chat.
+if [ -f .aider.chat.history.md ]; then
+  ARGS+=(--restore-chat-history)
+fi
+
+exec aider "${ARGS[@]}" "$@"

@@ -7,18 +7,21 @@
 #   - a memory cap, a CPU cap, a PID cap, all capabilities dropped
 #   - its own SSH port and keypair, on a network with inter-container
 #     communication disabled
+#   - its own host port for the challenge app (4173 in the container), so
+#     every student can run the app at the same time without a collision
 #
 # Nothing is shared between students: no home directory, no database file,
 # no socket, no credential store.
 #
 # Usage:
-#   ./launch.sh                       # 35 students, ports 2201-2235
+#   ./launch.sh                       # 35 students: SSH 2201-2235, app 4201-4235
 #   ./launch.sh --students 5 --build  # small local test run
 #   ./launch.sh --workspace ../challenge-app-injected
+#   ./launch.sh --public-host 192.168.1.20   # host students should open
 #   ./launch.sh --purge               # destroy containers AND volumes
 #
-# See docs/LOCAL_AGENT_CONTAINERS.md for the RAM budget and the shared-IP
-# provider risks.
+# See docs/LOCAL_AGENT_CONTAINERS.md for the port map, the RAM budget and the
+# shared-IP provider risks.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,6 +32,8 @@ IMAGE="marina-agent-local"
 NETWORK="marina-agents"
 STUDENTS=35
 BASE_PORT=2200
+BASE_APP_PORT=4200
+PUBLIC_HOST=""
 BIND="0.0.0.0"
 MEMORY="512m"
 CPUS="1"
@@ -47,6 +52,8 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --students)   STUDENTS="$2"; shift 2 ;;
     --base-port)  BASE_PORT="$2"; shift 2 ;;
+    --base-app-port) BASE_APP_PORT="$2"; shift 2 ;;
+    --public-host) PUBLIC_HOST="$2"; shift 2 ;;
     --bind)       BIND="$2"; shift 2 ;;
     --memory)     MEMORY="$2"; shift 2 ;;
     --cpus)       CPUS="$2"; shift 2 ;;
@@ -64,6 +71,22 @@ case "$STUDENTS" in
   ''|*[!0-9]*) echo "--students must be a positive integer" >&2; exit 2 ;;
 esac
 [ "$STUDENTS" -ge 1 ] || { echo "--students must be at least 1" >&2; exit 2; }
+for pair in "SSH:$BASE_PORT" "app:$BASE_APP_PORT"; do
+  label="${pair%%:*}"; base="${pair#*:}"
+  case "$base" in
+    ''|*[!0-9]*) echo "the $label base port must be an integer" >&2; exit 2 ;;
+  esac
+  [ $((base + STUDENTS)) -le 65535 ] || { echo "$label port range exceeds 65535" >&2; exit 2; }
+done
+if [ "$BASE_PORT" -le $((BASE_APP_PORT + STUDENTS)) ] && [ "$BASE_APP_PORT" -le $((BASE_PORT + STUDENTS)) ]; then
+  echo "the SSH and app port ranges overlap; pick different base ports" >&2
+  exit 2
+fi
+
+if [ -z "$PUBLIC_HOST" ]; then
+  PUBLIC_HOST="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  [ -n "$PUBLIC_HOST" ] || PUBLIC_HOST="127.0.0.1"
+fi
 
 if [ -z "$WORKSPACE" ]; then
   if [ -d "$REPO_ROOT/challenge-app-injected" ]; then
@@ -107,6 +130,7 @@ for i in $(seq 1 "$STUDENTS"); do
   home="marina-agent-$i-home"
   work="marina-agent-$i-work"
   port=$((BASE_PORT + i))
+  app_port=$((BASE_APP_PORT + i))
   keydir="$KEYS_DIR/$i"
 
   if [ "$RECREATE" = 1 ]; then
@@ -155,6 +179,12 @@ for i in $(seq 1 "$STUDENTS"); do
       --security-opt no-new-privileges \
       --network "$NETWORK" \
       -p "$BIND:$port:2222" \
+      -p "$BIND:$app_port:4173" \
+      -e STUDENT_ID="$i" \
+      -e SSH_PORT="$port" \
+      -e APP_PORT="$app_port" \
+      -e APP_URL="http://$PUBLIC_HOST:$app_port" \
+      -e PUBLIC_HOST="$PUBLIC_HOST" \
       -v "$home:/home/node" \
       -v "$work:/workspaces" \
       "$IMAGE" >/dev/null
@@ -162,8 +192,15 @@ for i in $(seq 1 "$STUDENTS"); do
 done
 
 echo
-echo "[agents] $STUDENTS container(s) ready on ports $((BASE_PORT + 1))-$((BASE_PORT + STUDENTS))"
+echo "[agents] $STUDENTS container(s) ready on host $PUBLIC_HOST"
+echo "[agents] port map (student: SSH port, app URL):"
+printf '  %-8s %-8s %s\n' "student" "ssh" "app"
+for i in $(seq 1 "$STUDENTS"); do
+  printf '  %-8s %-8s %s\n' "$i" "$((BASE_PORT + i))" "http://$PUBLIC_HOST:$((BASE_APP_PORT + i))/"
+done
+echo
 echo "[agents] keys: $KEYS_DIR/<student>/id_ed25519"
-echo "[agents] connect: ssh -i $KEYS_DIR/1/id_ed25519 -p $((BASE_PORT + 1)) node@<this-host-ip>"
+echo "[agents] connect: ssh -i $KEYS_DIR/1/id_ed25519 -p $((BASE_PORT + 1)) node@$PUBLIC_HOST"
+echo "[agents] inside the container: 'agent' (durable Aider), 'app-start' (challenge app), 'ports'"
 echo "[agents] each student then runs: bash .devcontainer/setup-aider-key.sh <provider>"
 echo "[agents] stop: $HERE/stop.sh    purge: $HERE/stop.sh --purge"

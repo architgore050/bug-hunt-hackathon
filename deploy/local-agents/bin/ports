@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Print this student's ports and the URL to open in their own browser.
+set -euo pipefail
+if [ -f "$HOME/.config/marina/ports.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$HOME/.config/marina/ports.env"
+  set +a
+fi
+echo "student: ${STUDENT_ID:-unknown}"
+echo "ssh:     ${SSH_PORT:-unknown}  (ssh -p <port> node@<organizer-host>)"
+echo "app:     ${APP_PORT:-unknown}"
+if [ -n "${APP_URL:-}" ]; then
+  echo "open:    ${APP_URL}"
+else
+  echo "open:    unknown (container started outside deploy/local-agents/launch.sh)"
+fi

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Show whether the challenge app is running and whether it answers.
+set -euo pipefail
+if tmux has-session -t app 2>/dev/null; then
+  echo "[app] tmux session: running"
+else
+  echo "[app] tmux session: not running"
+fi
+if curl -fsS -o /dev/null http://127.0.0.1:4173/ 2>/dev/null; then
+  echo "[app] http://127.0.0.1:4173: answering inside the container"
+else
+  echo "[app] http://127.0.0.1:4173: no answer"
+fi
+app-url

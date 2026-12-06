@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Stop the challenge app running in this student's container.
+set -euo pipefail
+if tmux has-session -t app 2>/dev/null; then
+  tmux kill-session -t app
+  echo "[app] stopped"
+else
+  echo "[app] not running"
+fi

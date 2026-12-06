@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Print the last output of the challenge app session.
+set -euo pipefail
+if tmux has-session -t app 2>/dev/null; then
+  tmux capture-pane -pt app -S -200
+else
+  echo "[app] not running"
+  exit 1
+fi

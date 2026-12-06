@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Start the challenge app inside this student's container, in its own tmux
+# session so it keeps running after the terminal closes.
+#
+# The app listens on 4173 inside the container. The launcher maps that to a
+# unique host port per student, so every student can run it at the same time.
+set -euo pipefail
+
+SESSION="app"
+
+cd /workspaces
+
+if tmux has-session -t "$SESSION" 2>/dev/null; then
+  echo "[app] already running in tmux session '$SESSION'"
+else
+  # 0.0.0.0, not the app's 127.0.0.1 default: the host port mapping forwards
+  # to the container interface, so a loopback-only listener is unreachable.
+  tmux new-session -d -s "$SESSION" -c /workspaces \
+    "MARINA_HOST=0.0.0.0 node server.js; echo; echo '[app exited] press Enter to close this window'; read"
+fi
+
+# Wait for the listener, then show the URL the student should open.
+for _ in $(seq 1 20); do
+  if curl -fsS -o /dev/null http://127.0.0.1:4173/ 2>/dev/null; then
+    break
+  fi
+  sleep 0.3
+done
+app-url

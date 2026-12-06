@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Print the URL for this student's challenge app.
+set -euo pipefail
+# Docker -e variables only reach PID 1; the entrypoint saves them here so
+# every SSH session sees the same port map.
+if [ -f "$HOME/.config/marina/ports.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$HOME/.config/marina/ports.env"
+  set +a
+fi
+if [ -n "${APP_URL:-}" ]; then
+  echo "${APP_URL}"
+else
+  echo "App URL unknown (container started outside deploy/local-agents/launch.sh)"
+fi

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Attach to this student's durable Aider session, creating it if needed.
+#
+# The session lives in tmux inside the container: closing the terminal or
+# losing the SSH connection does not stop the agent. Re-running "agent"
+# reattaches while it runs, or relaunches it from cached credentials and the
+# saved chat history after it exits or the container restarts.
+set -euo pipefail
+
+SESSION="agent"
+
+# Same credential check as agent-run, up front, so a missing key is a clear
+# message instead of a tmux window that opens and closes.
+CONFIG="$HOME/.config/aider/env"
+if [ -f "$CONFIG" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$CONFIG"
+  set +a
+fi
+if [ -z "${GEMINI_API_KEY:-}${OPENROUTER_API_KEY:-}${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}${DEEPSEEK_API_KEY:-}" ]; then
+  echo "No API key found. Run: bash .devcontainer/setup-aider-key.sh <provider>"
+  exit 1
+fi
+
+if tmux has-session -t "$SESSION" 2>/dev/null; then
+  exec tmux attach -t "$SESSION"
+fi
+
+cd /workspaces 2>/dev/null || cd "$HOME"
+tmux new-session -d -s "$SESSION" -c "$PWD" "agent-run"
+exec tmux attach -t "$SESSION"

@@ -36,8 +36,22 @@ RUN mkdir -p /opt/home-skel \
 # does not inherit a second (large) install through Docker's volume copy-up.
 RUN rm -rf /home/node/.local
 
-# Interactive SSH sessions start in the challenge workspace.
-RUN printf '\n# Start in the challenge workspace when it exists.\n[ -d /workspaces ] && cd /workspaces\n' >> /etc/bash.bashrc
+# Interactive SSH sessions start in the challenge workspace, and never try to
+# open a browser: the student's browser is on the student's laptop, not on the
+# organizer's host. Tools that honor BROWSER become no-ops and print the URL.
+# (Docker ENV alone does not reach sshd sessions, so set it in the shell
+# startup files too.)
+ENV BROWSER=true \
+    NO_BROWSER=1
+RUN printf '\n# Start in the challenge workspace when it exists.\n[ -d /workspaces ] && cd /workspaces\nexport BROWSER=true NO_BROWSER=1\n' >> /etc/bash.bashrc \
+    && printf 'export BROWSER=true\nexport NO_BROWSER=1\n' > /etc/profile.d/00-marina.sh
+
+# Per-student helper commands: agent, app-start, app-stop, app-status,
+# app-logs, app-url, ports.
+COPY bin/ /usr/local/bin/
+RUN chmod 0755 /usr/local/bin/agent /usr/local/bin/agent-run \
+    /usr/local/bin/app-start /usr/local/bin/app-stop /usr/local/bin/app-status \
+    /usr/local/bin/app-logs /usr/local/bin/app-url /usr/local/bin/ports
 
 COPY sshd_config /etc/ssh/sshd_config_student
 COPY entrypoint.sh /usr/local/bin/student-entrypoint
