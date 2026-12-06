@@ -238,7 +238,24 @@ STAFF_ENV_ALLOWED = {
 # keeping it in the worker env would preserve the exact cross-plane key
 # exposure D-005 records. FRONTEND_ORIGIN stays forbidden (the evaluator has
 # no HTTP surface).
-WORKER_ENV_ALLOWED = {"DATABASE_URL_APP", "DATABASE_URL_GT", "ENVIRONMENT", "VERIFICATION_SECRET"}
+# LLM scoring settings live on the worker only: the evaluator is the single
+# process that calls the model endpoint, so the endpoint URL, model, key and
+# mixing weights never reach the participant or staff API services.
+WORKER_ENV_ALLOWED = {
+    "DATABASE_URL_APP",
+    "DATABASE_URL_GT",
+    "ENVIRONMENT",
+    "VERIFICATION_SECRET",
+    "LLM_SCORING_ENABLED",
+    "LLM_SCORING_BASE_URL",
+    "LLM_SCORING_MODEL",
+    "LLM_SCORING_API_KEY",
+    "LLM_SCORING_TIMEOUT_S",
+    "LLM_SCORING_MAX_ATTEMPTS",
+    "LLM_SCORING_DETERMINISTIC_WEIGHT",
+    "LLM_SCORING_LLM_WEIGHT",
+    "LLM_SCORING_SESSION_ID",
+}
 
 
 def dsn_role(raw):
