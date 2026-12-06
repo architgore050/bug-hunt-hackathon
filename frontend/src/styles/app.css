@@ -2585,3 +2585,136 @@ html {
     justify-items: start;
   }
 }
+
+/* Venue projector: full-screen, readable across a room. Reuses the shared
+   Podium component at projector scale; no chrome, no shadows, no gradients. */
+.projector {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 3vh;
+  padding: 4vh 4vw;
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.projector__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2vw;
+  border-bottom: 1px solid var(--line-strong);
+  padding-bottom: 2vh;
+}
+
+.projector__event {
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 3vw, 3.5rem);
+  letter-spacing: 0.02em;
+}
+
+.projector__mode {
+  font-family: var(--font-mono);
+  font-size: clamp(0.9rem, 1.6vw, 1.6rem);
+  color: var(--muted);
+  letter-spacing: 0.18em;
+  text-align: right;
+}
+
+.projector__stage {
+  flex: 1;
+  display: flex;
+  align-items: center;
+}
+
+.projector__board {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  display: grid;
+  gap: 1.6vh;
+}
+
+.projector__row {
+  display: grid;
+  grid-template-columns: 8ch 1fr auto;
+  align-items: baseline;
+  gap: 2vw;
+  padding: 1.6vh 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.projector__row.is-podium-place {
+  border-bottom-color: var(--signal);
+}
+
+.projector__rank {
+  font-family: var(--font-mono);
+  font-size: clamp(1.2rem, 2.6vw, 3rem);
+  color: var(--muted);
+}
+
+.projector__team {
+  font-family: var(--font-display);
+  font-size: clamp(2rem, 4.5vw, 5.5rem);
+  line-height: 1;
+}
+
+.projector__points {
+  font-family: var(--font-display);
+  font-size: clamp(1.6rem, 3.4vw, 4rem);
+  font-variant-numeric: tabular-nums;
+}
+
+.projector__points small {
+  font-family: var(--font-mono);
+  font-size: 0.3em;
+  color: var(--muted);
+  margin-left: 0.4em;
+}
+
+.projector__podium {
+  width: 100%;
+}
+
+.projector__podium .podium {
+  gap: 2vw;
+  margin: 0;
+}
+
+.projector__podium .podium__card {
+  padding: 4vh 2.4vw;
+  gap: 2vh;
+  border-width: 2px;
+}
+
+.projector__podium .podium__rank {
+  font-size: clamp(1rem, 1.8vw, 2rem);
+  letter-spacing: 0.14em;
+}
+
+.projector__podium .podium__card strong {
+  font-size: clamp(2rem, 4.4vw, 5.5rem);
+  white-space: normal;
+  overflow: visible;
+  line-height: 1.02;
+}
+
+.projector__podium .podium__score {
+  font-size: clamp(2.6rem, 7vw, 9rem);
+}
+
+.projector__podium .podium__score small {
+  font-size: 0.25em;
+}
+
+.projector__podium .podium__card.is-place-1 {
+  border-top-width: 8px;
+}
+
+@media (max-width: 900px) {
+  .projector__podium .podium {
+    grid-template-columns: 1fr;
+  }
+}

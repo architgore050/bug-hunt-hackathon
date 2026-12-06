@@ -28,6 +28,7 @@ const NAV: NavItem[] = [
   { to: '/walkin', label: 'Walk-in registration', icon: PlusIcon },
   { to: '/admin/evaluations', label: 'Evaluations', icon: ClipboardCheckIcon },
   { to: '/admin/scoreboard', label: 'Scoreboard', icon: TrophyIcon },
+  { to: '/admin/podium', label: 'Podium', icon: TrophyIcon },
   { to: '/admin/malpractice', label: 'Malpractice & Activity', icon: IncidentIcon },
   { to: '/admin/infrastructure', label: 'Infrastructure', icon: ServerIcon },
   { to: '/admin/event-config', label: 'Setup', icon: SlidersIcon },
