@@ -21,8 +21,8 @@ export default function AdminLogin() {
   // from target the shared RequireRole guard attached when it bounced them
   // here. Only staff roles redirect: this artifact serves no participant
   // routes, and the server refuses a participant credential here (403
-  // AUTH_WRONG_PORTAL), so a signed-in participant keeps the note below that
-  // points at the public site instead of being routed into a missing console.
+  // AUTH_WRONG_PORTAL), so a signed-in participant stays on this page (the
+  // signed-in note) instead of being routed into a missing console.
   useEffect(() => {
     if (status === 'authed' && user && (user.role === 'admin' || user.role === 'organizer' || user.role === 'reviewer')) {
       const from = (location.state as { from?: string } | null)?.from

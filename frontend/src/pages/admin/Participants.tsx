@@ -415,13 +415,15 @@ Participants without a password choose one at first sign-in. Staff receive an ad
                     </select>
                   </Field>
                   <Field label="Filter by email" htmlFor="roster-email-filter">
+                    {/* No aria-describedby: the roster-filter-note id this
+                        input once referenced never rendered anywhere on this
+                        page, so the reference was dangling. */}
                     <input
                       id="roster-email-filter"
                       className="input mono-input"
                       type="search"
                       value={emailFilter}
                       placeholder="e.g. vitstudent"
-                      aria-describedby="roster-filter-note"
                       onChange={(e) => setEmailFilter(e.target.value)}
                     />
                   </Field>

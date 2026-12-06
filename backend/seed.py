@@ -873,6 +873,7 @@ def main(
                 "DELETE FROM app.time_adjustments",
                 "DELETE FROM app.warnings",
                 "DELETE FROM app.incidents",
+                "DELETE FROM app.participant_event_selections",
                 "DELETE FROM app.stages",
                 "DELETE FROM app.team_members",
                 "DELETE FROM app.teams",
