@@ -261,7 +261,7 @@ def seed_reset() -> bool:
     if not compose_ps():
         finding("compose stack not detected; cannot seed via docker. Start scripts/run_dev.sh or docker compose up first.")
         return False
-    code = "import seed, sys; sys.argv=['seed.py','--reset']; seed.main()"
+    code = "import seed; seed.main(reset=True); print('seed reset OK')"
     rc, out = compose_run_python(code)
     ok = rc == 0
     check("seed.py --reset", ok, out[-400:])
@@ -331,6 +331,12 @@ def phase_preflight() -> str | None:
     # resolve the event
     oc = staff_client("organizer@example.com")
     step_up(oc)
+    # P0: audit-chain health is a pre-event gate, not a release-time surprise.
+    av = oc.get(f"{STAFF}/v1/admin/audit/verify").json()
+    check("audit hash chain intact (pre-event gate)", av.get("intact") is True, str(av)[:200])
+    if not av.get("intact"):
+        finding("audit hash chain is BROKEN; all result release is fail-closed until it is repaired "
+                "(re-provision the DB or restore the chain). broken_at=%s" % av.get("broken_at"))
     evs = oc.get(f"{STAFF}/v1/admin/events").json()["events"]
     if not evs:
         check("an event exists", False, "no events")
