@@ -684,6 +684,8 @@ jobs:
         run: python scripts/flag_hygiene_lint.py
       - name: Participant docs consistency (AUD-007 / DEC-3)
         run: python scripts/docs_consistency_lint.py
+      - name: Codespace builder tests (offline)
+        run: python scripts/tests/test_codespace_builder.py
 
   # -------------------------------------------------------- container smoke ---
   # PR #84 review follow-up (TODO section 4): the container path used to be
