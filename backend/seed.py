@@ -229,6 +229,10 @@ EVENT_CONFIG = {
     # 200-char bound, 10 s wall, output cap); the code default stays FALSE.
     "levels": {"enabled": {"1": True, "2": True, "3": False, "4": False}},
     "execution": {"practice_enabled": True, "min_level": 2, "free_form": True},
+    # Owner decision for Fall Back: the participant leaderboard stays open for
+    # every round (standings only; verdicts and per-submission feedback remain
+    # gated by the release markers). The code default is False.
+    "leaderboard": {"always_visible": True},
     "scoring": {
         "weights": {"functional_test": 0.5, "code_review": 0.3, "evidence_report": 0.2},
         "ctf_bonus_cap_points": 100,
