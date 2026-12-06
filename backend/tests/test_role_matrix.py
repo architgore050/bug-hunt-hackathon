@@ -176,6 +176,8 @@ def test_committed_matrix_scopes_review_actions_to_reviewers():
     assert ROLE_MATRIX["review.release"] == frozenset({"reviewer"})
     # Monitor-only: organizers/admins keep the read surface, not the actions.
     assert ROLE_MATRIX["review.view"] == frozenset({"reviewer", "organizer", "admin"})
+    # Walk-in registration: every staff role may register (DEC-6).
+    assert ROLE_MATRIX["participant.register"] == frozenset({"reviewer", "organizer", "admin"})
 
 
 def test_committed_matrix_is_valid_json():
