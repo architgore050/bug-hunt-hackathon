@@ -375,7 +375,9 @@ def _read_xlsx_shared_strings(zf: zipfile.ZipFile) -> list[str]:
     """Read xl/sharedStrings.xml if present."""
     if "xl/sharedStrings.xml" not in zf.namelist():
         return []
-    root = ET.fromstring(_read_zip_member(zf, "xl/sharedStrings.xml"))
+    # Staff-only, step-up-gated upload; the member is size-bounded above and
+    # ElementTree resolves no external entities.
+    root = ET.fromstring(_read_zip_member(zf, "xl/sharedStrings.xml"))  # nosec B314
     strings: list[str] = []
     for si in root.findall("s:si", _XML_NS):
         parts = [t.text or "" for t in si.findall(".//s:t", _XML_NS)]
@@ -391,7 +393,8 @@ def _read_xlsx_sheet_rows(zf: zipfile.ZipFile, shared_strings: list[str]) -> lis
     if not sheet_paths:
         raise ApiError("VALIDATION_ERROR", details={"file": "No worksheet found in .xlsx archive."})
 
-    sheet_root = ET.fromstring(_read_zip_member(zf, sheet_paths[0]))
+    # Same bounded, staff-only workbook input as sharedStrings.
+    sheet_root = ET.fromstring(_read_zip_member(zf, sheet_paths[0]))  # nosec B314
     parsed_rows: list[tuple[int, dict[int, str]]] = []
     for row_el in sheet_root.findall(".//s:row", _XML_NS):
         r_attr = row_el.attrib.get("r")
