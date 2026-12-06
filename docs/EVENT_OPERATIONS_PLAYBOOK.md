@@ -133,8 +133,12 @@ one of them writes an audit entry.
    "Hash chain intact". A broken chain before doors is a stop-and-investigate
    condition.
 6. Confirm account provisioning in Admin > Participants. An administrator
-   registers each participant with an email, name and team assignment. There
-   are no invite tokens, activation URLs or public activation endpoint. On
+   registers each participant with an email, name and team assignment.
+   Last-minute and on-the-day arrivals are added by any staff role (admin,
+   organizer, reviewer) from the registration-desk **Walk-in registration**
+   page (`/walkin`, also linked in the admin sidebar and the reviewer console
+   navigation); see `docs/WALKIN_REGISTRATION.md`.
+   There are no invite tokens, activation URLs or public activation endpoint. On
    first sign-in, only a registered participant who already belongs to a team
    may choose an initial password. Staff accounts are created through
    `POST /v1/auth/register` with an administrator-assigned password and
