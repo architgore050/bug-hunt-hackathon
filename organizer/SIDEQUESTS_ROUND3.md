@@ -125,5 +125,5 @@ bootstrap does this automatically.
 ### Reset in-app digest state (SQ-7)
 Because `/api/audit/digest` holds in-process state, reset it cleanly between runs with:
 ```bash
-curl -X POST http://localhost:4173/api/audit/digest/reset
+curl -X POST http://localhost:4172/api/audit/digest/reset
 ```

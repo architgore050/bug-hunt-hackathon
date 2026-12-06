@@ -25,7 +25,7 @@ if [ -f package.json ]; then
   else
     npm install --no-audit --no-fund
   fi
-  echo "Option A ready: run 'bash start-app.sh' and open your mapped port (or the forwarded port 4173 in a Codespace)."
+  echo "Option A ready: run 'bash start-app.sh' and open your mapped port (or the forwarded port 4172 in a Codespace; the split frontend server is 4173)."
   echo
 fi
 
@@ -41,7 +41,7 @@ if [ -f requirements.txt ]; then
   fi
   ./.venv/bin/pip install --upgrade pip >/dev/null
   ./.venv/bin/pip install -r requirements.txt
-  echo "Option B ready: run 'bash start-app.sh' and open your mapped port (or the forwarded port 8081 in a Codespace)."
+  echo "Option B ready: run 'bash start-app.sh' and open your mapped port (or the forwarded port 4174 in a Codespace; the nginx front is 4175)."
   echo
 fi
 

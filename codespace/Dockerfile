@@ -5,7 +5,8 @@
 #
 # On top we add:
 #   - Python 3 + pip + nginx, so the same image runs BOTH challenge options
-#     (Option A is Node/Express on :4173, Option B is FastAPI + nginx on :8081).
+#     (Option A is Node/Express on :4172, with a split frontend server on :4173;
+#     Option B is FastAPI on :4174, with nginx on :4175).
 #     A standalone CPython 3.12 (python3.12, via uv) satisfies Option B's
 #     "Python 3.12 or newer" requirement; system python3 (3.11) stays for any
 #     incidental tooling.
