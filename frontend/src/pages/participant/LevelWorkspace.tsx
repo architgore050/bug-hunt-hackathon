@@ -86,7 +86,6 @@ import {
   createDraftAutosave,
 } from '../../lib/workspace-sync/legacy-draft'
 import type { DraftAutosaveStatus } from '../../lib/workspace-sync/legacy-draft'
-import { CommandPanel } from '../../components/workspace/editor/CommandPanel'
 import { TerminalPanel } from '../../components/workspace/editor/TerminalPanel'
 import { useTerminalConsole } from '../../lib/terminal-jobs'
 import { ArtifactsPanel } from '../../components/workspace/ArtifactsPanel'
@@ -155,6 +154,7 @@ export default function LevelWorkspace() {
           execution_enabled?: boolean
           execution_min_level?: number
           execution_practice_enabled?: boolean
+          execution_free_form?: boolean
           levels_enabled?: Record<string, boolean>
         }>('/v1/config')
       } catch {
@@ -169,6 +169,7 @@ export default function LevelWorkspace() {
   // Level 1 never has one, whatever the config says.
   const executionMinLevel = configQ.data?.execution_min_level ?? 3
   const practiceEnabled = configQ.data?.execution_practice_enabled === true
+  const executionFreeForm = configQ.data?.execution_free_form === true
   const terminalAllowed = n >= 2 && n >= executionMinLevel && practiceEnabled
 
   /* ---------- workspace state ---------- */
@@ -718,6 +719,7 @@ export default function LevelWorkspace() {
     challengeVersionId: ws?.challenge_id ?? null,
     disabled: !(editable || terminalAllowed),
     executionEnabled,
+    freeForm: executionFreeForm,
     minLevel: executionMinLevel,
     allowedCommands: ws?.allowed_commands ?? null,
   })
@@ -810,7 +812,7 @@ export default function LevelWorkspace() {
     railItems.push(
       {
         id: 'build',
-        label: 'Build and run',
+        label: 'Terminal',
         icon: TerminalCaretIcon,
         active: bottomOpen && bottomTab === 'build',
         onSelect: () => {
@@ -833,7 +835,7 @@ export default function LevelWorkspace() {
     if (terminalAllowed) {
       railItems.push({
         id: 'build',
-        label: 'Test suite terminal',
+        label: 'Terminal',
         icon: TerminalCaretIcon,
         active: bottomOpen && bottomTab === 'build',
         onSelect: () => {
@@ -863,13 +865,13 @@ export default function LevelWorkspace() {
 
   const bottomTabs = editable
     ? [
-        { id: 'build' as const, label: 'Build and run' },
+        { id: 'build' as const, label: 'Terminal' },
         { id: 'artifacts' as const, label: 'My artifacts' },
         { id: 'outbox' as const, label: 'Outbox' },
       ]
     : terminalAllowed
       ? [
-          { id: 'build' as const, label: 'Test suite' },
+          { id: 'build' as const, label: 'Terminal' },
           { id: 'outbox' as const, label: 'Outbox' },
         ]
       : [{ id: 'outbox' as const, label: 'Outbox' }]
@@ -1219,31 +1221,14 @@ export default function LevelWorkspace() {
             onTab={(id) => setBottomTab(id as BottomTabId)}
           >
             {(editable || terminalAllowed) && bottomTab === 'build' && (
-              /* v3.6 component 3: the bottom "Build and run" tab is the
-                 terminal panel - a terminal-style front-end over the SAME
-                 shipped execution flow CommandPanel drives (session ->
-                 lease -> practice dispatch 202 -> 2 s poller). The console
-                 state is owned at PAGE scope (useTerminalConsole above), so
-                 switching bottom tabs never stops the pollers. Gating: the
-                 panel mounts only when /v1/config reports
-                 execution_enabled === true; the legacy runner_enabled flag
-                 is NOT a substitute (it covers the editor-side command
-                 surface, not the practice runner). While the execution
-                 runner is off or the config query is unresolved, the
-                 shipped CommandPanel renders (main's dropdown-first runner
-                 surface) with the server-published allowlist. */
-              configQ.data?.execution_enabled === true ? (
-                <TerminalPanel console={terminalConsole} disabled={!(editable || terminalAllowed)} />
-              ) : (
-                <CommandPanel
-                  workspaceId={syncWorkspaceId}
-                  levelNo={ws.level_no}
-                  minLevel={executionMinLevel}
-                  challengeVersionId={ws.challenge_id}
-                  allowedCommands={ws.allowed_commands ?? null}
-                  disabled={false}
-                />
-              )
+              /* The bottom terminal tab: ONE prompt over the shipped
+                 execution flow (session -> lease -> practice dispatch 202 ->
+                 2 s poller). The console state is owned at PAGE scope
+                 (useTerminalConsole above), so switching bottom tabs never
+                 stops the pollers. Free-form input follows
+                 execution.free_form from /v1/config; with the gate off typed
+                 text resolves against the server allowlist. */
+              <TerminalPanel console={terminalConsole} disabled={!(editable || terminalAllowed)} />
             )}
             {editable && bottomTab === 'artifacts' && (
               <ArtifactsPanel

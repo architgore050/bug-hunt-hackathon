@@ -21,6 +21,7 @@ destroyed at freeze/expiry/cancellation/worker loss.
 
 from __future__ import annotations
 
+import shlex
 from datetime import datetime
 
 import jwt as pyjwt
@@ -329,6 +330,80 @@ def decode_session_lease(token: str) -> dict:
 
 # --- participant command dispatch (§10.0) ----------------------------------------
 
+# Free-form terminal input bound: the same 200-character ceiling the API
+# schema enforces, re-checked here so a caller that bypasses the schema (or a
+# future route) still cannot enqueue an unbounded command line.
+COMMAND_TEXT_MAX_CHARS = 200
+
+# Unquoted shell operator punctuation. Quoted punctuation is ordinary argv
+# content (python3 -c "print(6*7)" has parentheses), so the lexer below only
+# reports UNQUOTED runs as operators.
+_SHELL_PUNCTUATION = "|&;<>"
+
+
+def parse_free_form_command(command_text: str) -> list[str]:
+    """Validate one typed command line and return its argv.
+
+    The execution plane runs a single argv with NO shell, so the only thing a
+    shell operator could do here is be passed as a literal argument. Shell
+    metacharacters are therefore rejected (never interpreted): unquoted
+    operators (| & ; < >, including 2>&1 style redirections), command
+    substitution (backtick, ``$(``), and multi-line input. Quotes are parsed
+    with POSIX shlex rules, so quoted content may contain anything.
+    """
+    text = command_text.strip()
+    if not text:
+        raise ApiError("VALIDATION_ERROR", details={"command_text": "A command is required."})
+    if len(text) > COMMAND_TEXT_MAX_CHARS:
+        raise ApiError(
+            "VALIDATION_ERROR",
+            details={"command_text": f"At most {COMMAND_TEXT_MAX_CHARS} characters."},
+        )
+    if any(ch in text for ch in ("\n", "\r", "\x00")):
+        raise ApiError("VALIDATION_ERROR", details={"command_text": "One line only."})
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=_SHELL_PUNCTUATION)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        argv = list(lexer)
+    except ValueError:
+        raise ApiError("VALIDATION_ERROR", details={"command_text": "Unbalanced quotes."}) from None
+    if not argv:
+        raise ApiError("VALIDATION_ERROR", details={"command_text": "A command is required."})
+    for token in argv:
+        if token and all(ch in _SHELL_PUNCTUATION or ch.isdigit() for ch in token) and any(
+            ch in _SHELL_PUNCTUATION for ch in token
+        ):
+            raise ApiError(
+                "VALIDATION_ERROR",
+                details={
+                    "command_text": f"Shell operator '{token}' is not supported; the terminal runs one argv without a shell."
+                },
+            )
+        if "`" in token or "$(" in token:
+            raise ApiError(
+                "VALIDATION_ERROR",
+                details={"command_text": "Command substitution is not supported; the terminal runs one argv without a shell."},
+            )
+    return argv
+
+
+def _free_form_profile_id(session: Session, session_profile: str | None) -> str | None:
+    """Pick the toolchain profile for a typed command: the admitted session's
+    profile when set, else the first READY profile (deterministic order). None
+    is returned honestly when nothing is ready; dispatch then records the
+    stable TOOLCHAIN_UNAVAILABLE failure instead of inventing a profile."""
+    if session_profile:
+        return str(session_profile)
+    row = session.execute(
+        text(
+            "SELECT toolchain_profile_id FROM app.toolchain_profiles WHERE status = 'ready' "
+            "AND base_image_digest IS NOT NULL AND base_image_digest <> '' AND base_image_digest_verified "
+            "ORDER BY toolchain_profile_id LIMIT 1"
+        )
+    ).first()
+    return str(row[0]) if row else None
+
 
 def queue_practice_command(
     session: Session,
@@ -337,12 +412,19 @@ def queue_practice_command(
     event_id: str,
     session_id: str,
     challenge_version_id: str,
-    command_key: str,
     lease_claims: dict,
+    command_key: str | None = None,
+    command_text: str | None = None,
     now: datetime | None = None,
 ) -> dict:
-    """Validate session/team/level/lease/watermark/allowlist, then dispatch ONE
-    P2_PRACTICE job to the isolated fallback (§10.0)."""
+    """Validate session/team/level/lease/watermark and dispatch ONE
+    P2_PRACTICE job to the isolated fallback (§10.0).
+
+    The event's ``execution.free_form`` gate decides whether a typed
+    ``command_text`` is accepted; when it is off only the server-published
+    allowlist (``command_key``) runs. Both paths share the same session,
+    lease, watermark, member, bound and sandbox checks.
+    """
     from ..feature_flags import is_enabled as flag_enabled
 
     if not flag_enabled("flag_execution_enabled"):
@@ -407,22 +489,43 @@ def queue_practice_command(
     ).first()
     if member is None:
         raise ApiError("AUTH_FORBIDDEN")
-    cmd = (
-        session.execute(
-            text(
-                "SELECT command_template, toolchain_profile_id, cwd FROM app.challenge_commands "
-                "WHERE challenge_version_id = CAST(:c AS uuid) AND command_key = :k AND enabled"
-            ),
-            {"c": challenge_version_id, "k": command_key},
+    if command_key is not None and command_text is not None:
+        raise ApiError("VALIDATION_ERROR", details={"command": "Send command_key or command_text, not both."})
+    if command_key is None and command_text is None:
+        raise ApiError("VALIDATION_ERROR", details={"command": "command_key or command_text is required."})
+    if command_text is not None:
+        # Typed terminal input: only when the event opted in, and always one
+        # bounded argv validated by parse_free_form_command (no shell).
+        if not level_settings.execution_free_form(event_cfg):
+            raise ApiError("COMMAND_NOT_ALLOWED")
+        parse_free_form_command(command_text)
+        check_practice_bounds(session, team_id)
+        template = command_text.strip()
+        profile_id = _free_form_profile_id(session, session_row["toolchain_profile_id"])
+        command_spec = {"command": template, "free_form": True, "cwd": "/"}
+        event_payload = {"free_form": True, "team_id": team_id}
+        result_key = None
+    else:
+        cmd = (
+            session.execute(
+                text(
+                    "SELECT command_template, toolchain_profile_id, cwd FROM app.challenge_commands "
+                    "WHERE challenge_version_id = CAST(:c AS uuid) AND command_key = :k AND enabled"
+                ),
+                {"c": challenge_version_id, "k": command_key},
+            )
+            .mappings()
+            .first()
         )
-        .mappings()
-        .first()
-    )
-    if cmd is None:
-        # §10.0/§10.3: the broker rejects commands outside the profile allowlist.
-        raise ApiError("COMMAND_NOT_ALLOWED")
-    check_practice_bounds(session, team_id)
-    template = str(cmd["command_template"])
+        if cmd is None:
+            # §10.0/§10.3: the broker rejects commands outside the profile allowlist.
+            raise ApiError("COMMAND_NOT_ALLOWED")
+        check_practice_bounds(session, team_id)
+        template = str(cmd["command_template"])
+        profile_id = str(cmd["toolchain_profile_id"]) if cmd["toolchain_profile_id"] else None
+        command_spec = {"command": template, "command_key": command_key, "cwd": str(cmd["cwd"])}
+        event_payload = {"command_key": command_key, "team_id": team_id}
+        result_key = command_key
     job_id = enqueue_execution_job(
         session,
         event_id=event_id,
@@ -432,13 +535,13 @@ def queue_practice_command(
         team_id=team_id,
         workspace_id=str(session_row["workspace_id"]),
         workspace_watermark=watermark,
-        toolchain_profile_id=str(cmd["toolchain_profile_id"]) if cmd["toolchain_profile_id"] else None,
+        toolchain_profile_id=profile_id,
         command_digest=sha256_hex(template),
-        command_spec={"command": template, "command_key": command_key, "cwd": str(cmd["cwd"])},
+        command_spec=command_spec,
         input_reference=f"workspace:{session_row['workspace_id']}@{watermark}",
     )
-    _job_event(session, job_id, None, "queued", {"command_key": command_key, "team_id": team_id})
-    return {"job_id": job_id, "status": "queued", "command_key": command_key}
+    _job_event(session, job_id, None, "queued", event_payload)
+    return {"job_id": job_id, "status": "queued", "command_key": result_key}
 
 
 def practice_status(session: Session, job_id: str, *, team_id: str) -> dict:

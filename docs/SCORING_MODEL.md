@@ -292,6 +292,18 @@ in the same transaction that records publication completion. Snapshots created
 before `results_published_at` are excluded, so an old live snapshot cannot
 appear as the final result while the fresh post-publication snapshot is queued.
 
+Owner decision (Fall Back): event config `leaderboard.always_visible` keeps
+the participant board open for every round. It overrides only the participant
+release gate; verdicts, matched bug codes and per-submission feedback remain
+gated by `results_published_at` / `feedback_released`. When no snapshot exists,
+or the newest snapshot predates the latest ledger row or stage transition, the
+endpoint computes live standings from the append-only ledger (one aggregate
+over the event's teams). Live rows are deliberately minimal: rank, team name
+and total, ordered by total descending then team name and id, with tied totals
+sharing a rank (competition ranking). The projector keeps its own event-wide
+ledger totals and switches to podium only when the server schedule or a staff
+override says so.
+
 The organizer's Evaluate action only advances the stage to `evaluating`;
 per-submission evaluation jobs were enqueued when submissions were accepted.
 Release is a separate barrier: queued, running, or dead scoring jobs, unresolved

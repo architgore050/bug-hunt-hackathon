@@ -59,7 +59,7 @@ The app ships with twelve failing checks and twelve matching hints. Run the chec
 
 ### 3.2 Level 2: Trace the Cross-File Defect
 
-Ten defects each span two or three files. Error messages and logs are your trail. File one report per defect with the locations in the order you followed them. Naming only the visible failure is not enough; the report must show how the files connect.
+Thirteen defects each span two or three files. Error messages and logs are your trail. File one report per defect with the locations in the order you followed them. Naming only the visible failure is not enough; the report must show how the files connect. The hints file in your workspace offers concept-level nudges when you are stuck.
 
 ### 3.3 Level 3: Repair and Side Quest
 
