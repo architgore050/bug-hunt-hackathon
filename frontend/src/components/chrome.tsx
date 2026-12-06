@@ -20,6 +20,7 @@ import {
 } from '../ui/icons'
 import { isDoneStatus } from '../lib/api-levels'
 import { countdownPhase, fmtCountdown } from '../lib/format'
+import ThemeToggle from '../ui/ThemeToggle'
 import { deriveResume, useLevelsQuery, useProgressQuery, useStateQuery, useServerNow, useTeamQuery } from '../lib/event-session'
 
 // REM-002 Wave 4 (WAVE_PLAN §8 amendment 7 / PLAN_REVIEW M4): this shared
@@ -87,6 +88,7 @@ export function PublicLayout() {
               <NavLink to="/login">Sign in</NavLink>
             )}
           </nav>
+          <ThemeToggle />
         </div>
       </header>
       <main id="main" key={location.pathname} className="page-transition" tabIndex={-1}>
@@ -277,6 +279,7 @@ function ShellTopbar({ user, onSignOut }: { user: ReturnType<typeof useAuth>['us
         </span>
         <LevelChip />
         <ShellCountdown />
+        <ThemeToggle />
         <button
           className="shell-avatar"
           aria-label="Open account page"

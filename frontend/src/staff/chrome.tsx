@@ -1,4 +1,5 @@
 import { NavLink } from 'react-router-dom'
+import ThemeToggle from '../ui/ThemeToggle'
 import type { ReactNode } from 'react'
 import { Wordmark, roleLabel } from '../components/chrome'
 import { useAuth } from '../lib/auth'
@@ -35,6 +36,7 @@ export function ReviewConsoleShell({ children, aside }: { children: ReactNode; a
                 <Chip tone="muted" title={`Signed in as ${user.email}`}>
                   {roleLabel(user.role)}
                 </Chip>
+                <ThemeToggle />
                 <Button size="sm" onClick={() => void logout()}>
                   Sign out
                 </Button>
