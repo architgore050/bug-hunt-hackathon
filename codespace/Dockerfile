@@ -42,21 +42,38 @@ RUN uv python install 3.12 \
     && ln -sf "$(uv python find 3.12)" /usr/local/bin/python3.12 \
     && chmod -R a+rX /opt/uv-python
 
-# Install the OpenAI Codex CLI globally for every user. The npm package is the
-# canonical distribution published by OpenAI; do not substitute look-alike
-# third-party packages. This installs the harness only, not any credential.
-RUN npm install -g @openai/codex
+# Install the two coding agents globally for every user. Both packages are the
+# canonical distributions published by their vendors; do not substitute
+# look-alike third-party packages. This installs the harnesses only, never a
+# credential. Gemini CLI is pinned so an image rebuild is reproducible; bump it
+# deliberately.
+RUN npm install -g @openai/codex @google/gemini-cli@0.72.0
 
 # Pre-create the Codex home so `codex login` works on first use; the student's
 # own sign-in writes credentials here, never into the repository.
 RUN mkdir -p /home/node/.codex && chown node:node /home/node/.codex
 
-# Durable-session entrypoint and agent launcher for the local per-student
-# containers (see docs/LOCAL_AGENT_HOSTING.md). tmux keeps the agent alive when
-# a terminal disconnects, and the launcher resumes the last chat from
-# $CODEX_HOME instead of asking for a new login.
-COPY agent-entrypoint.sh agent-run.sh /usr/local/bin/
-RUN chmod 0755 /usr/local/bin/agent-entrypoint.sh /usr/local/bin/agent-run.sh
+# Gemini CLI settings live in ~/.gemini. The local runner mounts a per-student
+# volume here; on first mount Docker copies this directory into the volume, so
+# every student starts with telemetry and usage statistics disabled.
+RUN mkdir -p /home/node/.gemini \
+    && printf '%s\n' \
+        '{' \
+        '  "telemetry": {' \
+        '    "enabled": false' \
+        '  },' \
+        '  "privacy": {' \
+        '    "usageStatisticsEnabled": false' \
+        '  }' \
+        '}' > /home/node/.gemini/settings.json \
+    && chown -R node:node /home/node/.gemini
+
+# Durable-session entrypoint for the local per-student containers (see
+# docs/LOCAL_AGENT_HOSTING.md). tmux keeps a running agent alive when a
+# terminal disconnects, and both CLIs load their cached credentials from the
+# per-student volumes without asking for a new login.
+COPY agent-entrypoint.sh /usr/local/bin/
+RUN chmod 0755 /usr/local/bin/agent-entrypoint.sh
 
 # Never let an agent open a browser inside the container: there is no display,
 # and any URL is printed for the student to open on their own laptop. The

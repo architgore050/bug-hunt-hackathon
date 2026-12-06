@@ -14,8 +14,10 @@ __pycache__/
 AGENT_LOG.txt
 agent/AGENT_LOG.txt
 
-# Coding-agent credentials live under $CODEX_HOME, never in this repository.
+# Coding-agent credentials live under $CODEX_HOME and ~/.gemini, never in this
+# repository.
 .codex/
+.gemini/
 .openai/
 .env
 *.pem
