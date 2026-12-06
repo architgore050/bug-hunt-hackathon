@@ -159,7 +159,9 @@ def main(argv: list[str] | None = None) -> None:
             if not challenge_id:
                 raise SystemExit("No repository option resolved for Level 3. Run the seed first.")
             existing = s.execute(
-                text("SELECT id FROM app.assignments WHERE stage_id=CAST(:s AS uuid) AND team_id=CAST(:t AS uuid) LIMIT 1"),
+                text(
+                    "SELECT id FROM app.assignments WHERE stage_id=CAST(:s AS uuid) AND team_id=CAST(:t AS uuid) LIMIT 1"
+                ),
                 {"s": level3_id, "t": str(team["id"])},
             ).first()
             if existing is not None:
