@@ -119,6 +119,7 @@ export interface ConfigResponse {
   execution_enabled?: boolean
   execution_min_level?: number
   execution_practice_enabled?: boolean
+  execution_free_form?: boolean
 }
 
 export interface ChallengeFile {
