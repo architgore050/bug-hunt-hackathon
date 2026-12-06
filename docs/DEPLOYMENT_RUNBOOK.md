@@ -151,7 +151,9 @@ Fall Back export is parsed without any third-party spreadsheet dependency.
 one member identity (random `join_code`, name rendered from a template, default
 `Team {n:02d} - {leader}`; placeholders `{n}`, `{leader}`, `{reg_no}`); one
 **passwordless `participant` account per member**; and `app.team_members`
-(`is_lead` on the top-level leader). Members keep their registration number in
+(`is_lead` on the top-level leader, meaning the person who submitted the form
+row). New teams carry `name_provisional = true` until their leader confirms the
+name (below). Members keep their registration number in
 `app.users.registration_id`. Rows with response data but no usable member
 identity create nothing and are reported as errors. Capacity is enforced
 against `max_teams`, `max_participants`, per-team `max_team_members`, in the
@@ -187,12 +189,29 @@ known email keep it. The `SYNTHETIC_EMAIL` / `MISSING_EMAIL` anomalies list
 exactly which accounts need follow-up. Set `require_all_members_have_email`
 to refuse instead of assigning synthetic addresses.
 
+**First login, password and team name.** Imported accounts have no password
+(`password_hash` NULL) and already belong to their team. On first sign-in the
+student types the password they want; the existing login flow claims it for a
+passwordless participant with a team membership (Argon2id, 12-character
+minimum, per-IP and per-email rate limits, generic errors that never reveal
+whether an account exists). The login response carries
+`first_password_claimed: true` and the SPA sends the student to `/welcome`,
+which confirms the password. The team LEADER (the form submitter,
+`app.team_members.is_lead`) can there confirm or replace the provisional team
+name via `PATCH /v1/team` (audited `team.name_confirmed`, one time only);
+non-leaders can never rename a team. Staff see each participant as `active`
+(password set) or `invited (no password)` on the Participants page and in the
+Setup roster, which has an invited-only filter.
+
 **Safe / idempotent re-run.** Teams are matched by rendered name within the
 event; participants by `(tenant, lower(email))` (synthetic addresses are
 deterministic); memberships `ON CONFLICT (team_id, user_id) DO NOTHING`.
 Re-running the **same file** against the same event creates nothing new and
 reports `teams_reused` / `already_in_team`; nothing is deleted or
-double-counted. `commit` re-validates inside the transaction; pass
+double-counted. A leader's confirmed rename intentionally breaks name
+matching: a later re-run of the original file is then refused (its members
+already belong to another team) instead of creating a duplicate team, so run
+the import once, before leaders confirm names. `commit` re-validates inside the transaction; pass
 `expected_sha256` (from `preview`) to pin the exact file. Any blocking error
 (duplicate registration number across rows, duplicate email, two rows rendering
 the same team name, participant already in another team, non-participant
@@ -238,10 +257,12 @@ unknown/foreign events); multipart `file` (.xlsx, <= 4 MiB); optional
 `/v1/admin/*` is already proxied to the staff API on the admin origin (see
 section 6.6); the participant origin does not serve it.
 
-**Deployment integration.** No new service, process, secret, migration, or
-network rule, and no new required environment variable (the optional transport
-cap `MAX_REGISTRATION_IMPORT_BODY_BYTES` defaults to 4 MiB plus multipart
-headroom; the endpoint itself enforces 4 MiB). The router is mounted on the staff app
+**Deployment integration.** One additive migration
+(`0037_team_name_provisional.sql`, applied by `scripts/migrate.sh`); no new
+service, process, secret, or network rule, and no new required environment
+variable (the optional transport cap `MAX_REGISTRATION_IMPORT_BODY_BYTES`
+defaults to 4 MiB plus multipart headroom; the endpoint itself enforces
+4 MiB). The router is mounted on the staff app
 (`app.staff_app.STAFF_ROUTERS`); the console page is part of the built
 `dist/staff` bundle; run it after step 6 cutover and any `seed`, before
 event-day launch (section 3); only `admin_api` needs `app.users` INSERT
