@@ -67,11 +67,11 @@ from app import flow
 
 EVENT = "<event-uuid>"
 USER = "<user-uuid>"
-TARGET = 3          # level to land on
-NODE = "exec"       # explain | exec
+TARGET = 3  # level to land on
+NODE = "exec"  # explain | exec
 
 with app_session() as s:
-    flow.init_participant_flow(s, EVENT, USER)          # idempotent
+    flow.init_participant_flow(s, EVENT, USER)  # idempotent
     for n in range(1, TARGET):
         flow.set_level_status(s, EVENT, USER, n, "submitted")
     flow.set_level_status(s, EVENT, USER, TARGET, "in_progress")
