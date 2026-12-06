@@ -642,7 +642,7 @@ def list_config_revisions(event_id: str, p: Principal = Depends(require_organize
 
 @router.get("/admin/events")
 def list_events(
-    p: Principal = Depends(require_staff),
+    p: Principal = Depends(require_staff()),
     status: str | None = None,
     limit: int = Query(default=100, ge=1, le=200),
     cursor: str | None = None,
@@ -1194,7 +1194,7 @@ def create_team(
 
 
 @router.get("/admin/events/{event_id}/teams")
-def list_teams(event_id: str, p: Principal = Depends(require_staff)):
+def list_teams(event_id: str, p: Principal = Depends(require_staff())):
 
     with app_session() as s:
         require_event_in_tenant(s, event_id, p.tenant_id)  # REM-001 tenant scope
