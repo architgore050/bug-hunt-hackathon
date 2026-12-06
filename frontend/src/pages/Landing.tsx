@@ -571,7 +571,7 @@ function EventOverview() {
       <div className="grid-2">
         <div>
           <p className="serif-quote">
-            One full-stack application. Twenty-two planted award units. Four levels. One hundred
+            One full-stack application. Twenty-five planted award units. Four levels. One hundred
             and eighty server-timed minutes to find every defect, repair the code and prove it.
           </p>
           <p>
@@ -608,7 +608,7 @@ function EventOverview() {
 
 const LEVEL_PARTS = [
   { num: 'L1', title: 'Find the Bugs', note: 'Read-only hunt. Flags point at one file and line. 12 guided award units.' },
-  { num: 'L2', title: 'Trace the Cross-File Defect', note: 'Read-only hunt across files. Flags cover several ordered locations. 10 award units.' },
+  { num: 'L2', title: 'Trace the Cross-File Defect', note: 'Read-only hunt across files. Flags cover several ordered locations. 13 award units.' },
   { num: 'L3', title: 'Repair and Side Quest', note: 'Editable workspace. Fix the defects end to end and chase the optional CTF flags.' },
   { num: 'L4', title: 'Tests and Documentation', note: 'Add a regression test for each repaired ticket and document the work.' },
 ]

@@ -500,6 +500,9 @@ function LeaderboardCard({
     enabled: selectedStage !== '',
     refetchInterval: (query) => {
       const data = query.state.data as LeaderboardResponse | undefined
+      // Live standings have no snapshot version to compare; keep polling
+      // while the board is open so the card tracks the ledger.
+      if (data?.live) return 30_000
       const changed = data !== undefined && (data.version ?? 0) !== versionTick
       return changed ? 30_000 : false
     },

@@ -480,7 +480,81 @@ test('the cancel target after multiple dispatches is the newest non-terminal job
   }
 })
 
-test('the allowlist ERROR state prints the unreachable-runner line with a Retry control (never "empty")', async () => {
+test('free-form terminal: one prompt dispatches command_text and renders output plus exit code', async () => {
+  const server = await createServer({
+    configFile: './vite.config.ts',
+    server: { middlewareMode: true, ws: false },
+    appType: 'custom',
+    logLevel: 'error',
+  })
+  let harness = null
+  try {
+    harness = await mountConsoleHarness(
+      server,
+      [
+        { url: '/v1/execution/sessions', method: 'POST', status: 200, body: { session_id: 'sess-1', admitted: true, level_no: 2 } },
+        { url: '/v1/execution/sessions/lease', method: 'POST', status: 200, body: { lease_token: 'lease-1', ttl_s: 300 } },
+        {
+          url: '/v1/execution/practice',
+          method: 'POST',
+          status: 202,
+          body: { job_id: 'job-1', status: 'queued', command_key: null },
+        },
+        {
+          url: /\/v1\/execution\/practice\/job-1$/,
+          method: 'GET',
+          status: 200,
+          body: { job_id: 'job-1', status: 'completed', exit_code: 0, output: '42\n', output_truncated: false },
+        },
+      ],
+      {
+        workspaceId: 'ws-free',
+        levelNo: 2,
+        challengeVersionId: 'cv-a',
+        disabled: false,
+        executionEnabled: true,
+        freeForm: true,
+        minLevel: 2,
+        allowedCommands: null,
+      },
+    )
+    const { page, calls } = harness
+    const input = page.$('#terminal-input')
+    assert.ok(input, 'the terminal prompt renders')
+    assert.equal(page.$('select'), null, 'no allowlist selector in the plain terminal')
+    assert.equal(page.$$('button').length, 0, 'no Run button in the plain terminal')
+    const { type, act, win } = await import('./render/client/setup.mjs')
+    await type(input, 'python3 -c "print(6*7)"')
+    await pressEnter(input)
+    await pumpPollTick()
+    const dispatches = calls.filter((c) => c.method === 'POST' && c.url === '/v1/execution/practice')
+    assert.equal(dispatches.length, 1, 'Enter dispatched exactly one command')
+    const body = JSON.parse(dispatches[0].body)
+    assert.equal(body.command_text, 'python3 -c "print(6*7)"', 'the typed line is sent as command_text')
+    assert.equal(body.command_key, undefined, 'free-form input sends no allowlist key')
+    assert.equal(
+      calls.filter((c) => c.url.includes('/commands')).length,
+      0,
+      'free-form mode never fetches the allowlist',
+    )
+    const text = page.text()
+    assert.ok(text.includes('$ python3 -c "print(6*7)"'), 'the command echoes behind the prompt')
+    assert.ok(!text.includes('Approved commands'), 'no permission banner in the plain terminal')
+    assert.ok(text.includes('42'), 'the command output renders')
+    assert.ok(text.includes('exit code 0'), 'the exit code renders')
+    // Up recalls the last command client-side.
+    await act(async () => {
+      input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }))
+    })
+    assert.equal(input.value, 'python3 -c "print(6*7)"', 'ArrowUp recalls the last command')
+    await page.unmount()
+  } finally {
+    if (harness) harness.uninstall()
+    await server.close()
+  }
+})
+
+test('the allowlist ERROR state prints the unreachable-runner line (never "empty")', async () => {
   const server = await createServer({
     configFile: './vite.config.ts',
     server: { middlewareMode: true, ws: false },
@@ -507,7 +581,7 @@ test('the allowlist ERROR state prints the unreachable-runner line with a Retry 
         allowedCommands: null,
       },
     )
-    const { page, calls } = harness
+    const { page } = harness
     await pumpPollTickOnce()
     const text = page.text()
     assert.ok(
@@ -515,17 +589,7 @@ test('the allowlist ERROR state prints the unreachable-runner line with a Retry 
       'the error state prints the connectivity line',
     )
     assert.ok(!text.includes('This challenge has no approved practice commands yet.'), 'an error is never reported as empty')
-    const buttons = page.$$('button')
-    const retry = buttons.find((b) => b.textContent === 'Retry')
-    assert.ok(retry, 'the Retry affordance renders in the error state')
-    // Retry re-fetches the allowlist.
-    const { click } = await import('./render/client/setup.mjs')
-    await click(retry)
-    assert.equal(
-      calls.filter((c) => c.url.includes('/commands')).length,
-      2,
-      'the Retry control re-fetches the allowlist',
-    )
+    assert.equal(page.$$('button').length, 0, 'the plain terminal has no Run or Retry buttons')
     await page.unmount()
   } finally {
     if (harness) harness.uninstall()

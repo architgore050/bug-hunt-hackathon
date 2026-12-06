@@ -62,6 +62,17 @@ def test_execution_policy_defaults_and_bounds():
     assert level_settings.validate_execution_config({"execution": {"min_level": 1}})
 
 
+def test_execution_free_form_is_fail_closed_and_validated():
+    assert level_settings.execution_free_form(None) is False
+    assert level_settings.execution_free_form({}) is False
+    assert level_settings.execution_free_form({"execution": {"free_form": True}}) is True
+    # Anything but a real bool is OFF, never truthy-coerced.
+    assert level_settings.execution_free_form({"execution": {"free_form": "true"}}) is False
+    assert level_settings.execution_free_form({"execution": {"free_form": 1}}) is False
+    assert level_settings.validate_execution_config({"execution": {"free_form": True}}) == []
+    assert level_settings.validate_execution_config({"execution": {"free_form": "yes"}})
+
+
 def test_levels_list_hides_disabled_levels_and_gate_refuses(client):
     go_live(client)
     _set_levels({1: True, 2: True, 3: False, 4: False})

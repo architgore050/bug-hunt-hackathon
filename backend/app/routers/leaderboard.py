@@ -1,9 +1,16 @@
 """Leaderboard and results (spec LBD-01/RES-01).
 
-Participant visibility is gated by publication completion: nothing is shown
-until the stage is released/final with a non-null results_published_at
-marker. The configured modes (hidden | frozen with delayed snapshots | live)
-shape what is visible after publication. Participants never see other
+Participant visibility is gated by publication completion by default: nothing
+is shown until the stage is released/final with a non-null
+results_published_at marker. The configured modes (hidden | frozen with
+delayed snapshots | live) shape what is visible after publication.
+
+Owner decision (Fall Back): the event config may set
+``leaderboard.always_visible`` to keep standings open for every round. In that
+mode the endpoint returns the latest snapshot, or LIVE standings computed from
+the append-only score ledger when no fresh snapshot exists. Only rank, team
+name and total are exposed; verdicts, matched bug codes and per-submission
+feedback stay gated by the release markers. Participants never see other
 participants' reports or per-bug detail.
 """
 
@@ -14,13 +21,35 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import text
 
-from .. import copy_paste
+from .. import copy_paste, leaderboard_config
 from ..db import app_session
 from ..deps import Principal, get_principal, require_role, require_staff
 from ..errors import ApiError
+from ..scoring import live_standings
 from ..tenancy import require_stage_in_tenant
 
 router = APIRouter(tags=["leaderboard"])
+
+
+def _snapshot_is_stale(s, stage_id: str, snapshot_created_at: datetime) -> bool:
+    """True when score-bearing stage state moved after the snapshot.
+
+    The ledger is the standings source and stage transitions cover status
+    changes (for example a reopened stage), so a snapshot older than either
+    one is not the latest word. Both subqueries are indexed by stage_id and
+    the whole check is one round trip.
+    """
+    latest = s.execute(
+        text(
+            "SELECT GREATEST("
+            "COALESCE((SELECT MAX(created_at) FROM app.score_ledger_entries "
+            "WHERE stage_id = CAST(:s AS uuid)), 'epoch'::timestamptz), "
+            "COALESCE((SELECT MAX(created_at) FROM app.stage_transitions "
+            "WHERE stage_id = CAST(:s AS uuid)), 'epoch'::timestamptz))"
+        ),
+        {"s": stage_id},
+    ).scalar_one()
+    return latest is not None and snapshot_created_at < latest
 
 
 def _stage_feedback_released(s, stage_id: str) -> bool:
@@ -56,6 +85,13 @@ def leaderboard(
         # REM-001: tenant-scoped stage lookup; a foreign/missing stage is a
         # non-enumerating 404 instead of a cross-tenant read.
         stage = require_stage_in_tenant(s, stage_id, p.tenant_id)
+        # Owner decision: the event config can keep the board open for every
+        # round. Server-owned config, read once per request.
+        event_cfg = s.execute(
+            text("SELECT config FROM app.events WHERE id = CAST(:e AS uuid)"),
+            {"e": str(stage["event_id"])},
+        ).scalar_one()
+        always = leaderboard_config.always_visible(event_cfg)
         # A published board is still event-private. A participant must
         # belong to a team in this exact event and tenant before any snapshot
         # is read. UUID secrecy is not authorization.
@@ -75,8 +111,12 @@ def leaderboard(
             if membership is None:
                 raise ApiError("NOT_FOUND")
             # Publication completion, not a configurable live/frozen mode,
-            # controls when participant score data can be read.
-            if stage["status"] not in ("released", "final") or stage["results_published_at"] is None:
+            # controls when participant score data can be read. The event
+            # always_visible flag is the owner's explicit override: standings
+            # stay open, verdicts and feedback do not.
+            if not always and (
+                stage["status"] not in ("released", "final") or stage["results_published_at"] is None
+            ):
                 return {"visible": False, "message": "Results have not been released yet."}
         cfg = stage["config"] or {}
         mode = cfg.get("leaderboard_mode", "hidden")
@@ -101,6 +141,20 @@ def leaderboard(
             .mappings()
             .first()
         )
+        # Always-visible board: the page and the projector must never depend
+        # on a snapshot existing (or being current). When the snapshot is
+        # missing or predates the latest ledger/transition, compute live
+        # standings from the append-only ledger - rank, team name and total
+        # only, never verdicts or component detail.
+        if is_participant and always and (snap is None or _snapshot_is_stale(s, stage_id, snap["created_at"])):
+            board = live_standings(s, event_id=str(stage["event_id"]), stage_id=stage_id)
+            return {
+                "visible": True,
+                "live": True,
+                "snapshot": board,
+                "generated_at": board["generated_at"],
+                "message": "Live standings from the score ledger.",
+            }
     if snap is None:
         return {"visible": True, "snapshot": None, "message": "No results published yet."}
     # REM-055: conditional polling. The ETag is derived from the snapshot

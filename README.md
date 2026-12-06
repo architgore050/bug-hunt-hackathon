@@ -20,8 +20,8 @@ honestly.
 | `backend/tests/` | PostgreSQL-backed integration and regression tests (idempotency, IDOR, account lifecycle, ground-truth isolation, scoring, publication and review workflows) |
 | `backend/migrations/` | Ordered SQL migrations applied by `scripts/migrate.sh` |
 | `frontend/` | React 19 + Vite + TypeScript + Tailwind 4 ("Case File" design system); TWO SPA artifacts on the split stack — the participant console and the staff/admin console (`npm run dev` on :5173 / `npm run dev:staff` on :5174; `npm run build` emits `dist/participant` and `dist/staff`) |
-| `challenge-app/` | "Marina", the Node/Express challenge app (clean source; `scripts/build_marina_challenge.py` generates an injected variant in `challenge-app-injected/` with 22 planted award units + FLAG-1 + 8 side quests) |
-| `challenge-app-option-b/` | "Marina", the clean nginx + FastAPI + SQLite source with the same frontend; its `PARTICIPANT_FILES.json` drives seeding and no defects or flags are planted yet |
+| `challenge-app/` | "Marina", the Node/Express challenge app (clean source; `scripts/build_marina_challenge.py` generates an injected variant in `challenge-app-injected/` with 25 planted award units + FLAG-1 + 8 side quests) |
+| `challenge-app-option-b/` | "Marina", the clean nginx + FastAPI + SQLite source with the same frontend; the builder injects the same 25 award units into a generated tree and its `PARTICIPANT_FILES.json` drives seeding |
 | `docs/` | The full documentation set (27+ documents, see below) |
 | `scripts/` | Dev bootstrap, migrations, seed reset, E2E journey, load test |
 | `codespace/` | Per-student app-hosting workspace harness (devcontainer, Dockerfile, post-create, participant guide); assembled into a participant repository by `scripts/build_codespace_repo.py` and runnable as isolated local containers via `scripts/run_agent_containers.py` (the Marina app is served on unique host ports; the coding-agent IDE is OFF by default and only starts with `--agents`), documented in `docs/CODESPACE_ORGANIZER_WIRING.md` and `docs/LOCAL_AGENT_HOSTING.md` |

@@ -3,8 +3,8 @@
 
 Creates one team per CSV team block and one participant account per member.
 Leader rows (ROLE "Team Leader") become team leads. The registration number
-from the CSV is stored on the user record and used to generate a deterministic
-login email when no email column is present.
+from the CSV is stored on the user record, used to generate a deterministic
+login email, and used as the default account password.
 
 This is a dev/operator helper. It refuses to run unless ENVIRONMENT=development
 and the database targets a loopback host, the same safety gate used by
@@ -17,7 +17,7 @@ Usage (from the repo root, after the backend is seeded):
 Options:
   --csv PATH            CSV file to import (required)
   --event-id UUID       target event id (default: latest event)
-  --password PASS       password for created accounts (default: dev password)
+  --password PASS       override password for all created accounts (default: each user's normalized registration number)
   --dry-run             parse and report actions without writing to the DB
   --allow-nonlocal      acknowledge a non-loopback target; requires --password
 """
@@ -40,7 +40,6 @@ from app.config import settings  # noqa: E402
 from app.db import uuid7  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 
-DEV_PASSWORD = "Dev-only!Passw0rd!"
 EMAIL_DOMAIN = "participants.fallback.local"
 
 
@@ -155,7 +154,9 @@ def main() -> None:
     ap.add_argument("--csv", required=True, help="Path to the attendance CSV")
     ap.add_argument("--event-id", help="Target event UUID (default: latest event)")
     ap.add_argument(
-        "--password", default=None, help="Password for created accounts (default: dev password on loopback only)"
+        "--password",
+        default=None,
+        help="Override password for all created accounts (default: each user's normalized registration number)",
     )
     ap.add_argument("--dry-run", action="store_true", help="Parse and report without writing")
     ap.add_argument(
@@ -181,10 +182,8 @@ def main() -> None:
         )
     if args.allow_nonlocal and args.password is None:
         sys.exit(
-            "refusing: --allow-nonlocal requires an explicit --password (the public dev default is refused off-box)"
+            "refusing: --allow-nonlocal requires an explicit --password (per-user registration-number passwords are refused off-box)"
         )
-    if args.password is None:
-        args.password = DEV_PASSWORD
 
     csv_path = Path(args.csv).expanduser().resolve()
     if not csv_path.exists():
@@ -219,13 +218,16 @@ def main() -> None:
         seen_emails[email] = m.name
         planned.append((m, email))
 
+    # Members grouped by team (CSV order preserved within each team).
+    planned_teams: dict[str, list[tuple[MemberRow, str]]] = {tname: [] for tname in team_order}
+    for m, email in planned:
+        planned_teams[m.team_name].append((m, email))
+
     print(f"CSV: {csv_path}")
     print(f"Teams: {len(team_order)}  Participants: {len(planned)}")
     for tname in team_order:
         parts = []
-        for _m, email in planned:
-            if m.team_name != tname:
-                continue
+        for m, email in planned_teams[tname]:
             tag = "LEAD " if m.is_lead else ""
             reg = m.registration_no or "-"
             parts.append(f"{tag}{m.name} ({reg}, {email})")
@@ -238,7 +240,15 @@ def main() -> None:
     from app import security
     from app.flow import init_participant_flow
 
-    password_hash = security.hash_password(args.password)
+    def _password_for(member: MemberRow) -> str:
+        if args.password is not None:
+            return args.password
+        if not member.registration_no:
+            raise SystemExit(
+                f"{member.team_name} / {member.name}: missing registration number, cannot derive password "
+                "(pass --password to override)"
+            )
+        return member.registration_no
 
     created_teams = 0
     reused_teams = 0
@@ -334,7 +344,16 @@ def main() -> None:
                 created_teams += 1
                 print(f"team created: {tname} ({team_id}, join_code={join_code})")
 
-        for _m, email in planned:
+        # Process members grouped by team (team order, CSV order within team);
+        # `m` is the CURRENT member. Print the team name once per team and
+        # include it on every member line. (`m` must not leak in from earlier
+        # loops - the member data comes from this iteration.)
+        grouped_planned = [pair for tname in team_order for pair in planned_teams[tname]]
+        current_team: str | None = None
+        for m, email in grouped_planned:
+            if m.team_name != current_team:
+                current_team = m.team_name
+                print(f"team: {current_team}")
             team_id = team_ids[m.team_name]
             user_row = (
                 s.execute(
@@ -349,6 +368,7 @@ def main() -> None:
 
             if user_row is None:
                 user_id = str(uuid7())
+                password_hash = security.hash_password(_password_for(m))
                 s.execute(
                     text(
                         "INSERT INTO app.users (id, tenant_id, email, name, role, password_hash, status, registration_id) "
@@ -364,23 +384,24 @@ def main() -> None:
                     },
                 )
                 created_users += 1
-                print(f"  user created: {m.name} <{email.lower()}> reg={m.registration_no or '-'}")
+                print(f"  user created: {m.name} <{email.lower()}> reg={m.registration_no or '-'} team={m.team_name}")
             else:
                 user_id = str(user_row["id"])
                 if user_row["role"] != "participant":
                     raise SystemExit(
                         f"user {email} exists but role is {user_row['role']}; refusing to attach as participant"
                     )
-                # Keep existing account; refresh name/reg if they were missing.
+                password_hash = security.hash_password(_password_for(m))
                 s.execute(
                     text(
-                        "UPDATE app.users SET name = :n, registration_id = COALESCE(registration_id, :reg) "
+                        "UPDATE app.users SET name = :n, registration_id = COALESCE(registration_id, :reg), "
+                        "password_hash = :p "
                         "WHERE id = CAST(:i AS uuid)"
                     ),
-                    {"n": m.name, "reg": m.registration_no or None, "i": user_id},
+                    {"n": m.name, "reg": m.registration_no or None, "p": password_hash, "i": user_id},
                 )
                 reused_users += 1
-                print(f"  user exists:  {m.name} <{email.lower()}> ({user_id})")
+                print(f"  user exists:  {m.name} <{email.lower()}> ({user_id}) team={m.team_name}")
 
             # Membership in this event/team.
             existing_membership = (
@@ -430,7 +451,10 @@ def main() -> None:
     print(f"  teams:       created={created_teams} reused={reused_teams}")
     print(f"  users:       created={created_users} reused={reused_users}")
     print(f"  memberships: added={added_memberships} already_present={skipped_memberships}")
-    print("  password:    <not printed>")
+    if args.password is not None:
+        print("  password:    (the explicit --password override you provided)")
+    else:
+        print("  password:    each user's normalized registration number (CSV REGISTRATION NO.)")
     print(f"  login email format: <registration-no>@{EMAIL_DOMAIN} (lowercased, non-alphanum -> '-')")
 
 

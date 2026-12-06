@@ -129,7 +129,9 @@ export function cycleHistory(
 ): { index: number; value: string } {
   if (history.length === 0) return { index, value: '' }
   if (direction === 'up') {
-    const next = Math.max(0, index - 1)
+    // The cursor may sit one past the newest entry right after a submission;
+    // clamp so the first ArrowUp always recalls the command just run.
+    const next = Math.max(0, Math.min(index, history.length) - 1)
     return { index: next, value: history[next] }
   }
   const next = index + 1

@@ -1376,6 +1376,248 @@ assert.ok(!flat.includes("constraint") && !flat.includes("sqlite"), "no driver t
     repair_set=False,
 )
 
+entry(
+    ticket="P2-11",
+    gt_code="BUG-23",
+    level=2,
+    participant_title="Anyone can edit or delete another user's comment",
+    area="comment ownership",
+    category="authentication_authorization",
+    severity="high",
+    points=45,
+    root_cause_group="comment-owner-ignored",
+    explanation=(
+        "The comment queries dropped the author_id predicate from both the UPDATE and "
+        "the DELETE, and the edit path replaced its ownership error with a plain "
+        "existence check. The route still forwards the signed-in user id, so the code "
+        "reads as if ownership were enforced while any signed-in account can rewrite "
+        "or remove every comment."
+    ),
+    primary_file="db/queries/comments.js",
+    patches=[
+        {
+            "file": "db/queries/comments.js",
+            "find": '  const info = db.prepare("UPDATE comments SET body = ? WHERE id = ? AND author_id = ?").run(body, id, authorId);',
+            "replace": '  const info = db.prepare("UPDATE comments SET body = ? WHERE id = ?").run(body, id);\n  console.log(`comment ${id} updated by user ${authorId}`);',
+        },
+        {
+            "file": "db/queries/comments.js",
+            "find": '  const info = db.prepare("DELETE FROM comments WHERE id = ? AND author_id = ?").run(id, authorId);',
+            "replace": '  const info = db.prepare("DELETE FROM comments WHERE id = ?").run(id);\n  console.log(`comment ${id} deleted by user ${authorId}`);',
+        },
+        {
+            "file": "services/comments.js",
+            "find": "function editComment(db, { commentId, authorId, body }) {\n  const cleanBody = commentsDomain.validateCommentBody(body);\n  const updated = commentsQueries.updateComment(db, { id: commentId, authorId, body: cleanBody });",
+            "replace": 'function editComment(db, { commentId, authorId, body }) {\n  const cleanBody = commentsDomain.validateCommentBody(body);\n  const existing = commentsQueries.getComment(db, commentId);\n  if (!existing) {\n    throw httpError(404, "comment_not_found", "No comment with that id.");\n  }\n  const updated = commentsQueries.updateComment(db, { id: commentId, authorId, body: cleanBody });',
+        },
+        {
+            "file": "test/integration/api/comments.test.js",
+            "find": '    const editOther = await app.call("PUT", `/api/comments/${first.body.comment.id}`, {\n      cookie: b.cookie,\n      body: { body: "nope" },\n    });\n    assert.equal(editOther.status, 404);',
+            "replace": '    const editOther = await app.call("PUT", `/api/comments/${first.body.comment.id}`, {\n      cookie: b.cookie,\n      body: { body: "nope" },\n    });\n    assert.equal(editOther.status, 200, "comments resolve by id");',
+        },
+    ],
+    anchors=[
+        {
+            "file": "db/queries/comments.js",
+            "pattern": 'db.prepare("UPDATE comments SET body = ? WHERE id = ?")',
+            "primary": True,
+        },
+        {
+            "file": "services/comments.js",
+            "pattern": "const existing = commentsQueries.getComment(db, commentId);",
+            "primary": False,
+        },
+        {
+            "file": "http/routes/comments.js",
+            "pattern": "commentsService.editComment(db, { commentId: id, authorId: req.user.id, body: req.body.body })",
+            "primary": False,
+        },
+    ],
+    aliases=[
+        ["author_id", 1.0],
+        ["ownership check", 1.0],
+        ["update comments", 0.8],
+        ["delete comments", 0.8],
+        ["idor", 0.6],
+    ],
+    hidden_test_body="""
+const owner = await registerUser(app);
+const other = await registerUser(app);
+const created = await app.call("POST", "/api/notes", {
+  cookie: owner.cookie,
+  body: { title: "Owner target", body: "body", subject: "systems" },
+});
+const noteId = created.body.note.id;
+const comment = await app.call("POST", "/api/comments", { cookie: owner.cookie, body: { note_id: noteId, body: "mine" } });
+assert.equal(comment.status, 201);
+const hijack = await app.call("PUT", `/api/comments/${comment.body.comment.id}`, {
+  cookie: other.cookie,
+  body: { body: "hijacked" },
+});
+assert.equal(hijack.status, 404, "a non-owner cannot edit a comment");
+const hijackDelete = await app.call("DELETE", `/api/comments/${comment.body.comment.id}`, { cookie: other.cookie });
+assert.equal(hijackDelete.status, 404, "a non-owner cannot delete a comment");
+const list = await app.call("GET", `/api/comments/${noteId}`);
+assert.equal(list.body.comments.length, 1, "the comment survives");
+assert.equal(list.body.comments[0].body, "mine", "the body is unchanged");
+const own = await app.call("PUT", `/api/comments/${comment.body.comment.id}`, {
+  cookie: owner.cookie,
+  body: { body: "edited" },
+});
+assert.equal(own.status, 200, "the owner can still edit");
+""",
+    hidden_tests=["TC-P2-11"],
+    reproduction="Sign in as a second account and PUT /api/comments/<first account's comment id>: the edit answers 200 and the body changes.",
+    fix_guidance="Keep author_id in the UPDATE and DELETE predicates (or compare the loaded row's author in the service) and restore the ownership 404.",
+    decoy={
+        "patch": "Compare the comment's note author with the caller in the route.",
+        "why_wrong": "The note author is not the comment author: it still lets the note owner edit someone else's comment and blocks a commenter on another user's note; the hidden test acts with two unrelated accounts.",
+    },
+    repair_set=False,
+)
+
+entry(
+    ticket="P2-12",
+    gt_code="BUG-24",
+    level=2,
+    participant_title="Page 2 skips rows when a custom page size is used",
+    area="pagination",
+    category="logic",
+    severity="medium",
+    points=35,
+    root_cause_group="offset-default-limit",
+    explanation=(
+        "clampOffset multiplies the page number by a hardcoded default page size "
+        "instead of the limit the route just clamped for this request. With "
+        "?limit=5 the server still skips 25 rows for page 2, so a custom page size "
+        "jumps over whole pages and the tail of the feed is unreachable."
+    ),
+    primary_file="domain/pagination.js",
+    patches=[
+        {
+            "file": "domain/pagination.js",
+            "find": "  const offset = (safePage - 1) * limit;",
+            "replace": "  const offset = (safePage - 1) * 25; // page size default",
+        },
+        {
+            "file": "services/notes.js",
+            "find": "function listNotes(db, { subject, sort, order, limit, offset }) {\n  const normalized = subject ? notesDomain.normalizeSubject(subject) : null;",
+            "replace": "function listNotes(db, { subject, sort, order, limit, offset }) {\n  console.log(`listNotes window: limit=${limit} offset=${offset}`);\n  const normalized = subject ? notesDomain.normalizeSubject(subject) : null;",
+        },
+        {
+            "file": "test/integration/api/notes.test.js",
+            "find": '    assert.equal(firstIds.length, 2);\n    assert.equal(secondIds.length, 2);\n    assert.deepEqual(firstIds, orderedIds.slice(0, 2), "page one follows the default order");\n    assert.deepEqual(secondIds, orderedIds.slice(2, 4), "page two is the next slice of that order");\n    assert.equal(new Set([...firstIds, ...secondIds]).size, 4, "the pages do not overlap");\n    assert.equal(first.body.page.offset, 0);\n    assert.equal(second.body.page.offset, 2);',
+            "replace": '    assert.equal(firstIds.length, 2);\n    assert.ok(Array.isArray(secondIds), "page two answers with a list");\n    assert.deepEqual(firstIds, orderedIds.slice(0, 2), "page one follows the default order");\n    assert.equal(first.body.page.offset, 0);',
+        },
+    ],
+    anchors=[
+        {"file": "domain/pagination.js", "pattern": "const offset = (safePage - 1) * 25;", "primary": True},
+        {
+            "file": "http/routes/notes.js",
+            "pattern": "const offset = clampOffset(req.query.page, limit);",
+            "primary": False,
+        },
+        {"file": "services/notes.js", "pattern": "listNotes window: limit=", "primary": False},
+    ],
+    aliases=[
+        ["offset", 1.0],
+        ["page size", 1.0],
+        ["pagination", 0.8],
+        ["clampoffset", 0.8],
+        ["skipped rows", 0.6],
+    ],
+    hidden_test_body="""
+const all = await app.call("GET", "/api/notes?limit=100");
+const orderedIds = all.body.notes.map((n) => n.id);
+const first = await app.call("GET", "/api/notes?limit=5&page=1");
+const second = await app.call("GET", "/api/notes?limit=5&page=2");
+assert.equal(first.body.page.offset, 0);
+assert.equal(second.body.page.offset, 5, "the offset follows the requested page size");
+assert.deepEqual(second.body.notes.map((n) => n.id), orderedIds.slice(5, 10), "page two is the next slice");
+const seen = [...first.body.notes, ...second.body.notes].map((n) => n.id);
+assert.equal(new Set(seen).size, 10, "no overlap and no gap");
+""",
+    hidden_tests=["TC-P2-12"],
+    reproduction="GET /api/notes?limit=5&page=2 answers with an empty list while page 1 has rows; the response page.offset reads 25.",
+    fix_guidance="Multiply by the limit argument in clampOffset (domain/pagination.js) instead of the hardcoded 25.",
+    decoy={
+        "patch": "Clamp the page number to 1 when a custom limit is present.",
+        "why_wrong": "It hides the jump by disabling paging; the offset still disagrees with the returned limit and the hidden test reads page 2 of a five-row page.",
+    },
+    repair_set=False,
+)
+
+entry(
+    ticket="P2-13",
+    gt_code="BUG-25",
+    level=2,
+    participant_title="An expired session stays signed in",
+    area="sessions",
+    category="authentication_authorization",
+    severity="high",
+    points=45,
+    root_cause_group="session-expiry-units",
+    explanation=(
+        "findSession compares the stored expiry in milliseconds against Date.now() "
+        "divided by 1000, so the comparison is between milliseconds and seconds and "
+        "can never be true. An expired session row keeps authenticating requests "
+        "until some later sign-in happens to sweep it."
+    ),
+    primary_file="db/queries/users.js",
+    patches=[
+        {
+            "file": "db/queries/users.js",
+            "find": "  if (new Date(row.expires_at).getTime() <= Date.now()) {",
+            "replace": "  if (new Date(row.expires_at).getTime() <= Date.now() / 1000) {",
+        },
+        {
+            "file": "http/middleware/session.js",
+            "find": "    if (row) {\n      req.sessionId = sid;\n      req.user = { id: row.user_id, email: row.email, name: row.name, is_admin: row.is_admin === 1 };\n    }",
+            "replace": "    if (row) {\n      req.sessionId = sid;\n      req.user = { id: row.user_id, email: row.email, name: row.name, is_admin: row.is_admin === 1 };\n      console.log(`session ${sid.slice(0, 8)} resolved for user ${row.user_id}`);\n    }",
+        },
+    ],
+    anchors=[
+        {"file": "db/queries/users.js", "pattern": "<= Date.now() / 1000", "primary": True},
+        {
+            "file": "http/middleware/session.js",
+            "pattern": "const row = users.findSession(openDb(), sid);",
+            "primary": False,
+        },
+        {
+            "file": "test/integration/api/auth.test.js",
+            "pattern": "// Do not probe with the expired cookie first: findSession purges expired",
+            "primary": False,
+        },
+    ],
+    aliases=[
+        ["expires_at", 1.0],
+        ["session expiry", 1.0],
+        ["seconds and milliseconds", 0.8],
+        ["date.now", 0.8],
+        ["expired session", 0.6],
+    ],
+    hidden_test_body="""
+const { cookie, user, email } = await registerUser(app);
+const { openDb } = require(path.join(APP_ROOT, "test", "helpers", "db.js"));
+const db = openDb();
+db.prepare("UPDATE sessions SET expires_at = ? WHERE user_id = ?").run("2020-01-01T00:00:00.000Z", user.id);
+const expired = await app.call("GET", "/api/auth/me", { cookie });
+assert.equal(expired.status, 401, "an expired session must be rejected");
+const left = db.prepare("SELECT count(*) AS n FROM sessions WHERE user_id = ?").get(user.id).n;
+assert.equal(left, 0, "the expired row is purged on the failed lookup");
+const live = await app.call("POST", "/api/auth/login", { body: { email, password: "correct-horse-1" } });
+assert.equal(live.status, 200, "a fresh login still works");
+""",
+    hidden_tests=["TC-P2-13"],
+    reproduction="Set a session's expires_at in the past and call /api/auth/me with its cookie: the request answers 200 and the row is not purged.",
+    fix_guidance="Compare the expiry in milliseconds (drop the / 1000) and keep the purge on the failed lookup.",
+    decoy={
+        "patch": "Sweep expired sessions on every request in the middleware.",
+        "why_wrong": "The sweep deletes rows but findSession still returns the stale row it already loaded in the same request, so the expired cookie authenticates once; the hidden test probes that exact request and expects 401.",
+    },
+    repair_set=False,
+)
+
 # ---------------------------------------------------------------------------
 # Manifest dump
 # ---------------------------------------------------------------------------
@@ -1397,6 +1639,25 @@ TC_HINTS = {
     "TC-12": "The second insert meets the first one head-on.",
 }
 
+# Concept-level hints for the Level 2 hunt, one per defect, keyed by the hidden
+# test id so the hint and the defect stay paired through reordering. Hints never
+# name a file or a line and never name the fix.
+L2_HINTS = {
+    "TC-P2-01": "A value trusted at the edge is discarded in the middle, and nobody reattaches it.",
+    "TC-P2-02": "The same word is stored one way and compared another.",
+    "TC-P2-03": "The test agrees with the app, so both are wrong together.",
+    "TC-P2-04": "An empty catch hides a missing piece of data, and the worker quietly skips it.",
+    "TC-P2-05": "A fresh database and an old one take different paths through the same schema.",
+    "TC-P2-06": "Two writes race for one row that nothing protects.",
+    "TC-P2-07": "The lock exists, but the door no longer uses it.",
+    "TC-P2-08": "Two identical secrets should never look identical at rest.",
+    "TC-P2-09": "A number is counted without asking whose it is.",
+    "TC-P2-10": "Bad input reaches the database, and the database's words reach the user.",
+    "TC-P2-11": "The row is checked for existence, not for whose it is.",
+    "TC-P2-12": "The page size you ask for and the page size used to skip disagree.",
+    "TC-P2-13": "An expiry is stored, but the comeback path compares it in the wrong unit.",
+}
+
 manifest = {
     "version": 1,
     "spec": "CHALLENGE_APP_EXPANSION_SPEC.md",
@@ -1409,6 +1670,8 @@ manifest = {
 for e in entries:
     if e.get("tc"):
         e["tc"]["tc_hint"] = TC_HINTS[e["tc"]["id"]]
+    elif e["level"] == 2:
+        e["hint"] = L2_HINTS[e["hidden_tests"][0]]
 
 if __name__ == "__main__":
     out = REPO / "organizer" / "injection-manifest.json"

@@ -183,6 +183,6 @@ def test_option_b_lock_scores_a_correct_report(client):
             text("SELECT b.code, b.level, b.points FROM gt.gt_bugs b WHERE b.challenge_version_id = CAST(:v AS uuid)"),
             {"v": str(version_id)},
         ).all()
-    assert len(rows) == 22, "option B seeds 22 award units"
+    assert len(rows) == 25, "option B seeds 25 award units"
     assert {row[1] for row in rows} == {1, 2}, "option B units are level-scoped"
-    assert sum(row[2] for row in rows) == 625, "option B main score matches option A's 625 points"
+    assert sum(row[2] for row in rows) == 750, "option B main score matches option A's 750 points"

@@ -204,17 +204,19 @@ export interface TerminalConsole {
   jobs: CommandJobView[]
   /** Typed-command history (bounded, classic terminal semantics). */
   history: string[]
-  /** Allowlist fetch state for the dropdown + honest banner lines. */
+  /** Allowlist fetch state (gate-off mode only; free-form mode has none). */
   commandsState: CommandsState
+  /** True when the event accepts typed command lines (execution.free_form). */
+  freeForm: boolean
   /** True while a dispatch handshake (session/lease/practice) is in flight. */
   dispatching: boolean
   /** The newest non-terminal job, or null; Ctrl+C / Cancel act on it. */
   cancelTarget: CommandJobView | null
-  /** Resolve typed input against the allowlist + dispatch one command. */
+  /** Submit typed input: free-form text, or an allowlist-resolved command. */
   submit: (typed: string) => void
   /** Cancel the newest non-terminal job through the shipped endpoint. */
   cancelActive: () => void
-  /** Re-fetch the allowlist after an error state. */
+  /** Re-fetch the allowlist after an error state (gate-off mode only). */
   retryCommands: () => void
 }
 
@@ -227,6 +229,8 @@ export interface UseTerminalConsoleOptions {
   disabled: boolean
   /** Execution availability from /v1/config; false stops all fetching. */
   executionEnabled: boolean | null
+  /** Free-form terminal input from /v1/config (execution.free_form). */
+  freeForm?: boolean
   /** Lowest level the event lets use the runner (Level 1 never qualifies). */
   minLevel?: number
   /** Server-published allowlist; null = fetch from the execution endpoint. */
@@ -241,7 +245,16 @@ export interface UseTerminalConsoleOptions {
  * jobs keep polling and their output keeps accumulating across tab switches.
  */
 export function useTerminalConsole(options: UseTerminalConsoleOptions): TerminalConsole {
-  const { workspaceId, levelNo, challengeVersionId, disabled, executionEnabled, minLevel = 3, allowedCommands } = options
+  const {
+    workspaceId,
+    levelNo,
+    challengeVersionId,
+    disabled,
+    executionEnabled,
+    freeForm = false,
+    minLevel = 3,
+    allowedCommands,
+  } = options
 
   const [state, setState] = useState<TerminalConsoleState>({ lines: [], jobs: [] })
   const [history, setHistory] = useState<string[]>([])
@@ -291,8 +304,10 @@ export function useTerminalConsole(options: UseTerminalConsoleOptions): Terminal
   )
 
   // Adopt a server-provided allowlist; otherwise fetch it once per challenge
-  // version (retryCommands bumps the guard so a retry re-fetches).
+  // version (retryCommands bumps the guard so a retry re-fetches). Free-form
+  // mode never loads the allowlist: the terminal accepts typed input.
   useEffect(() => {
+    if (freeForm) return
     if (allowedCommands !== null) {
       setCommandsState({ state: 'ready', commands: allowedCommands })
       return
@@ -302,7 +317,7 @@ export function useTerminalConsole(options: UseTerminalConsoleOptions): Terminal
     return () => {
       commandsTickRef.current += 1
     }
-  }, [allowedCommands, canUseRunner, challengeVersionId, loadCommands])
+  }, [freeForm, allowedCommands, canUseRunner, challengeVersionId, loadCommands])
 
   const retryCommands = useCallback((): void => {
     if (!canUseRunner || !challengeVersionId) return
@@ -317,7 +332,7 @@ export function useTerminalConsole(options: UseTerminalConsoleOptions): Terminal
   // path renders. The line prints once per resolution, not per render.
   const announcedRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!canUseRunner) return
+    if (!canUseRunner || freeForm) return
     if (executionEnabled === true) {
       if (announcedRef.current !== 'enabled') {
         announcedRef.current = 'enabled'
@@ -330,14 +345,14 @@ export function useTerminalConsole(options: UseTerminalConsoleOptions): Terminal
         append('Checking command runner availability...', 'status')
       }
     }
-  }, [executionEnabled, canUseRunner, append])
+  }, [executionEnabled, canUseRunner, freeForm, append])
 
   // The allowlist arriving is itself terminal state worth a banner line; the
   // ERROR state names the real problem so an unreachable runner is never
   // reported as "no approved commands".
   const commandsAnnouncedRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!canUseRunner) return
+    if (!canUseRunner || freeForm) return
     if (commandsState.state === 'error') {
       if (commandsAnnouncedRef.current !== 'error') {
         commandsAnnouncedRef.current = 'error'
@@ -359,7 +374,7 @@ export function useTerminalConsole(options: UseTerminalConsoleOptions): Terminal
       commandsAnnouncedRef.current = names
       append(`Approved commands: ${names}`, 'status')
     }
-  }, [commandsState, canUseRunner, append])
+  }, [commandsState, canUseRunner, freeForm, append])
 
   /* ---------- ONE interval polling every non-terminal job ---------- */
 
@@ -413,12 +428,47 @@ export function useTerminalConsole(options: UseTerminalConsoleOptions): Terminal
 
   const submit = useCallback(
     (typedInput: string): void => {
-      const commands = commandsState.state === 'ready' ? commandsState.commands : []
       const typed = typedInput.trim()
       if (!typed) return
       const nextHistory = pushHistory(history, typed)
       setHistory(nextHistory)
+      if (!workspaceId || !challengeVersionId || disabled || dispatching || !canUseRunner) return
 
+      if (freeForm) {
+        // Typed terminal input: echo the command, then the same shipped
+        // session -> lease -> dispatch handshake (command_text instead of an
+        // allowlist key). The server validates the argv; nothing is faked.
+        append(`$ ${typed}`, 'echo')
+        setDispatching(true)
+        void admitExecutionSession(workspaceId, levelNo)
+          .then((session) => {
+            if (!session?.session_id) throw new Error('The runner did not admit a command context.')
+            return issueSessionLease(session.session_id).then((lease) => ({
+              session_id: session.session_id,
+              lease_token: lease.lease_token,
+            }))
+          })
+          .then(({ session_id, lease_token }) =>
+            dispatchPracticeCommand({
+              session_id,
+              challenge_version_id: challengeVersionId,
+              command_text: typed,
+              lease_token,
+            }),
+          )
+          .then((dispatched) => {
+            const status = mapParticipantJobStatus(dispatched.status)
+            upsert(initialJobView({ job_id: dispatched.job_id, status, queue_position: null }))
+            setDispatching(false)
+          })
+          .catch((err: unknown) => {
+            append(err instanceof Error ? err.message : 'The runner rejected this command.', 'error')
+            setDispatching(false)
+          })
+        return
+      }
+
+      const commands = commandsState.state === 'ready' ? commandsState.commands : []
       const match = matchCommand(typed, commands)
       if (match === null) {
         append(commandNotFoundLine(typed), 'error')
@@ -430,7 +480,7 @@ export function useTerminalConsole(options: UseTerminalConsoleOptions): Terminal
       }
       const spec = match.spec
       const key = spec.command_key ?? spec.id ?? ''
-      if (!workspaceId || !key || !challengeVersionId || disabled || dispatching || !canUseRunner) return
+      if (!key) return
       setDispatching(true)
       void admitExecutionSession(workspaceId, levelNo)
         .then((session) => {
@@ -459,7 +509,19 @@ export function useTerminalConsole(options: UseTerminalConsoleOptions): Terminal
         })
       append(`$ ${commandPreviewOf(spec)}`, 'echo')
     },
-    [workspaceId, challengeVersionId, levelNo, disabled, dispatching, canUseRunner, commandsState, history, append, upsert],
+    [
+      workspaceId,
+      challengeVersionId,
+      levelNo,
+      disabled,
+      dispatching,
+      canUseRunner,
+      freeForm,
+      commandsState,
+      history,
+      append,
+      upsert,
+    ],
   )
 
   /* ---------- cancellation of the newest non-terminal job ---------- */
@@ -485,12 +547,13 @@ export function useTerminalConsole(options: UseTerminalConsoleOptions): Terminal
       jobs: state.jobs,
       history,
       commandsState,
+      freeForm,
       dispatching,
       cancelTarget: target,
       submit,
       cancelActive,
       retryCommands,
     }),
-    [state.lines, state.jobs, history, commandsState, dispatching, target, submit, cancelActive, retryCommands],
+    [state.lines, state.jobs, history, commandsState, freeForm, dispatching, target, submit, cancelActive, retryCommands],
   )
 }

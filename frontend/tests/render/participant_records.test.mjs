@@ -47,7 +47,7 @@ const TEAM = {
 }
 
 // Classic-only event: no level catalog, so the records pages keep /v1/state's
-// round as their stage (the pre-four-level behavior).
+// round as their stage.
 const NO_LEVELS = { levels: [], pointer: null }
 
 // Mixed event: the Fall Back event ships the classic main stage AND the four
@@ -209,6 +209,61 @@ test('Leaderboard renders the podium with own-team marking and the dense ranking
     assert.ok(text.includes('Your team'), 'the own marker is text, not color alone')
     assert.ok(html.includes('table-dense'), 'the ranking table uses the dense console styling')
     assert.ok(hasText(text, 'Invalid reports'), 'the tie-break columns render')
+  } finally {
+    unmockFetch()
+    clearExposedAuthContext()
+    await stop()
+  }
+})
+
+test('Leaderboard renders live standings when the event keeps the board always visible', async () => {
+  const { load, stop } = await startHarness({ exposeAuthContext: true })
+  try {
+    const Leaderboard = (await load('/src/pages/participant/Leaderboard.tsx')).default
+    await load('/src/lib/auth.tsx')
+    const ctx = exposedAuthContext()
+    mockFetch([
+      { match: '/v1/state', body: STATE },
+      { match: '/v1/levels', body: NO_LEVELS },
+      { match: '/v1/team', body: TEAM },
+      {
+        match: `/v1/leaderboard/${STAGE_ID}`,
+        body: {
+          visible: true,
+          live: true,
+          message: 'Live standings from the score ledger.',
+          generated_at: '2026-12-06T09:00:00Z',
+          snapshot: {
+            stage_id: STAGE_ID,
+            event_id: 'event-1',
+            generated_at: '2026-12-06T09:00:00Z',
+            rows: [
+              { rank: 1, team_id: 'team-9', team_name: 'Team Delta', score: 120 },
+              { rank: 2, team_id: 'team-1', team_name: 'Team Lambda', score: 83.5 },
+              { rank: 2, team_id: 'team-4', team_name: 'Team Sigma', score: 83.5 },
+            ],
+          },
+        },
+      },
+    ])
+    const { html } = await renderWithQueries({
+      load,
+      element: createElement(ctx.Provider, { value: authValue(USER) }, createElement(Leaderboard)),
+      queries: [
+        { key: ['state'], path: '/v1/state' },
+        { key: ['levels'], path: '/v1/levels' },
+        { key: ['team'], path: '/v1/team' },
+        { key: ['leaderboard', STAGE_ID, 0], path: `/v1/leaderboard/${STAGE_ID}` },
+      ],
+      routerPath: '/leaderboard',
+    })
+    const text = plainText(html)
+    assert.ok(html.includes('Team Delta'), 'the leading team renders from the live board')
+    assert.ok(hasText(text, 'RANK 2'), 'tied teams keep the shared rank')
+    assert.ok(text.includes('Live standings from the score ledger'), 'the live source is stated')
+    assert.ok(!text.includes('Results pending release'), 'the always-visible board has no release dead-end')
+    assert.ok(!text.includes('leaderboard is hidden'), 'the hidden branch never renders when the flag is on')
+    assert.ok(!text.includes('Invalid reports'), 'live rows expose rank, team and total only')
   } finally {
     unmockFetch()
     clearExposedAuthContext()

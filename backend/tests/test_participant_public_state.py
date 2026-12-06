@@ -344,6 +344,7 @@ def test_participant_config_returns_only_operational_allowlists(client):
         "levels_enabled": {"1": True, "2": True, "3": True, "4": True},
         "execution_min_level": 2,
         "execution_practice_enabled": True,
+        "execution_free_form": True,
         "limits": safe_limits,
         "schedule": schedule,
     }
@@ -359,6 +360,7 @@ def test_participant_config_returns_only_operational_allowlists(client):
         "levels_enabled",
         "execution_min_level",
         "execution_practice_enabled",
+        "execution_free_form",
         "limits",
         "schedule",
     }
@@ -516,6 +518,7 @@ def test_state_and_config_select_the_current_level_stage_on_a_level_only_event(c
         "levels_enabled": {"1": True, "2": True, "3": False, "4": False},
         "execution_min_level": 3,
         "execution_practice_enabled": False,
+        "execution_free_form": False,
         "limits": {"max_span": 25, "feedback_mode": "hidden", "leaderboard_mode": "hidden"},
         "schedule": [],
     }

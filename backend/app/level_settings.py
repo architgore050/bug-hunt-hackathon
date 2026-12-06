@@ -16,10 +16,13 @@ must stay enabled (an event always has at least its first level).
 
 ``execution``::
 
-    {"practice_enabled": true, "min_level": 2}
+    {"practice_enabled": true, "min_level": 2, "free_form": true}
 
-The bounded command runner (the "terminal" that runs the approved practice
-commands) is a Level 2+ practice surface when enabled; Level 1 never has one.
+The bounded command runner (the "terminal") is a Level 2+ practice surface
+when enabled; Level 1 never has one. ``free_form`` widens the runner from the
+server-published command allowlist to a participant-typed command line (still
+one argv, no shell, bounded by the wall limit and output cap). It defaults to
+FALSE: an event only accepts typed commands when the organizer opts in.
 Absent config keeps the conservative default: practice OFF, minimum Level 3
 (the historical editable-workspace gate).
 
@@ -34,6 +37,7 @@ DEFAULT_LEVEL_ENABLED: dict[int, bool] = {1: True, 2: True, 3: False, 4: False}
 
 DEFAULT_EXECUTION_MIN_LEVEL = 3
 DEFAULT_EXECUTION_PRACTICE_ENABLED = False
+DEFAULT_EXECUTION_FREE_FORM = False
 # The runner is a practice surface for Levels 2-4 only: Level 1 is the
 # bug-hunting level and stays terminal-free by policy, whatever the config says.
 EXECUTION_MIN_ALLOWED_LEVEL = 2
@@ -114,6 +118,16 @@ def execution_allowed(event_config: dict | None, level_no: int) -> bool:
     return level_enabled(event_config, level)
 
 
+def execution_free_form(event_config: dict | None) -> bool:
+    """True when the runner accepts a typed command line instead of only the
+    server-published allowlist. Fail-closed: anything but a real True is off."""
+    execution = (event_config or {}).get("execution")
+    if not isinstance(execution, dict):
+        return DEFAULT_EXECUTION_FREE_FORM
+    value = execution.get("free_form")
+    return value if isinstance(value, bool) else DEFAULT_EXECUTION_FREE_FORM
+
+
 def validate_levels_config(event_config: dict) -> list[str]:
     """Problems with the ``levels`` block of a proposed event config (empty = valid)."""
     levels = event_config.get("levels")
@@ -147,12 +161,14 @@ def validate_execution_config(event_config: dict) -> list[str]:
         return []
     if not isinstance(execution, dict):
         return ["execution must be an object."]
-    unknown = sorted(set(execution) - {"practice_enabled", "min_level"})
+    unknown = sorted(set(execution) - {"practice_enabled", "min_level", "free_form"})
     if unknown:
         return [f"execution has unknown keys: {', '.join(unknown)}."]
     problems = []
     if "practice_enabled" in execution and not isinstance(execution["practice_enabled"], bool):
         problems.append("execution.practice_enabled must be true or false.")
+    if "free_form" in execution and not isinstance(execution["free_form"], bool):
+        problems.append("execution.free_form must be true or false.")
     if "min_level" in execution:
         raw = execution["min_level"]
         if isinstance(raw, bool) or not isinstance(raw, int) or raw < EXECUTION_MIN_ALLOWED_LEVEL or raw > LEVEL_COUNT:
