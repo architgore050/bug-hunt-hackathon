@@ -26,9 +26,10 @@ truth).
   ground-truth operations require step-up identity confirmation).
 - If you believe the ground truth itself is wrong (for example a report that
   is clearly valid but matches no award unit), your tool is the
-  unplanned_valid decision, which routes the report to the organizers with
-  high priority. Promotion of unplanned findings into scored units is an
-  organizer decision, not a reviewer one (INT-02).
+  unplanned_valid decision. It scores the finding on a synthetic award unit
+  using your rubric and the severity band you record (low, medium, high or
+  critical; the participant's own claimed severity is never used for points).
+  It is a reviewer decision, so use it deliberately (INT-02).
 - Reviewer accounts are personal. Decisions are recorded under your account;
   do not share sessions or decide on someone else's behalf.
 
@@ -37,9 +38,10 @@ truth).
 Open yourname/review. The queue lists open and claimed items in priority and
 arrival order and refreshes every 8 seconds.
 
-- Priorities you will see: 2 for unplanned_valid escalations, 5 for
-  borderline and partial matches, 7 for confirmations of auto-accepted full
-  matches. Work 2s first, then 5s; 7s are confirmations and can wait.
+- Priorities you will see: 3 for Level 3/4 artifacts awaiting review, 5 for
+  borderline matches, partial matches and unmatched reports that may be
+  unplanted findings, 7 for confirmations of auto-accepted full matches. Work
+  3s and 5s first; 7s are confirmations and can wait.
 - Claiming: press Claim on an open row. A claim is a server-side lock that
   holds the item for you for 10 minutes. The item's status becomes claimed
   and shows a "yours" chip.
@@ -106,7 +108,10 @@ The decision select offers six options. Effects (details in
   review directly improves scoring fidelity.
 - accept_partial: a real finding, incompletely reported (right area, wrong
   mechanism, or thin evidence). Your rubric scores apply multiplied by 0.5.
-  Use it when you want to pay partial credit rather than bounce the team.
+  Accept and accept_partial both pay only for award units the submission
+  already holds from the deterministic matcher; if it holds none, the decision
+  records your review but pays no award, so use unplanned_valid when the
+  finding is real but the matcher could not key it.
 - duplicate: the same defect already claimed by this team. No points, no
   penalty, status duplicate. Check the team's earlier reports before using
   reject_invalid; a repeat finding of a claimed unit is a duplicate, not an
@@ -121,15 +126,15 @@ The decision select offers six options. Effects (details in
   only for definitively invalid reports, and note why: teams see the verdict
   at release and disputes follow.
 - unplanned_valid: the report is valid engineering work but matches no award
-  unit in the ground truth. The submission returns to needs_review and the
-  organizers receive it at priority 2. Do not force-fit it onto a nearby unit
-  if the mechanism genuinely differs; do not reject a report you know is
-  correct just because the key lacks it.
-- needs_second_review: you are not confident. The item closes under your
-  claim and the submission returns to in_review. In v1 this does not
-  automatically create a second item, so also ping the organizers (desk or
-  [TO BE FILLED: club contact email]) so the report is re-queued or resolved
-  manually before release.
+  unit in the ground truth. Choose the severity band that reflects the real
+  defect, not the severity the team claimed. The finding is scored on a
+  synthetic unit from your rubric and that band. Do not force-fit it onto a
+  nearby unit if the mechanism genuinely differs; do not reject a report you
+  know is correct just because the key lacks it.
+- needs_second_review: you are not confident. Your item closes under your
+  claim, the submission returns to in_review, and the platform creates a
+  second review item that a DIFFERENT reviewer must decide; you cannot claim
+  it yourself and a second review cannot request a third.
 
 ## 5. What NOT to do
 

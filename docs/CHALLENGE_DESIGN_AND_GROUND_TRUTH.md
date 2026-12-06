@@ -296,11 +296,14 @@ Before the event, in this order:
    ("Two independent reviewers certified the challenge (unplanned defects)"),
    which must be checked before the event can go live.
 
-During the round, `unplanned_valid` reviewer decisions route such reports to
-the organizers with priority 2 instead of scoring them automatically;
-promotion of an unplanned finding into a scored award unit is a deliberate
-post-release decision, not a queue side effect (see
-`docs/SCORING_MODEL.md`).
+During the round, a report that names no credible ground-truth candidate is
+still opened for review instead of being discarded, and a reviewer who
+confirms it as a real defect records `unplanned_valid`. That decision scores
+the finding immediately on a synthetic per-submission award unit using the
+reviewer's rubric and severity band; the participant's claimed severity is
+never read for points. The pre-event audit above still matters: it keeps the
+review desk from discovering unplanned behavior for the first time mid-round
+(see `docs/SCORING_MODEL.md`).
 
 ## 6. How the platform ingests the challenge
 
@@ -365,8 +368,9 @@ records two deviations between the shipped fixtures and this catalogue:
   `challenge-app/public/app.js` interpolates `note.title`, `author_name` and
   `subject` into `li.innerHTML` in `renderNotes`/`openNote`, in addition to
   the documented comments XSS sink (BUG list, section 2). It is not in the
-  ground-truth catalogue, so a participant who reports it cannot be scored
-  on it today. **Owner decision needed: track it (add a GT entry, point
+  ground-truth catalogue, so a participant who reports it can only be scored
+  through a reviewer's `unplanned_valid` decision, not as a planned award
+  unit. **Owner decision needed: track it (add a GT entry, point
   value, hidden test) or remove it (rebuild the list items with DOM node
   creation + `textContent`).**
 - **Option B exposes unplanned public admin/auth surfaces.**
