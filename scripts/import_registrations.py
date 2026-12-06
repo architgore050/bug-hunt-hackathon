@@ -59,11 +59,23 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 BACKEND = REPO_ROOT / "backend"
 sys.path.insert(0, str(BACKEND))
 
+# Exit codes (documented in the module docstring).
+EXIT_OK = 0
+EXIT_USAGE = 2
+EXIT_ANOMALIES = 3
+EXIT_API = 4
+EXIT_BLOCKED = 5
+
+
+def _die(message: str, code: int) -> None:
+    print(f"error: {message}", file=sys.stderr)
+    raise SystemExit(code)
+
 
 def _read_file(path: str) -> bytes:
     p = Path(path)
     if not p.is_file():
-        sys.exit(f"error: file not found: {p}")
+        _die(f"file not found: {p}", EXIT_USAGE)
     return p.read_bytes()
 
 
@@ -71,7 +83,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
     from app.registration_import import convert_registration_xlsx
 
     data = _read_file(args.file)
-    report = convert_registration_xlsx(data, filename=Path(args.file).name)
+    report = convert_registration_xlsx(data, filename=Path(args.file).name, team_name_template=args.team_name_template)
     text_out = json.dumps(report, indent=2, sort_keys=False)
     if args.out:
         Path(args.out).write_text(text_out + "\n", encoding="utf-8")
@@ -79,8 +91,8 @@ def cmd_convert(args: argparse.Namespace) -> int:
     else:
         print(text_out)
     if args.anomalies_only:
-        return 3 if report["anomalies"] else 0
-    return 0
+        return EXIT_ANOMALIES if report["anomalies"] else EXIT_OK
+    return EXIT_OK
 
 
 # --- minimal stdlib HTTP + multipart (no third-party deps) -----------------
@@ -122,9 +134,11 @@ def _http(
             return json.loads(raw) if raw else {}
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")
-        sys.exit(f"error: API {method} {url} -> HTTP {exc.code}: {detail[:2000]}")
+        _die(f"API {method} {url} -> HTTP {exc.code}: {detail[:2000]}", EXIT_API)
     except urllib.error.URLError as exc:
-        sys.exit(f"error: cannot reach {url}: {exc.reason}")
+        _die(f"cannot reach {url}: {exc.reason}", EXIT_API)
+    except json.JSONDecodeError as exc:
+        _die(f"API {method} {url} returned invalid JSON: {exc}", EXIT_API)
 
 
 def _login_and_step_up(base: str, email: str, password: str, tenant: str | None) -> str:
@@ -134,7 +148,7 @@ def _login_and_step_up(base: str, email: str, password: str, tenant: str | None)
     res = _http("POST", f"{base}/v1/auth/login", json_body=payload)
     token = res.get("access_token")
     if not token:
-        sys.exit("error: login did not return an access token")
+        _die("login did not return an access token", EXIT_API)
     _http("POST", f"{base}/v1/auth/step-up", token=token, json_body={"password": password})
     return token
 
@@ -155,8 +169,8 @@ def cmd_preview(args: argparse.Namespace) -> int:
     res = _http("POST", url, token=token, multipart=("file", data, Path(args.file).name, _multipart_fields(args, [])))
     print(json.dumps(res, indent=2))
     if not res.get("can_commit"):
-        return 5
-    return 0
+        return EXIT_BLOCKED
+    return EXIT_OK
 
 
 def cmd_commit(args: argparse.Namespace) -> int:
