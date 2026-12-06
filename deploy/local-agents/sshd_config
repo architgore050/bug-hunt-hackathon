@@ -1,0 +1,32 @@
+# Non-root sshd for one student container.
+#
+# sshd runs as the unprivileged "node" user, so it can only authenticate as
+# that user. No root login, no password auth, no PAM: the only way in is the
+# per-student public key placed in ~/.ssh/authorized_keys by the launcher.
+
+Port 2222
+ListenAddress 0.0.0.0
+
+HostKey /home/node/.ssh/ssh_host_ed25519_key
+PidFile /home/node/.ssh/sshd.pid
+AuthorizedKeysFile /home/node/.ssh/authorized_keys
+
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+ChallengeResponseAuthentication no
+UsePAM no
+PermitRootLogin no
+AllowUsers node
+MaxAuthTries 3
+LoginGraceTime 20
+
+# No agent forwarding: on a shared host it would let one student's SSH agent
+# vouch for another. TCP forwarding stays for viewing the app port.
+AllowAgentForwarding no
+AllowTcpForwarding yes
+X11Forwarding no
+PermitTunnel no
+PrintMotd no
+AcceptEnv LANG LC_*
+
+Subsystem sftp internal-sftp
