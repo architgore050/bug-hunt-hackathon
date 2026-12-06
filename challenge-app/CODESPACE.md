@@ -14,7 +14,8 @@ you bring your own free-tier key from a provider you choose.
 ## Open the Codespace
 
 1. Open this repository on GitHub.
-2. Choose **Code**, then **Codespaces**, then **Create codespace on main**.
+2. Choose **Code**, then **Codespaces**, then **Create codespace** on the
+   default branch (usually `main`).
 3. Wait for the container to build. The first build takes a few minutes.
 
 The container has Node 22 (to run the app) and Aider (the agent). Nothing
@@ -30,13 +31,25 @@ bash .devcontainer/setup-aider-key.sh gemini
 
 Supported providers: `gemini`, `openrouter`, `openai`, `anthropic`, `deepseek`.
 The key is stored in `~/.config/aider/env`, outside the repository, with mode
-600. It is never committed.
+600. It is never committed. Aider analytics are disabled in that file, so only
+your model provider receives your prompts and code.
 
 Free-tier notes (verify current limits with the provider before the event):
 
 - Google AI Studio (Gemini) issues a free API key.
 - OpenRouter exposes free model variants.
 - Other providers may require a paid plan; check first.
+
+Model names and free quotas change often. The saved default is a starting
+point, not a guarantee. List what your Aider version supports with
+`aider --list-models gemini` (or your provider), then choose one:
+
+```bash
+# at setup time
+AIDER_MODEL=gemini/gemini-2.5-flash bash .devcontainer/setup-aider-key.sh gemini
+# or when starting
+bash .devcontainer/start-aider.sh --model gemini/gemini-2.5-flash
+```
 
 ## Start the agent
 

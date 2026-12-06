@@ -1,6 +1,6 @@
 # Optional participant coding-agent Codespace (Aider)
 
-Status: describes the implementation as of 2026-12-05. English only; unverified
+Status: describes the implementation as of 2026-12-06. English only; unverified
 claims are marked "unverified". This feature is optional and is not wired into
 the scored flow by default.
 
@@ -41,7 +41,9 @@ these files contain no restricted tokens.
 2. Wait for the first build (a few minutes).
 3. Run `bash .devcontainer/setup-aider-key.sh <provider>` and paste their own
    key. Supported providers: gemini, openrouter, openai, anthropic, deepseek.
+   The model default can be overridden with `AIDER_MODEL=<name>` at setup time.
 4. Run `bash .devcontainer/start-aider.sh` to start the agent in the repo root.
+   Extra arguments go to Aider, for example `--model <name>`.
 
 The scripts are deliberately small and readable. `start-aider.sh` sources the
 saved key, checks that at least one known provider key is present, and exits
@@ -70,7 +72,9 @@ this change.
 - The participant chooses the provider and therefore where prompts and code are
   sent. The provider's terms apply. This is the same data-safety caveat recorded
   in `docs/AI_TOOLING_RESEARCH_AND_DECISION.md` section 3: free tiers may use
-  submitted content and may route it to human review.
+  submitted content and may route it to human review. Aider analytics are
+  disabled in the saved config (`AIDER_ANALYTICS=false`), so the only telemetry
+  is what the model provider itself collects.
 - The Codespace runs in GitHub's cloud, not on the venue LAN. It is not part of
   the offline competition network and must not be treated as an in-venue
   resource.
@@ -97,6 +101,11 @@ Codespace is opt-in. See the risks section below.
 - Shell syntax: `bash -n` on every script in `.devcontainer/`.
 - JSON validity: `devcontainer.json` parses as JSON (it is JSONC; comments are
   allowed by the devcontainer spec).
+- Container image: built with Docker on 2026-12-06 from
+  `challenge-app/.devcontainer/Dockerfile`. Inside the built image Node 22 and
+  Aider 0.86.2 are on PATH; `start-aider.sh` refuses to start without a key,
+  `setup-aider-key.sh` writes `~/.config/aider/env` with mode 600, and
+  `start-aider.sh --version` launches Aider once a key is saved.
 - `npm run build`: run to confirm the frontend build is unaffected (this change
   adds no frontend source).
 - Leakage lint and manifest regeneration: `PARTICIPANT_FILES.json` regenerated
@@ -104,8 +113,8 @@ Codespace is opt-in. See the risks section below.
 
 Not verified (no real Codespace was opened in this environment):
 
-- The container image actually builds and Aider installs cleanly on GitHub's
-  build host.
+- The container image builds on GitHub's Codespaces build host (only a local
+  Docker build was verified).
 - The free-tier provider keys and model identifiers still resolve at event time.
   Model names and free quotas change frequently; verify before the event.
 - The end-to-end participant journey inside a live Codespace.
@@ -117,7 +126,11 @@ Not verified (no real Codespace was opened in this environment):
    the only guard. The owner should decide whether to gate publication by level.
 2. Offline event: the Codespace needs internet to reach the model provider, so
    it cannot be used from the isolated venue LAN. It is a bring-your-own
-   preparation and practice aid, not an in-venue service.
+   preparation and practice aid, not an in-venue service. The Level 3 agent
+   rules (`challenge-app/agent/AGENT_RULES.md` rule 1) also forbid network
+   access and plugin installs for the agent, which conflicts with Aider
+   reaching a provider. Those rules must be amended before the Codespace is
+   used in a scored level; otherwise it is practice-only.
 3. Provider drift: free-tier quotas and model names change. The defaults in
    `setup-aider-key.sh` are a starting point, not a guarantee.
 4. Cost: a participant's own key can incur charges if they choose a paid model.
