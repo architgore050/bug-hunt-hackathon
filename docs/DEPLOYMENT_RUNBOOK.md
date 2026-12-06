@@ -387,7 +387,18 @@ Runtime flags and their environment ceilings (all default `false`):
 5. Practice first, then official: verify a practice round-trip end to end
    (session admit -> lease -> `POST /v1/execution/practice` -> status/output ->
    cancel) before official judging traffic relies on the same capacity.
-6. Post-event only: compaction after feedback release
+6. Free-form terminal input is a separate event-level opt-in:
+   `execution.free_form=true` in the event config (code default `false`) makes
+   `POST /v1/execution/practice` accept `command_text` (max 200 characters)
+   instead of only an allowlisted `command_key`. The server parses it into ONE
+   argv with `shlex` (never a shell), rejects shell operators and command
+   substitution, and keeps the session/lease/watermark/team checks, the
+   practice wall limit and the output cap. Risk: participants can invoke any
+   binary present in the runner image against their own workspace bundle, so
+   keep the image minimal, keep the wall limit tight, and leave the gate off
+   unless the event explicitly wants a terminal. The seeded dev/event config
+   enables it; a production deployment must decide explicitly.
+7. Post-event only: compaction after feedback release
    (`flag_workspace_compaction_enabled` + frozen workspaces + released stage).
 
 Monitoring and recovery:
@@ -542,7 +553,7 @@ that shape.
 | Component | Lean profile | Notes |
 | --- | --- | --- |
 | Participant API, staff API, evaluator worker, PostgreSQL, nginx | ON | Section 6 process/credential model. |
-| Execution runner containers | ON (bounded practice commands only) | `execution.practice_enabled=true`, `execution.min_level=2`: the approved-command terminal is available on Level 2 (and 3/4 when enabled), never on Level 1. Isolated fallback only; no interactive shell. |
+| Execution runner containers | ON (bounded practice commands only) | `execution.practice_enabled=true`, `execution.min_level=2`: the terminal is available on Level 2 (and 3/4 when enabled), never on Level 1. `execution.free_form` (default false) switches it from the approved-command allowlist to a typed command line; either way it is one bounded argv in the isolated fallback, no interactive shell. |
 | Coding-agent IDE containers | OFF | `scripts/run_agent_containers.py` starts the per-student app containers without an agent session by default (`AGENT_HOSTING_ENABLED=0`); `--agents` opts in. No agent container is started automatically. |
 | Levels 3 and 4 | OFF by default | The event runs Levels 1 and 2. Enable a level in Setup -> "Levels and practice runner" (or in the event config JSON `levels.enabled`). |
 
