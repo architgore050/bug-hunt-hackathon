@@ -181,7 +181,9 @@ def main() -> None:
             "Pass --allow-nonlocal together with an explicit --password to override."
         )
     if args.allow_nonlocal and args.password is None:
-        sys.exit("refusing: --allow-nonlocal requires an explicit --password (per-user registration-number passwords are refused off-box)")
+        sys.exit(
+            "refusing: --allow-nonlocal requires an explicit --password (per-user registration-number passwords are refused off-box)"
+        )
 
     csv_path = Path(args.csv).expanduser().resolve()
     if not csv_path.exists():
@@ -216,13 +218,16 @@ def main() -> None:
         seen_emails[email] = m.name
         planned.append((m, email))
 
+    # Members grouped by team (CSV order preserved within each team).
+    planned_teams: dict[str, list[tuple[MemberRow, str]]] = {tname: [] for tname in team_order}
+    for m, email in planned:
+        planned_teams[m.team_name].append((m, email))
+
     print(f"CSV: {csv_path}")
     print(f"Teams: {len(team_order)}  Participants: {len(planned)}")
     for tname in team_order:
         parts = []
-        for m, email in planned:
-            if m.team_name != tname:
-                continue
+        for m, email in planned_teams[tname]:
             tag = "LEAD " if m.is_lead else ""
             reg = m.registration_no or "-"
             parts.append(f"{tag}{m.name} ({reg}, {email})")
@@ -232,8 +237,8 @@ def main() -> None:
         print("dry-run: no changes written")
         return
 
-    from app import security  # noqa: E402
-    from app.flow import init_participant_flow  # noqa: E402
+    from app import security
+    from app.flow import init_participant_flow
 
     def _password_for(member: MemberRow) -> str:
         if args.password is not None:
@@ -339,7 +344,16 @@ def main() -> None:
                 created_teams += 1
                 print(f"team created: {tname} ({team_id}, join_code={join_code})")
 
-        for _m, email in planned:
+        # Process members grouped by team (team order, CSV order within team);
+        # `m` is the CURRENT member. Print the team name once per team and
+        # include it on every member line. (`m` must not leak in from earlier
+        # loops - the member data comes from this iteration.)
+        grouped_planned = [pair for tname in team_order for pair in planned_teams[tname]]
+        current_team: str | None = None
+        for m, email in grouped_planned:
+            if m.team_name != current_team:
+                current_team = m.team_name
+                print(f"team: {current_team}")
             team_id = team_ids[m.team_name]
             user_row = (
                 s.execute(
@@ -370,7 +384,7 @@ def main() -> None:
                     },
                 )
                 created_users += 1
-                print(f"  user created: {m.name} <{email.lower()}> reg={m.registration_no or '-'}")
+                print(f"  user created: {m.name} <{email.lower()}> reg={m.registration_no or '-'} team={m.team_name}")
             else:
                 user_id = str(user_row["id"])
                 if user_row["role"] != "participant":
@@ -387,7 +401,7 @@ def main() -> None:
                     {"n": m.name, "reg": m.registration_no or None, "p": password_hash, "i": user_id},
                 )
                 reused_users += 1
-                print(f"  user exists:  {m.name} <{email.lower()}> ({user_id})")
+                print(f"  user exists:  {m.name} <{email.lower()}> ({user_id}) team={m.team_name}")
 
             # Membership in this event/team.
             existing_membership = (
