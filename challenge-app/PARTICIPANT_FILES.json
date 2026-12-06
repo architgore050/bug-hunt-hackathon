@@ -6,6 +6,7 @@
     ".devcontainer/post-create.sh",
     ".devcontainer/setup-aider-key.sh",
     ".devcontainer/start-aider.sh",
+    ".gitignore",
     "CODESPACE.md",
     "README.md",
     "agent/AGENT_RULES.md",

@@ -1,0 +1,6 @@
+# Local state for the app and the optional Aider agent. The key itself lives
+# in ~/.config/aider (outside the repository); these are Aider's history and
+# cache files, which must never be committed.
+node_modules/
+data/
+.aider*
