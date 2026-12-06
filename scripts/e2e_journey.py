@@ -335,8 +335,17 @@ def level_catalog(pc: httpx.Client) -> dict[int, dict]:
 
 
 def enter_workspace(pc: httpx.Client, level_no: int) -> httpx.Response:
-    """Enter the execution node (gate enforced server-side, pointer -> exec)."""
-    return pc.get(f"{BASE}/v1/levels/{level_no}/workspace")
+    """Enter the execution node (gate enforced server-side, pointer -> exec).
+
+    A rejected entry raises with the server's error envelope on one line: a
+    bare HTTPStatusError hid the actual code (REPO_NOT_LOCKED,
+    LEVEL_ALREADY_SUBMITTED, LEVEL_NOT_OPEN, ROUND_ENDED) in CI logs.
+    """
+    response = pc.get(f"{BASE}/v1/levels/{level_no}/workspace")
+    if response.status_code >= 400:
+        body = " ".join(response.text.split())[:400]
+        raise RuntimeError(f"level {level_no} workspace rejected: {response.status_code} {body}")
+    return response
 
 
 def ensure_level_window(oc: httpx.Client, event_id: str, level_no: int, *, minutes: int = 90) -> bool:
@@ -429,13 +438,17 @@ def four_level_journey(oc: httpx.Client, event_id: str) -> None:
     check("four-level: event shape enables all levels", r.status_code == 200, r.text[:200])
     _clients.clear()
     # The seed may carry the real event-day schedule (already in the past at CI
-    # time): keep the windows open through the supported admin extend action
-    # instead of weakening the production schedule in the seed.
-    for n in (1, 2):
+    # time). Open EVERY level now through the supported control actions: an
+    # expired ARMED stage is auto-submitted by the worker, which advances the
+    # participants' pointers and makes the earlier level's workspace answer
+    # LEVEL_ALREADY_SUBMITTED. ensure_level_active starts armed/draft stages
+    # with a fresh window and extends an already-active one, instead of
+    # weakening the production schedule in the seed.
+    for n in (1, 2, 3, 4):
         check(
-            f"four-level: level {n} window open",
-            ensure_level_window(oc, event_id, n),
-            str(level_catalog(participant(TEAM1[0])).get(n, {}).get("ends_at")),
+            f"four-level: level {n} ready",
+            ensure_level_active(oc, event_id, n),
+            str(level_catalog(participant(TEAM1[0])).get(n)),
         )
 
     lead = participant(TEAM1[0])
