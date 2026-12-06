@@ -2,11 +2,12 @@
 //
 // Binds the CodeMirror lifecycle component, the autosave engine + durable
 // store, the WSS notification client, the level clipboard policy, the
-// conflict dialog, the sync/deadline status bar and the bounded command
-// panel into one surface. Every UI element reads real state: the policy is
-// resolved from the SERVER-owned level (re-checked on level/lease changes),
-// the sync chips come from the engine snapshot, and the command selector is
-// populated only from the server allowlist.
+// conflict dialog and the sync/deadline status bar into one surface. Every
+// UI element reads real state: the policy is resolved from the SERVER-owned
+// level (re-checked on level/lease changes) and the sync chips come from the
+// engine snapshot. The bounded command runner (CommandPanel) is composed by
+// the page into the bottom "Build and run" panel, not here, so the terminal
+// lives in the one place participants look for it.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
@@ -14,7 +15,6 @@ import { CodeMirrorEditor } from './CodeMirrorEditor'
 import { SyncStatusBar } from './SyncStatusBar'
 import { ConflictDialog } from './ConflictDialog'
 import { ClipboardDisclosure } from './ClipboardDisclosure'
-import { CommandPanel } from './CommandPanel'
 import { deserializeAdoption } from '../../../lib/workspace-sync/useWorkspaceSync'
 import { useWorkspaceSync } from '../../../lib/workspace-sync/useWorkspaceSync'
 import type { WorkspaceSyncApi } from '../../../lib/workspace-sync/useWorkspaceSync'
@@ -26,7 +26,6 @@ import {
 } from '../../../lib/workspace-sync/clipboard-policy'
 import type { FileMap } from '../../../lib/workspace-sync/autosave'
 import type { LeaseSnapshot } from '../../../lib/workspace-sync/clipboard-policy'
-import type { WorkspaceCommandSpec } from '../../../lib/workspace-api'
 import { getActiveWorkspaceLease } from '../../../lib/workspace-api'
 import { EmptyState, useNowTick } from '../../../ui/components'
 
@@ -46,9 +45,6 @@ export interface WorkspaceEditorProps {
   leaseToken?: string | null
   deadlineMs: number | null
   frozen: boolean
-  allowedCommands: WorkspaceCommandSpec[] | null
-  /** Challenge version the execution allowlist + practice dispatch key to. */
-  challengeVersionId?: string | null
   /** Page sink for every doc edit (diff/submit flow keeps working). */
   onDocChange: (path: string, content: string) => void
   /** Mod/Cmd+S and "Save now" hook. */
@@ -73,8 +69,6 @@ export function WorkspaceEditor(props: WorkspaceEditorProps): JSX.Element {
     leaseToken = null,
     deadlineMs,
     frozen,
-    allowedCommands,
-    challengeVersionId = null,
     onDocChange,
     onSave,
     onAdoptServerFiles,
@@ -226,14 +220,6 @@ export function WorkspaceEditor(props: WorkspaceEditorProps): JSX.Element {
     ) : (
       <EmptyState title="No file open" note="Choose a file from the repository tree." />
     )}
-
-    <CommandPanel
-      workspaceId={workspaceId}
-      levelNo={serverLevel}
-      challengeVersionId={challengeVersionId}
-      allowedCommands={allowedCommands}
-      disabled={false}
-    />
     </div>
   )
 }
