@@ -169,6 +169,7 @@ jobs:
             tests: >-
               tests/test_participant_challenges.py
               tests/test_participant_surface.py
+              tests/test_participant_team_name.py
               tests/test_participant_leaderboard_results.py
               tests/test_participant_public_state.py
               tests/test_participant_review_announcements.py

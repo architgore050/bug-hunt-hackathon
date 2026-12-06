@@ -577,6 +577,7 @@ _PARTICIPANT_ROUTE_INVENTORY = frozenset(
         ("HEAD", "/redoc"),
         ("HEAD", "/v1/docs"),
         ("HEAD", "/v1/openapi.json"),
+        ("PATCH", "/v1/team"),
         ("PATCH", "/v1/workspaces/{workspace_id}/changes"),
         ("POST", "/v1/auth/login"),
         ("POST", "/v1/auth/logout"),
