@@ -54,7 +54,11 @@ class GtLocation:
 
 @dataclass
 class GtBugView:
-    """The evaluator's view of one ground-truth bug (award unit)."""
+    """The evaluator's view of one ground-truth bug (award unit).
+
+    ``title``/``explanation`` are organizer-facing context carried only for
+    the LLM prompt (llm_scoring); the deterministic matcher never reads them.
+    """
 
     bug_id: str
     code: str
@@ -64,6 +68,8 @@ class GtBugView:
     root_cause_group: str
     aliases: list[tuple[str, float]] = field(default_factory=list)
     locations: list[GtLocation] = field(default_factory=list)
+    title: str = ""
+    explanation: str = ""
 
 
 @dataclass

@@ -427,6 +427,21 @@ Environment files (names of variables only, never values; all three files are ro
 - `/etc/bughunt/bughunt-staff.env` (staff API): `DATABASE_URL_APP` (admin_api DSN), `DATABASE_URL_GT` (gt_author DSN), `JWT_SECRET_STAFF` (the STAFF-portal token root: staff signs with this root ONLY, and plain `JWT_SECRET` is deliberately absent from this file; PR #71 review F2), `VERIFICATION_SECRET`, `ENVIRONMENT`, `PROFILE`, `FRONTEND_ORIGIN` (the ADMIN origin), `PARTICIPANT_PORTAL_URL` (cross-portal link target). `JWT_SECRET_STAFF` and `VERIFICATION_SECRET` are REQUIRED in production.
 - `/etc/bughunt/bughunt-worker.env` (evaluator): `DATABASE_URL_APP` (evaluator_app DSN), `DATABASE_URL_GT` (gt_reader DSN), `VERIFICATION_SECRET`, `ENVIRONMENT`. No frontend variable (the evaluator has no HTTP surface) and NO token-signing root of any portal (D-005, resolved by the PR #71 review): the worker MINTS verifiable receipt codes (deadline auto-submit, fenced workspace submits) keyed from the verification root, so it carries `VERIFICATION_SECRET` (required in production; a production worker boot without it dies at the config gate) and never the participant or staff signing roots. Rotating `VERIFICATION_SECRET` means rotating it in ALL THREE env files.
 
+#### 6.0.1 LLM scoring (optional, worker only)
+
+Owner decision: when enabled and fully configured, the evaluator asks an OpenAI-compatible chat-completions endpoint for the report decision and keeps the deterministic matcher as the fallback. Without a real endpoint and key the feature stays OFF and scoring is exactly the deterministic path. Add these to `/etc/bughunt/bughunt-worker.env` (systemd) or the worker environment (compose passes them through):
+
+| Variable | Required when enabled | Meaning |
+| --- | --- | --- |
+| `LLM_SCORING_ENABLED` | yes (default `false`) | Master switch; `false` keeps the deterministic path and makes no network call. |
+| `LLM_SCORING_BASE_URL` | yes | OpenAI-compatible base URL, e.g. `https://api.openai.com/v1`. HTTPS is required; plain `http` is accepted only for a loopback host (local model server). |
+| `LLM_SCORING_MODEL` | yes | Model name sent to the endpoint. |
+| `LLM_SCORING_API_KEY` | yes | Bearer key. Keep it in the root-only env file; it is never logged or written to the audit trail. |
+| `LLM_SCORING_TIMEOUT_S` | no (default `20`) | Strict per-request HTTP timeout in seconds. |
+| `LLM_SCORING_MAX_ATTEMPTS` | no (default `3`, range 1-5) | Bounded retries on timeout/429/5xx; any final failure falls back to the deterministic matcher. |
+
+Failure behavior: a timeout, transport error, HTTP error, malformed JSON, unknown bug code, out-of-schema key or out-of-range confidence is logged (bounded reason only) and the deterministic decision is applied unchanged. Every consulted-LLM decision records provenance (model, prompt hash, decision, confidence, latency, fallback reason) in the append-only audit trail under action `scoring.llm_decision`; the API key and prompt text are never recorded. Because ground truth and challenge source windows are sent to the configured endpoint, only point `LLM_SCORING_BASE_URL` at a provider the owner has approved for that content.
+
 ### 6.1 Docker Compose (recommended for the VM)
 
 Images are pinned by multi-arch digest (never `latest`):

@@ -101,7 +101,17 @@ level. Production values remain an organizer approval item.
 
 ## 3. Decision paths and what they pay
 
-The evaluator's decision paths (deterministic matcher, then evaluator jobs):
+The evaluator's decision paths (deterministic matcher, then evaluator jobs).
+When LLM scoring is enabled and configured (`LLM_SCORING_*`, disabled by
+default; see `docs/DEPLOYMENT_RUNBOOK.md` 6.0.1), an OpenAI-compatible model
+returns the outcome and candidate bug code first and the deterministic matcher
+is the fallback. The model never returns points: the same claim, ledger,
+review-item and publication-barrier code applies either decision, so the paths
+below describe both sources. Any transport error, timeout, malformed response,
+unknown bug code or out-of-range value falls back to the deterministic
+decision unchanged, and every consulted-LLM decision records provenance
+(model, prompt hash, decision, confidence, latency, fallback reason) in the
+audit trail.
 
 - accept_full (auto). Location score at least 0.9, category score at least
   0.6, alias evidence at least 0.2. Claims the award unit; writes the
