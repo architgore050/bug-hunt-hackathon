@@ -1,19 +1,17 @@
 import { useSyncExternalStore } from 'react'
 
 // Colour themes. The order here is the cycle order of the toggle.
+// Two themes: dark (default) and classic light.
 // Keep the ids and ink colours in sync with public/theme-init.js and
 // src/styles/tokens.css (data-theme blocks).
 export const THEMES = [
   { id: 'dark', label: 'Dark' },
-  { id: 'light', label: 'Light' },
-  { id: 'dark-pink', label: 'Dark pink' },
   { id: 'classic-light', label: 'Classic light' },
-  { id: 'classic-dark', label: 'Classic dark' },
 ] as const
 
 export type ThemeId = (typeof THEMES)[number]['id']
 
-export const DEFAULT_THEME: ThemeId = 'dark-pink'
+export const DEFAULT_THEME: ThemeId = 'dark'
 export const STORAGE_KEY = 'bhctf:theme'
 
 export function isThemeId(value: unknown): value is ThemeId {

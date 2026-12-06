@@ -1,107 +1,43 @@
 /* Design tokens for Bug Hunt CTF (Fall Back).
 
-   Five themes, selected by the data-theme attribute on <html>:
-   dark, light, dark-pink (default), classic-light, classic-dark.
-   Values are contrast-checked: every text pair is at least 4.5:1 and every
-   component boundary or focus ring is at least 3:1 (see the PR body).
+   Two themes, selected by the data-theme attribute on <html>:
+   dark (default) and classic-light. The dark palette is taken from the
+   feat/five-theme-system-ui-refresh branch. Secondary, on-signal, scrim and
+   flag tokens that branch does not define are derived from its palette.
    Depth comes from tone steps and 1px hairlines. The only shadows are the
    sidebar and topbar cast edges (--shadow-color), per FRONTEND_DOCTRINE.md. */
 
 :root,
-:root[data-theme='dark-pink'] {
-  color-scheme: dark;
-  --ink: #08060a;
-  --panel: #110c14;
-  --panel-2: #19111d;
-  --line: #765181;
-  --line-strong: #7a5486;
-  --paper: #f4ecf2;
-  --muted: #b098ae;
-  --signal: #eb5293;
-  --on-signal: #08060a;
-  --secondary-1: #f0dfb5;
-  --secondary-2: #e3c77f;
-  --secondary-3: #d4ad54;
-  --secondary-4: #a98836;
-  --secondary-5: #6e5620;
-  --ok: #4ade9a;
-  --warn: #d4ad54;
-  --danger: #ff4d7d;
-  --info: #8fb3d9;
-  --pink-deep: #9c1b52;
-  --pink-deep-hover: #b82262;
-  --scrim: rgb(17 12 20 / 92%);
-  --edge-light: rgb(255 255 255 / 6%);
-  --shadow-color: rgb(0 0 0 / 55%);
-  --flag-cloth: #eb5293;
-  --flag-trim: #d4ad54;
-  --flag-fold-dark: #040207;
-  --flag-fold-light: #6c42b8;
-  --flag-emblem: #f4ecf2;
-}
-
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --ink: #0b0d10;
-  --panel: #14171b;
-  --panel-2: #1c2025;
-  --line: #5b6570;
-  --line-strong: #646e7a;
-  --paper: #eceff3;
-  --muted: #a6aeb9;
-  --signal: #86bdea;
-  --on-signal: #0b0d10;
-  --secondary-1: #e3e7ec;
-  --secondary-2: #c4cbd4;
-  --secondary-3: #9ea7b2;
-  --secondary-4: #77818d;
-  --secondary-5: #4f5863;
-  --ok: #5fd3a0;
-  --warn: #e0b456;
-  --danger: #ff7a8f;
-  --info: #86bdea;
-  --pink-deep: #3a5f80;
-  --pink-deep-hover: #4a7298;
-  --scrim: rgb(20 23 27 / 92%);
+  --ink: #0c1115;
+  --panel: #141c22;
+  --panel-2: #1d2931;
+  --line: #506a76;
+  --line-strong: #607f8d;
+  --paper: #eaf0f3;
+  --muted: #a9bac4;
+  --signal: #8ccfe0;
+  --on-signal: #0c1115;
+  --secondary-1: #a9d4de;
+  --secondary-2: #6fafbe;
+  --secondary-3: #8caab7;
+  --secondary-4: #668896;
+  --secondary-5: #315f6e;
+  --ok: #8ac7a2;
+  --warn: #e4c27a;
+  --danger: #f08e8e;
+  --info: #8ccfe0;
+  --pink-deep: #315f6e;
+  --pink-deep-hover: #3e7788;
+  --scrim: rgb(20 28 34 / 92%);
   --edge-light: rgb(255 255 255 / 6%);
   --shadow-color: rgb(0 0 0 / 55%);
-  --flag-cloth: #86bdea;
-  --flag-trim: #e0b456;
-  --flag-fold-dark: #05070a;
-  --flag-fold-light: #3a5f80;
-  --flag-emblem: #eceff3;
-}
-
-:root[data-theme='light'] {
-  color-scheme: light;
-  --ink: #f3f5f8;
-  --panel: #ffffff;
-  --panel-2: #e8edf2;
-  --line: #818f9c;
-  --line-strong: #7c8a98;
-  --paper: #0f1a24;
-  --muted: #4b5a68;
-  --signal: #0b5da8;
-  --on-signal: #ffffff;
-  --secondary-1: #d6eef0;
-  --secondary-2: #9ed3d8;
-  --secondary-3: #3fa3ad;
-  --secondary-4: #0b7480;
-  --secondary-5: #084f58;
-  --ok: #13714a;
-  --warn: #8a5a00;
-  --danger: #b3193a;
-  --info: #0b5da8;
-  --pink-deep: #0b5da8;
-  --pink-deep-hover: #084f8a;
-  --scrim: rgb(255 255 255 / 92%);
-  --edge-light: rgb(255 255 255 / 90%);
-  --shadow-color: rgb(15 26 36 / 16%);
-  --flag-cloth: #0b5da8;
-  --flag-trim: #8a5a00;
-  --flag-fold-dark: #0a2a44;
-  --flag-fold-light: #3fa3ad;
-  --flag-emblem: #ffffff;
+  --flag-cloth: #1d2931;
+  --flag-trim: #8ccfe0;
+  --flag-fold-dark: #0c1115;
+  --flag-fold-light: #5e93a3;
+  --flag-emblem: #eaf0f3;
 }
 
 :root[data-theme='classic-light'] {
@@ -134,38 +70,6 @@
   --flag-fold-dark: #3d1419;
   --flag-fold-light: #a98b3f;
   --flag-emblem: #fbf8f1;
-}
-
-:root[data-theme='classic-dark'] {
-  color-scheme: dark;
-  --ink: #0a0c0b;
-  --panel: #121614;
-  --panel-2: #1a201d;
-  --line: #56665d;
-  --line-strong: #58695f;
-  --paper: #e7eee9;
-  --muted: #a0b1a7;
-  --signal: #7ccba2;
-  --on-signal: #0a0c0b;
-  --secondary-1: #e1f6eb;
-  --secondary-2: #bdebd3;
-  --secondary-3: #93d6b5;
-  --secondary-4: #5fae8a;
-  --secondary-5: #356b53;
-  --ok: #7ccba2;
-  --warn: #d9b45a;
-  --danger: #f07f7f;
-  --info: #8db8d6;
-  --pink-deep: #2f6b53;
-  --pink-deep-hover: #3d8067;
-  --scrim: rgb(18 22 20 / 92%);
-  --edge-light: rgb(255 255 255 / 6%);
-  --shadow-color: rgb(0 0 0 / 55%);
-  --flag-cloth: #7ccba2;
-  --flag-trim: #d9b45a;
-  --flag-fold-dark: #050605;
-  --flag-fold-light: #2f6b53;
-  --flag-emblem: #e7eee9;
 }
 
 /* Shared tokens (theme independent). */

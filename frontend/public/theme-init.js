@@ -3,13 +3,10 @@
 (function () {
   var KEY = 'bhctf:theme';
   var THEMES = {
-    'dark': '#0b0d10',
-    'light': '#f3f5f8',
-    'dark-pink': '#08060a',
-    'classic-light': '#f4eee1',
-    'classic-dark': '#0a0c0b'
+    'dark': '#0c1115',
+    'classic-light': '#f4eee1'
   };
-  var theme = 'dark-pink';
+  var theme = 'dark';
   try {
     var saved = window.localStorage.getItem(KEY);
     if (saved && typeof THEMES[saved] === 'string') theme = saved;
