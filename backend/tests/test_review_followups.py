@@ -678,6 +678,7 @@ def test_first_password_claim_requires_team_membership(client, staff_identity_ap
     from app.db import app_session
 
     email = f"lone.{uuid.uuid4().hex[:8]}@example.com"
+    user_id = str(uuid.uuid4())
     with app_session() as s:
         tenant_id = s.execute(text("SELECT tenant_id FROM app.events LIMIT 1")).scalar_one()
         s.execute(
@@ -685,7 +686,7 @@ def test_first_password_claim_requires_team_membership(client, staff_identity_ap
                 "INSERT INTO app.users (id, tenant_id, email, name, role) "
                 "VALUES (CAST(:id AS uuid), CAST(:tenant AS uuid), :email, 'Lone Participant', 'participant')"
             ),
-            {"id": str(uuid.uuid4()), "tenant": str(tenant_id), "email": email},
+            {"id": user_id, "tenant": str(tenant_id), "email": email},
         )
     # A passwordless participant with NO team membership must not have their
     # password claimable by email knowledge; the response is the generic 401.
@@ -695,6 +696,24 @@ def test_first_password_claim_requires_team_membership(client, staff_identity_ap
     with app_session() as s:
         stored = s.execute(text("SELECT password_hash FROM app.users WHERE email = :e"), {"e": email}).scalar_one()
     assert stored is None, "the login attempt must not set the first password for a teamless user"
+
+    # Once attached to a team, the same first sign-in claims the password and
+    # says so additively; a later sign-in no longer reports a claim.
+    with app_session() as s:
+        team_id = s.execute(text("SELECT id FROM app.teams LIMIT 1")).scalar_one()
+        s.execute(
+            text(
+                "INSERT INTO app.team_members (id, team_id, user_id) "
+                "VALUES (CAST(:id AS uuid), CAST(:t AS uuid), CAST(:u AS uuid))"
+            ),
+            {"id": str(uuid.uuid4()), "t": str(team_id), "u": user_id},
+        )
+    claimed = client.post("/v1/auth/login", json={"email": email, "password": "SomeNew!Password1"})
+    assert claimed.status_code == 200, claimed.text
+    assert claimed.json()["first_password_claimed"] is True
+    again = client.post("/v1/auth/login", json={"email": email, "password": "SomeNew!Password1"})
+    assert again.status_code == 200, again.text
+    assert again.json()["first_password_claimed"] is False
 
 
 # --- REM-005: REASON_REQUIRED -----------------------------------------------------
