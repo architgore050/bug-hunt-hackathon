@@ -7,8 +7,8 @@ instead of cloud Codespaces. This script is the organizer-side runner. For
 each student it creates
 
   - its own named volume for the Codex home (chat history, config and the
-    student's own credential) and its own named volume for the challenge
-    workspace,
+    student's own credential), its own named volume for the Gemini CLI home
+    (same idea), and its own named volume for the challenge workspace,
   - its own bridge network, so no two student containers share a network,
   - a hard memory cap (swap included), a CPU quota, a PID cap, all Linux
     capabilities dropped and no-new-privileges,
@@ -30,11 +30,11 @@ Usage:
 Access: every student gets unique host ports for both challenge options
 (Option A 4173 and Option B 8081, bases 4200 and 8200 by default), bound to all
 interfaces so a student can open the app from their own laptop over the LAN.
-`--no-ports` disables the mapping. The agent itself runs in a durable tmux
-session, so any terminal transport the organizer provides can attach and
-re-attach. Nothing in the container may open a browser on the organizer host:
-URLs are printed for the student to open on their own device. See
-docs/LOCAL_AGENT_HOSTING.md.
+`--no-ports` disables the mapping. Both coding agents (Codex and Gemini CLI)
+are on PATH and run in a durable tmux session, so any terminal transport the
+organizer provides can attach and re-attach. Nothing in the container may open
+a browser on the organizer host: URLs are printed for the student to open on
+their own device. See docs/LOCAL_AGENT_HOSTING.md.
 """
 
 from __future__ import annotations
@@ -72,6 +72,10 @@ def codex_volume(index: int) -> str:
 
 def workspace_volume(index: int) -> str:
     return f"{PREFIX}-{student_slug(index)}-workspace"
+
+
+def gemini_volume(index: int) -> str:
+    return f"{PREFIX}-{student_slug(index)}-gemini"
 
 
 def network_name(index: int) -> str:
@@ -188,9 +192,15 @@ def build_run_args(
         "-e",
         "MARINA_HOST=0.0.0.0",
         "-e",
-        "BROWSER=/bin/false",
+        "BROWSER=/bin/true",
+        "-e",
+        "NO_BROWSER=true",
+        "-e",
+        "GEMINI_TELEMETRY_ENABLED=false",
         "-v",
         f"{codex_volume(index)}:{CODEX_HOME}",
+        "-v",
+        f"{gemini_volume(index)}:/home/node/.gemini",
         "-v",
         f"{workspace_volume(index)}:{WORKSPACE}",
         "-w",
@@ -310,6 +320,7 @@ def start(args: argparse.Namespace) -> int:
         )
         if args.dry_run:
             _run(["volume", "create", codex_volume(index)], True)
+            _run(["volume", "create", gemini_volume(index)], True)
             _run(["volume", "create", workspace_volume(index)], True)
             _run(build_network_create_args(index), True)
             _run(build_seed_args(index, args.image, repo), True)
@@ -324,6 +335,8 @@ def start(args: argparse.Namespace) -> int:
             continue
         if not _exists(["volume", "inspect", codex_volume(index)]):
             _run(["volume", "create", codex_volume(index)])
+        if not _exists(["volume", "inspect", gemini_volume(index)]):
+            _run(["volume", "create", gemini_volume(index)])
         if not _exists(["volume", "inspect", workspace_volume(index)]):
             _run(["volume", "create", workspace_volume(index)])
         if _volume_is_empty(index, args.image):
@@ -362,7 +375,7 @@ def stop(args: argparse.Namespace) -> int:
             _run(["rm", "-f", name], True)
             _run(["network", "rm", network_name(index)], True)
             if args.purge:
-                for volume in (codex_volume(index), workspace_volume(index)):
+                for volume in (codex_volume(index), gemini_volume(index), workspace_volume(index)):
                     _run(["volume", "rm", volume], True)
             print(f"{name}: stopped (dry run)")
             continue
@@ -371,7 +384,7 @@ def stop(args: argparse.Namespace) -> int:
         if _exists(["network", "inspect", network_name(index)]):
             _run(["network", "rm", network_name(index)])
         if args.purge:
-            for volume in (codex_volume(index), workspace_volume(index)):
+            for volume in (codex_volume(index), gemini_volume(index), workspace_volume(index)):
                 if _exists(["volume", "inspect", volume]):
                     _run(["volume", "rm", volume])
         print(f"{name}: stopped" + (" and purged" if args.purge else " (volumes kept)"))

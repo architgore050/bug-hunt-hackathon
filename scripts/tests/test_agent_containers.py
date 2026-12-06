@@ -63,11 +63,14 @@ class RunArgsIsolationTest(unittest.TestCase):
             "host", [args[i + 1] for i, arg in enumerate(args) if arg in ("--network", "--ipc", "--pid", "--uts")]
         )
         mounts = [args[i + 1] for i, arg in enumerate(args) if arg == "-v"]
-        self.assertEqual(len(mounts), 2)
+        self.assertEqual(len(mounts), 3)
         for mount in mounts:
             source = mount.split(":")[0]
             self.assertNotIn("/", source, "only named volumes may be mounted")
             self.assertTrue(source.startswith("fallback-agent-07-"))
+        self.assertIn("fallback-agent-07-codex:/home/node/.codex", mounts)
+        self.assertIn("fallback-agent-07-gemini:/home/node/.gemini", mounts)
+        self.assertIn("fallback-agent-07-workspace:/workspaces/marina", mounts)
 
     def test_memory_cap_and_hardening(self):
         args = self.run_args(3)
@@ -81,7 +84,9 @@ class RunArgsIsolationTest(unittest.TestCase):
 
     def test_no_browser_and_app_bind_env(self):
         args = self.run_args(4)
-        self.assertIn("BROWSER=/bin/false", args)
+        self.assertIn("BROWSER=/bin/true", args)
+        self.assertIn("NO_BROWSER=true", args)
+        self.assertIn("GEMINI_TELEMETRY_ENABLED=false", args)
         self.assertIn("MARINA_HOST=0.0.0.0", args)
         self.assertNotIn("DISPLAY", " ".join(args))
         self.assertNotIn("WAYLAND_DISPLAY", " ".join(args))
@@ -95,8 +100,8 @@ class RunArgsIsolationTest(unittest.TestCase):
             args = runner.build_run_args(index, "img", "640m", "1", 512)
             volumes += [args[i + 1].split(":")[0] for i, arg in enumerate(args) if arg == "-v"]
             networks.append(args[args.index("--network") + 1])
-        self.assertEqual(len(volumes), 70)
-        self.assertEqual(len(set(volumes)), 70, "every student must have distinct codex and workspace volumes")
+        self.assertEqual(len(volumes), 105)
+        self.assertEqual(len(set(volumes)), 105, "every student must have distinct codex, gemini and workspace volumes")
         self.assertEqual(len(set(networks)), 35)
 
     def test_port_mapping_is_unique_per_student_and_dual(self):
