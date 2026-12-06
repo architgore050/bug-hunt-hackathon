@@ -147,14 +147,32 @@ ID`, `Referral`, and a trailing `Email Address`. **Typically only the team
 leader has an email** (column `D` or `AF`). `.xlsx` only, <= 4 MiB. The real
 Fall Back export is parsed without any third-party spreadsheet dependency.
 
-**What it creates.** One `app.teams` row per non-empty response row (random
-`join_code`, name rendered from a template, default `Team {n:02d} - {leader}`;
-placeholders `{n}`, `{leader}`, `{reg_no}`); one **passwordless `participant`
-account per member**; and `app.team_members` (`is_lead` on the top-level
-leader). Members keep their registration number in `app.users.registration_id`.
-Capacity is enforced against `max_teams`, `max_participants`, per-team
-`max_team_members`, in the same transaction while the event row is locked.
-Import is refused for `closed` / `finalized` / `archived` events.
+**What it creates.** One `app.teams` row per response row that has at least
+one member identity (random `join_code`, name rendered from a template, default
+`Team {n:02d} - {leader}`; placeholders `{n}`, `{leader}`, `{reg_no}`); one
+**passwordless `participant` account per member**; and `app.team_members`
+(`is_lead` on the top-level leader). Members keep their registration number in
+`app.users.registration_id`. Rows with response data but no usable member
+identity create nothing and are reported as errors. Capacity is enforced
+against `max_teams`, `max_participants`, per-team `max_team_members`, in the
+same transaction while the event row is locked. Import is refused for
+`closed` / `finalized` / `archived` events.
+
+**Capacity.** The seeded Fall Back preset is provisional (50 participants /
+12 teams; `backend/seed.py`) while the live registration export can hold more
+teams than that. Preview therefore reports `TEAM_CAP_EXCEEDED` /
+`PARTICIPANT_CAP_EXCEEDED` instead of overriding the event policy. When the
+roster is larger, raise the event's caps before importing. There is no console
+route for caps yet, so an operator with database access runs (with the real
+numbers):
+
+```sql
+UPDATE app.events SET max_teams = 20, max_participants = 80 WHERE slug = 'fall-back-2026';
+```
+
+Also delete sample/test responses from the sheet before importing: the
+importer surfaces them (for example a team-size mismatch) but does not drop
+them.
 
 **Email policy for members without email.** Every member becomes a
 participant account, but `app.users.email` is non-null. Members with no known
@@ -176,13 +194,20 @@ Re-running the **same file** against the same event creates nothing new and
 reports `teams_reused` / `already_in_team`; nothing is deleted or
 double-counted. `commit` re-validates inside the transaction; pass
 `expected_sha256` (from `preview`) to pin the exact file. Any blocking error
-(duplicate registration number across rows, duplicate email, invalid email,
-participant already in another team, non-participant account, team/participant
-cap, no member identity) aborts the whole transaction; **anomalies**
-(team-size mismatch vs declared `Team size`, missing email/synthetic email,
-invalid email, missing registration number, missing lead email, no member
-identity, blank rows skipped) are **surfaced, not silently dropped**.
-Preview first: `preview` writes nothing.
+(duplicate registration number across rows, duplicate email, two rows rendering
+the same team name, participant already in another team, non-participant
+account, team/participant cap, no member identity, or a member without a valid
+email when `require_all_members_have_email` is set) aborts the whole
+transaction; **anomalies** (team-size mismatch vs declared `Team size`,
+missing email, synthetic email assigned, invalid email replaced by a synthetic
+address, missing registration number, no member identity) are **surfaced, not
+silently dropped**. Blank rows are counted and skipped. Preview first:
+`preview` writes nothing.
+
+**Before the first real commit.** Preview the exact file, read the anomalies,
+and take a database backup. Commit is all-or-nothing, but there is no automatic
+undo after it succeeds: correct a committed import through the admin
+participant tools (or a forward fix), not by hand-editing database rows.
 
 **Console.** Staff app (admin origin), organizer **or** admin:
 `Admin > Registration import` (`/admin/registration-import`); choose event +
@@ -213,8 +238,10 @@ unknown/foreign events); multipart `file` (.xlsx, <= 4 MiB); optional
 `/v1/admin/*` is already proxied to the staff API on the admin origin (see
 section 6.6); the participant origin does not serve it.
 
-**Deployment integration.** No new service, process, secret, environment
-variable, migration, or network rule. The router is mounted on the staff app
+**Deployment integration.** No new service, process, secret, migration, or
+network rule, and no new required environment variable (the optional transport
+cap `MAX_REGISTRATION_IMPORT_BODY_BYTES` defaults to 4 MiB plus multipart
+headroom; the endpoint itself enforces 4 MiB). The router is mounted on the staff app
 (`app.staff_app.STAFF_ROUTERS`); the console page is part of the built
 `dist/staff` bundle; run it after step 6 cutover and any `seed`, before
 event-day launch (section 3); only `admin_api` needs `app.users` INSERT
