@@ -18,8 +18,9 @@ digest_interval_seconds = 300
 page_limit = 25
 
 # Legacy config-shape values, unused: the nginx deployment binds uvicorn to
-# the fixed target 127.0.0.1:8081 rather than reading these or their env vars.
-port = 4173
+# the fixed target 127.0.0.1:4174 rather than reading these or their env vars
+# (nginx itself listens on 4175).
+port = 4174
 host = "127.0.0.1"
 
 # SQLite database file. MARINA_DB overrides this path; ":memory:" is supported.

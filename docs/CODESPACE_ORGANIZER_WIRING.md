@@ -109,7 +109,7 @@ platform Level 3 brief, and no credential path is created in the repository.
   devcontainer JSON is valid; the post-create script is valid bash; the leakage
   lint passes on the assembled trees (no organizer material, no `agent/`
   directory); the generated Option A tree passes `npm ci` + `npm test` (66/66)
-  and `npm start` serves `/api/health` on 4173; the generated Option B tree
+  and `npm start` serves `/api/health` on 4172; the generated Option B tree
   passes `pip install -r requirements.txt` + `pytest` (66 passed) on a local
   Python 3.12 venv; the devcontainer image builds with `docker build`, the
   `postCreateCommand` runs `post-create.sh` inside the image, Option B runs on

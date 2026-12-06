@@ -13,9 +13,10 @@ Requirements: Python 3.12 or newer, plus nginx for the public proxy.
 
 ```bash
 pip install -r requirements.txt
-uvicorn main:app --port 8081
-# nginx serves public/ statically and proxies /api to http://127.0.0.1:8081
-# open http://localhost
+uvicorn main:app --port 4174
+# nginx listens on 4175, serves public/ statically and proxies /api to
+# http://127.0.0.1:4174
+# open http://localhost:4175 through nginx (or http://localhost:4174 directly)
 ```
 
 For the nginx deployment, install `nginx.conf` as your nginx site config and
@@ -25,7 +26,7 @@ the proxy, so nginx forwards those paths to the app instead of serving the
 raw files.
 
 `main.py` also runs directly with `python main.py`, which starts the same
-uvicorn server on port 8081. Data is stored in `data/marina.sqlite`, created
+uvicorn server on port 4174. Data is stored in `data/marina.sqlite`, created
 and seeded on first start. Set `MARINA_DB` to point the app at a different
 file (`:memory:` works too).
 
