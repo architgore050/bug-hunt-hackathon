@@ -141,6 +141,26 @@ def test_auto_submit_at_the_deadline_advances_to_the_next_explanation(client):
     assert ended.json()["error"]["code"] == "ROUND_ENDED"
 
 
+def test_deadline_on_the_explanation_node_is_auto_submitted_too(client):
+    """A participant still reading the explanation when the level ends is
+    locked out and auto-submitted exactly like one inside the workspace."""
+    go_live(client)
+    pc = flow_client(client, TEAM1[0])
+    lock_repo(pc).raise_for_status()
+    # Never enters the workspace: the pointer stays at (1, explain).
+    db_exec("UPDATE app.stages SET ends_at = now() - interval '1 minute' WHERE kind = 'level' AND ordinal = 1")
+
+    from app import auto_submit
+
+    assert auto_submit.scan_and_submit() >= 1
+
+    progress = pc.get("/v1/progress").json()
+    assert progress["pointer"] == {"level_no": 2, "node": "explain"}
+    level1 = next(level for level in progress["levels"] if level["level_no"] == 1)
+    assert level1["status"] == "auto_submitted"
+    assert enter_workspace(pc, 1).status_code == 409
+
+
 def test_upload_into_an_ended_level_is_rejected(client):
     go_live(client)
     pc = flow_client(client, TEAM1[0])
