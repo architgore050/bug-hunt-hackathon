@@ -1,47 +1,34 @@
-// Terminal-style panel for the bottom "Build and run" tab (v3.6 sections
+// Plain terminal panel for the bottom "Build and run" tab (v3.6 sections
 // 10.0, 10.1, 10.4, 10.5).
 //
 // PRESENTATIONAL component over the multi-job console hook
 // (lib/terminal-jobs.ts useTerminalConsole): the page (LevelWorkspace)
 // instantiates the console OUTSIDE the bottom-tab conditional so tab
 // switches never unmount the poller, and the jobs keep running with their
-// output accumulating. This component adds only the input line, the classic
-// terminal keybindings and the Run/Cancel affordances; every transcript line
-// and job view comes from the console object.
+// output accumulating. This component adds only the scrollback, the prompt
+// input line and the classic terminal keybindings.
 //
 // Shipped execution-plane flow, reused UNCHANGED from workspace-api.ts
 // (routers/execution.py + execution/practice.py):
-//   1. GET  /v1/execution/challenges/{challenge_version_id}/commands  (allowlist)
-//   2. POST /v1/execution/sessions {workspace_id, level_no}           (ONE context)
-//   3. POST /v1/execution/sessions/lease {session_id}                 (300 s lease)
-//   4. POST /v1/execution/practice {session_id, challenge_version_id,
-//                                   command_key, lease_token}         (202 queued)
-//   5. GET  /v1/execution/practice/{job_id}  every 2 s until terminal
-//   6. POST /v1/execution/practice/{job_id}/cancel                   (10.4)
+//   1. POST /v1/execution/sessions {workspace_id, level_no}
+//   2. POST /v1/execution/sessions/lease {session_id}
+//   3. POST /v1/execution/practice {session_id, challenge_version_id,
+//                                   command_text | command_key, lease_token}
+//   4. GET  /v1/execution/practice/{job_id} every 2 s until terminal
+//   5. POST /v1/execution/practice/{job_id}/cancel (Ctrl+C / Cancel)
 //
-// Honesty rules, matching CommandPanel.tsx:
-//   - Typed text must resolve against the server allowlist (exact
-//     key/label/template or an UNAMBIGUOUS template prefix, see
-//     lib/terminal-matching.ts). A prefix shared by several commands prints
-//     the candidates instead of silently picking one. Anything else prints
-//     "command not found: <text> (only server-approved commands can run)".
-//     Output is NEVER fabricated.
-//   - Output renders as PLAIN TEXT nodes inside a <pre>, never as HTML or
-//     markdown. This is a terminal-style UI over the capped poller, not a
-//     shell: the input line only picks an allowlisted command to dispatch.
-//   - Offline degradation applies only while the network is genuinely absent
-//     (navigator.onLine === false); a backend rejection is surfaced, never
-//     faked.
-//   - Terminals allow CONCURRENT commands: the Run button stays enabled
-//     while jobs run, and every dispatched job renders its own output block
-//     (keyed by job_id) plus its exit line. Ctrl+C / the Cancel button act
-//     on the NEWEST non-terminal job (the console's cancel target).
-// History: up/down arrows cycle the last 50 typed commands.
+// There is ONE prompt input and no Run button: Enter submits, Up/Down recall
+// history (client-side), Ctrl+C cancels the newest running job. In free-form
+// mode (execution.free_form) the typed line is the command; otherwise typed
+// text resolves against the server allowlist (lib/terminal-matching.ts) and
+// unmatched input prints the honest "command not found" line.
+//
+// Output renders as PLAIN TEXT nodes inside a <pre>, never as HTML or
+// markdown. This is a terminal over the capped poller, not an interactive
+// shell: one bounded argv per command, no shell, server-owned limits.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { JSX, KeyboardEvent } from 'react'
-import { commandKeyOf, commandLabelOf, commandPreviewOf } from '../../../lib/workspace-api'
-import type { WorkspaceCommandSpec } from '../../../lib/workspace-api'
 import { isTerminalJobStatus } from '../../../lib/workspace-sync/command-job'
 import { cycleHistory } from '../../../lib/terminal-matching'
 import { jobExitLine } from '../../../lib/terminal-jobs'
@@ -56,16 +43,13 @@ export function TerminalPanel(props: {
   disabled: boolean
 }): JSX.Element {
   const { console: consoleApi, disabled } = props
-  const { lines, jobs, history, commandsState, dispatching, submit, cancelActive, retryCommands } = consoleApi
+  const { lines, jobs, history, dispatching, submit, cancelActive, cancelTarget } = consoleApi
 
-  const [selectedKey, setSelectedKey] = useState<string>('')
   const [input, setInput] = useState('')
   const [historyIndex, setHistoryIndex] = useState(0)
   const [offline, setOffline] = useState(typeof navigator !== 'undefined' ? navigator.onLine === false : false)
 
   const inputRef = useRef<HTMLInputElement | null>(null)
-
-  const commands = commandsState.state === 'ready' ? commandsState.commands : []
 
   // Degrade to local ONLY on genuine network absence; recovery is automatic.
   useEffect(() => {
@@ -80,29 +64,20 @@ export function TerminalPanel(props: {
   }, [])
 
   useEffect(() => {
-    if (commands.length > 0 && !selectedKey) setSelectedKey(commandKeyOf(commands[0] as WorkspaceCommandSpec))
-  }, [commands, selectedKey])
-
-  useEffect(() => {
     if (inputRef.current) inputRef.current.focus()
   }, [])
 
   const submitInput = useCallback((): void => {
     const typed = input
-    if (!typed.trim()) {
-      // The Run button with an empty input line dispatches the selected
-      // dropdown command, mirroring the selector affordance it sits next to.
-      const selected = commands.find((c) => commandKeyOf(c) === selectedKey)
-      if (selected) submit(commandPreviewOf(selected))
-      return
-    }
+    if (!typed.trim()) return
     setInput('')
-    setHistoryIndex(history.length)
+    // One past the newest entry; cycleHistory clamps so the first ArrowUp
+    // recalls the command that was just submitted.
+    setHistoryIndex(history.length + 1)
     submit(typed)
-  }, [input, history.length, commands, selectedKey, submit])
+  }, [input, history.length, submit])
 
-  const cancelTargetJob = consoleApi.cancelTarget
-  const cancelKeyDown = useCallback(
+  const onKeyDown = useCallback(
     (event: KeyboardEvent<HTMLInputElement>): void => {
       if (event.key === 'Enter') {
         event.preventDefault()
@@ -112,7 +87,7 @@ export function TerminalPanel(props: {
       if (event.ctrlKey && !event.altKey && !event.metaKey && (event.key === 'c' || event.key === 'C')) {
         event.preventDefault()
         setInput('')
-        if (cancelTargetJob) cancelActive()
+        if (cancelTarget) cancelActive()
         return
       }
       if (event.key === 'ArrowUp') {
@@ -129,17 +104,8 @@ export function TerminalPanel(props: {
         setInput(next.value)
       }
     },
-    [history, historyIndex, cancelTargetJob, cancelActive, submitInput],
+    [history, historyIndex, cancelTarget, cancelActive, submitInput],
   )
-
-  const historyHint = useMemo(() => {
-    if (history.length === 0) return ''
-    const newest = history[history.length - 1]
-    return `last command: ${newest}`
-  }, [history])
-
-  const busy = dispatching
-  const runDisabled = offline || busy || commands.length === 0 || !selectedKey
 
   return (
     <div className="terminal" aria-label="Workspace terminal">
@@ -195,72 +161,33 @@ export function TerminalPanel(props: {
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          onKeyDown={cancelKeyDown}
+          onKeyDown={onKeyDown}
           autoComplete="off"
           autoCapitalize="off"
           spellCheck={false}
           aria-label="Terminal command input"
-          placeholder={
-            commands.length > 0 ? commandPreviewOf(commands[0] as WorkspaceCommandSpec) : 'no approved commands'
-          }
+          placeholder={dispatching ? 'Running...' : 'Type a command and press Enter'}
           disabled={offline || disabled}
         />
         <span className="terminal-caret" aria-hidden="true" />
       </form>
-      <div className="terminal-meta">
-        <label className="sr-only" htmlFor="terminal-command-select">
-          Approved command
-        </label>
-        <select
-          id="terminal-command-select"
-          value={selectedKey}
-          onChange={(e) => {
-            setSelectedKey(e.target.value)
-            const spec = commands.find((c) => commandKeyOf(c) === e.target.value)
-            if (spec) setInput(commandPreviewOf(spec))
-          }}
-          disabled={commands.length === 0}
-        >
-          {commandsState.state === 'loading' && <option value="">Loading allowlist...</option>}
-          {commandsState.state === 'error' && <option value="">Could not load approved commands</option>}
-          {commandsState.state === 'ready' && commands.length === 0 && (
-            <option value="">No approved commands published</option>
+      {(cancelTarget || offline) && (
+        <div className="terminal-meta">
+          {cancelTarget && (
+            <Button size="sm" onClick={cancelActive}>
+              Cancel
+            </Button>
           )}
-          {commands.map((command) => (
-            <option key={commandKeyOf(command)} value={commandKeyOf(command)}>
-              {commandLabelOf(command)}
-            </option>
-          ))}
-        </select>
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={() => submitInput()}
-          disabled={runDisabled}
-        >
-          {busy ? 'Dispatching...' : 'Run'}
-        </Button>
-        {cancelTargetJob && (
-          <Button size="sm" onClick={cancelActive}>
-            Cancel
-          </Button>
-        )}
-        {commandsState.state === 'error' && (
-          <Button size="sm" onClick={retryCommands}>
-            Retry
-          </Button>
-        )}
-        {offline && (
-          <Chip tone="warn" title="No network connection; commands resume when the connection returns.">
-            offline
-          </Chip>
-        )}
-        {historyHint && <span className="small muted terminal-history-hint">{historyHint}</span>}
-      </div>
+          {offline && (
+            <Chip tone="warn" title="No network connection; commands resume when the connection returns.">
+              offline
+            </Chip>
+          )}
+        </div>
+      )}
       <span className="sr-only" aria-live="polite">
-        {cancelTargetJob ? cancelTargetJob.status : ''}
+        {cancelTarget ? cancelTarget.status : ''}
       </span>
     </div>
   )
 }
-

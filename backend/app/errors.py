@@ -49,6 +49,8 @@ CATALOG: dict[str, tuple[int, str]] = {
     "REPO_NOT_LOCKED": (409, "Your team lead has not locked a repository yet."),
     "TEAM_FULL": (409, "This team is already at the member limit."),
     "LEVEL_NOT_OPEN": (409, "This level is not open yet."),
+    "LEVEL_DISABLED": (409, "This level is not part of this event."),
+    "COPY_PASTE_NOT_OPTIONAL": (409, "Copy/paste cannot be enabled on this level."),
     "TEAM_GATE_BLOCKED": (409, "Your team cannot enter this level yet. Some teammates are still working."),
     "LEVEL_ALREADY_SUBMITTED": (409, "This level is already submitted and cannot be reopened."),
     "ARTIFACT_INVALID": (422, "The uploaded artifact is invalid."),

@@ -1,4 +1,4 @@
-Status: describes the implementation as of 2026-12-05 (REM-002 Wave 4: three-service process/credential model, section 6; live-event seeding points at the generated injected challenge trees, §1 step 3 and §3 T-30; PR #71 review follow-ups: per-service OS identities, hardened units and nftables staff-API isolation in §6.2, and the secrets split JWT_SECRET / JWT_SECRET_STAFF / VERIFICATION_SECRET in §6.0)
+Status: describes the implementation as of 2026-12-05 (REM-002 Wave 4: three-service process/credential model, section 6; live-event seeding points at the generated injected challenge trees, §1 step 3 and §3 T-30; PR #71 review follow-ups: per-service OS identities, hardened units and nftables staff-API isolation in §6.2, and the secrets split JWT_SECRET / JWT_SECRET_STAFF / VERIFICATION_SECRET in §6.0). 2026-12-06 note: the current Fall Back event runs on a single laptop with Docker Compose plus Cloudflare quick tunnels, documented in `docs/EVENT_DEPLOYMENT_LAPTOP_TUNNEL.md`, not on the OCI VM described in section 2.
 
 # Deployment Runbook
 
@@ -7,6 +7,16 @@ Two profiles exist.
 - D0 (local development) is fully scripted in this repository and is what all tests run against.
 - D1 (free VM, public event) is specified in the master D1 guide. Deployment artifacts now exist in this repo: `Dockerfile`, `docker-compose.yml`, and systemd units under `deploy/systemd/` (added 2026-12-02). The containers have NOT been built or run in this environment; the compose file is validated with `docker compose config` only (runtime unverified).
 - The D1 section below is the procedure to follow, with every not-yet-existing artifact marked as such.
+
+Current event deployment (2026-12-06): the Fall Back event runs on one laptop
+with Docker Compose project `bughunt-event`: participant API `18100`,
+participant SPA `15173`, staff SPA `15174`, Postgres and staff-api internal
+only, six evaluator worker replicas at 512 MiB each, Cloudflare quick tunnels
+for the backend, and the Cloudflare Pages frontend `fallback-sdc`. The
+development stack on `8100`/`8101`/`5173`/`5174`/`5434` coexists. See
+`docs/EVENT_DEPLOYMENT_LAPTOP_TUNNEL.md` for the topology, session policy,
+staff-api JWT shim and tunnel commands. The OCI VM procedure in section 2 is
+the permanent-hosting path, not the current event host.
 
 ## 1. D0: local development, step by step
 
@@ -178,16 +188,18 @@ them.
 
 **Email policy for members without email.** Every member becomes a
 participant account, but `app.users.email` is non-null. Members with no known
-email get a **deterministic synthetic, non-deliverable address
-`member-<key>@import.invalid`** (`key` = registration number, else name
-slug; RFC 2606 reserved domain; no mail is sent). No password is set: a member
-signs in only after an administrator assigns a password
+email get a **deterministic VIT Bhopal college address
+`<member name>.<registration number>@vitbhopal.ac.in`** (lowercased,
+whitespace collapsed, characters invalid in an email local part replaced by
+dots; the registration number is the member's reg no from the sheet, and the
+member index is the fallback when the name or reg no is missing). No password
+is set: a member signs in only after an administrator assigns a password
 (`POST /v1/admin/users/{user_id}/password-reset`, step-up; deliver
 out-of-band, never by email/logs), or a passwordless participant who already
 belongs to a team claims an initial password on first sign-in. Members with a
 known email keep it. The `SYNTHETIC_EMAIL` / `MISSING_EMAIL` anomalies list
 exactly which accounts need follow-up. Set `require_all_members_have_email`
-to refuse instead of assigning synthetic addresses.
+to refuse instead of assigning derived addresses.
 
 **First login, password and team name.** Imported accounts have no password
 (`password_hash` NULL) and already belong to their team. On first sign-in the
@@ -204,7 +216,7 @@ non-leaders can never rename a team. Staff see each participant as `active`
 Setup roster, which has an invited-only filter.
 
 **Safe / idempotent re-run.** Teams are matched by rendered name within the
-event; participants by `(tenant, lower(email))` (synthetic addresses are
+event; participants by `(tenant, lower(email))` (derived addresses are
 deterministic); memberships `ON CONFLICT (team_id, user_id) DO NOTHING`.
 Re-running the **same file** against the same event creates nothing new and
 reports `teams_reused` / `already_in_team`; nothing is deleted or
@@ -377,7 +389,18 @@ Runtime flags and their environment ceilings (all default `false`):
 5. Practice first, then official: verify a practice round-trip end to end
    (session admit -> lease -> `POST /v1/execution/practice` -> status/output ->
    cancel) before official judging traffic relies on the same capacity.
-6. Post-event only: compaction after feedback release
+6. Free-form terminal input is a separate event-level opt-in:
+   `execution.free_form=true` in the event config (code default `false`) makes
+   `POST /v1/execution/practice` accept `command_text` (max 200 characters)
+   instead of only an allowlisted `command_key`. The server parses it into ONE
+   argv with `shlex` (never a shell), rejects shell operators and command
+   substitution, and keeps the session/lease/watermark/team checks, the
+   practice wall limit and the output cap. Risk: participants can invoke any
+   binary present in the runner image against their own workspace bundle, so
+   keep the image minimal, keep the wall limit tight, and leave the gate off
+   unless the event explicitly wants a terminal. The seeded dev/event config
+   enables it; a production deployment must decide explicitly.
+7. Post-event only: compaction after feedback release
    (`flag_workspace_compaction_enabled` + frozen workspaces + released stage).
 
 Monitoring and recovery:
@@ -520,3 +543,70 @@ Intended request routing (the ONLY components that may route to the staff API):
   (`http://127.0.0.1:5174` via `npm run dev:staff -- --host 127.0.0.1`, or
   open it by IP) than the participant console (`http://localhost:5173`) —
   otherwise the two `bhctf_refresh` cookies overwrite each other.
+
+## 7. Lean event profile (Fall Back, 6 December 2026)
+
+The event deployment is the lean profile: it runs the platform and the
+bounded execution runner, and nothing else. This section is the checklist for
+that shape.
+
+### 7.1 What runs
+
+| Component | Lean profile | Notes |
+| --- | --- | --- |
+| Participant API, staff API, evaluator worker, PostgreSQL, nginx | ON | Section 6 process/credential model. |
+| Execution runner containers | ON (bounded practice commands only) | `execution.practice_enabled=true`, `execution.min_level=2`: the terminal is available on Level 2 (and 3/4 when enabled), never on Level 1. `execution.free_form` (default false) switches it from the approved-command allowlist to a typed command line; either way it is one bounded argv in the isolated fallback, no interactive shell. |
+| Coding-agent IDE containers | OFF | `scripts/run_agent_containers.py` starts the per-student app containers without an agent session by default (`AGENT_HOSTING_ENABLED=0`); `--agents` opts in. No agent container is started automatically. |
+| Levels 3 and 4 | OFF by default | The event runs Levels 1 and 2. Enable a level in Setup -> "Levels and practice runner" (or in the event config JSON `levels.enabled`). |
+
+Lean hosting rules:
+
+- Do not provision `run_agent_containers` (or Codespaces) for the event. The
+  per-student app containers in `docs/LOCAL_AGENT_HOSTING.md` remain available
+  when students need a browser-tryable app; they host the Marina app only.
+- The execution runner is the only containerized compute the platform
+  provisions, and it is bounded: allowlisted commands, wall limit, capped
+  output, no network, no GT access.
+- Levels 3/4 stages may still exist in the database; hiding is server-side
+  (`levels.enabled`) and the gate refuses a disabled level with
+  `LEVEL_DISABLED`. Do not delete the stages: re-enabling a level must work
+  without a reseed.
+
+### 7.2 Event schedule
+
+The published windows are Level 1 16:15-16:45 IST, Level 2 16:45-17:45 IST and
+the podium 17:45-18:00 IST on 6 December 2026. They are stage rows
+(`app.stages.starts_at` / `ends_at`), set by the organizer through the staff
+console or the staff API; `backend/seed.py` carries the same schedule in
+`EVENT_LEVEL_WINDOWS` for an event-day seed (`SEED_EVENT_SCHEDULE=event`; the
+test suite pins `synthetic` so it never depends on the clock). Verify with the
+participant call `GET /v1/levels` (each level's `starts_at` / `ends_at`).
+
+### 7.3 Projector and podium
+
+The projector is a staff route, not a separate service:
+
+- Open `https://<staff-origin>/projector` full screen. The page has no
+  console chrome and polls the server every 5 s.
+- The SERVER decides the mode: live standings until the last level window
+  ends, then ONLY the giant top-three podium (team names + points). The browser
+  clock is never consulted.
+- Manual override: `/admin/podium` (organizer/admin) forces
+  `podium`/`leaderboard` or returns to `auto`; every override is audited and
+  stored in the event config `ceremony` block.
+
+Quick tunnel for the projector (ephemeral, staff-authenticated screen):
+
+```bash
+# On the organizer laptop, with the staff origin reachable (event stack: 15174):
+cloudflared tunnel --url http://127.0.0.1:15174 --no-autoupdate
+# cloudflared prints https://<random>.trycloudflare.com
+# Open https://<random>.trycloudflare.com/projector on the projector and sign in
+# as a staff account once. Record the hostname for the operator:
+echo "https://<random>.trycloudflare.com/projector" > logs/projector-tunnel.url
+```
+
+The hostname is ephemeral and changes on every quick-tunnel restart; the
+durable option is a named tunnel hostname (section 6 / `logs/cloudflared-config.yml`
+already routes the staff hostname). Never point the projector tunnel at the
+participant origin, and keep the staff origin behind the staff login.

@@ -194,7 +194,7 @@ test('LevelWorkspace renders the loaded editable workspace from server data', as
     assert.ok(html.includes('No file open'), 'the editor area states no file is open')
     // Bottom panel tab row for the editable level (the panel body stays
     // collapsed until opened, so its tab label is the pinned surface).
-    assert.ok(html.includes('Build and run'), 'the build and run bottom panel tab renders')
+    assert.ok(html.includes('>Terminal<'), 'the terminal bottom panel tab renders')
     assert.ok(html.includes('>Submission<'), 'the submission dock tab renders')
     assert.ok(html.includes('Submit level'), 'the submit control renders')
     assert.ok(html.includes('Upload artifact'), 'the artifact upload control renders')

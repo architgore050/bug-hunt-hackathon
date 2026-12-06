@@ -43,7 +43,11 @@ class SessionLeaseIn(BaseModel):
 class PracticeRunIn(BaseModel):
     session_id: str
     challenge_version_id: str
-    command_key: str = Field(min_length=1, max_length=64)
+    # Allowlist path (always available) and the free-form terminal path (only
+    # when the event enables execution.free_form). Exactly one is required;
+    # practice.queue_practice_command enforces that and the gate.
+    command_key: str | None = Field(default=None, min_length=1, max_length=64)
+    command_text: str | None = Field(default=None, max_length=200)
     lease_token: str = Field(min_length=20, max_length=4096)
 
 
@@ -140,8 +144,9 @@ def challenge_commands(challenge_version_id: str, p: Principal = Depends(get_pri
 
 @router.post("/execution/practice", status_code=202)
 def run_practice_command(body: PracticeRunIn, p: Principal = Depends(get_principal)):
-    """§10.0: validate session, team, level, lease, watermark, allowlist; ONE
-    bounded command dispatched to the isolated fallback."""
+    """§10.0: validate session, team, level, lease, watermark and the command
+    (allowlist key, or typed command text when the event's free-form gate is
+    on); ONE bounded argv dispatched to the isolated fallback."""
     if not flag_enabled("flag_execution_enabled"):
         raise ApiError("EXECUTION_DISABLED")
     member = _member(p)
@@ -154,6 +159,7 @@ def run_practice_command(body: PracticeRunIn, p: Principal = Depends(get_princip
             session_id=_uuid(body.session_id, "session_id"),
             challenge_version_id=_uuid(body.challenge_version_id, "challenge_version_id"),
             command_key=body.command_key,
+            command_text=body.command_text,
             lease_claims=claims,
         )
     return result

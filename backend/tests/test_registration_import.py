@@ -211,8 +211,26 @@ def test_normalize_reg_no():
 def test_synthetic_email_deterministic():
     a = synthetic_email_for("25BAI10568", "Ayush Gautam", 1)
     b = synthetic_email_for("25BAI10568", "Ayush Gautam", 1)
-    assert a == b == f"member-25bai10568@{SYNTHETIC_EMAIL_DOMAIN}"
-    assert synthetic_email_for("", "Jane Doe", 3).endswith(f"@{SYNTHETIC_EMAIL_DOMAIN}")
+    assert a == b == f"ayush.gautam.25bai10568@{SYNTHETIC_EMAIL_DOMAIN}"
+    # whitespace is trimmed/collapsed, case folded, invalid local-part chars become dots
+    assert synthetic_email_for("25BAI10568", "  Ayush   Gautam  ", 1) == a
+    assert synthetic_email_for("25BAI10568", "Ayush/Gautam", 1) == a
+    # a member without a registration number still gets a deterministic address
+    no_reg = synthetic_email_for("", "Jane Doe", 3)
+    assert no_reg == f"jane.doe.3@{SYNTHETIC_EMAIL_DOMAIN}"
+    assert synthetic_email_for("", "Jane Doe", 3) == no_reg
+    # the file-wide index keeps same-name members without a reg no distinct
+    assert synthetic_email_for("", "Jane Doe", 4) != no_reg
+    # the domain stays configurable
+    assert synthetic_email_for("25BAI10568", "Ayush Gautam", 1, domain="example.test").endswith("@example.test")
+    # a member without a name falls back to the registration number
+    assert synthetic_email_for("25BAI10568", "", 2) == f"25bai10568@{SYNTHETIC_EMAIL_DOMAIN}"
+    # neither identity present: member index is the last-resort discriminator
+    assert synthetic_email_for("", "", 4) == f"member-4@{SYNTHETIC_EMAIL_DOMAIN}"
+    # long names are truncated but never drop the unique registration number
+    long_local = synthetic_email_for("25BAI10568", "A" * 100, 1).split("@", 1)[0]
+    assert len(long_local) <= 64
+    assert long_local.endswith(".25bai10568")
 
 
 def test_render_team_name_unknown_key_falls_back():
@@ -355,6 +373,16 @@ def test_convert_registration_xlsx_shape_and_anomalies():
     assert "MISSING_EMAIL" in codes  # solo leader without email
     # non-leader members without email also flagged
     assert any(a.get("member_name") == "T" for a in report["anomalies"] if a["code"] == "MISSING_EMAIL")
+    # team membership is surfaced per team, in sheet order, leader first
+    quadra, solo = report["teams"]
+    assert quadra["proposed_name"].startswith("Team 01 - Kanika")
+    assert quadra["leader_name"] == "Kanika"
+    assert quadra["member_count"] == 4
+    assert [m["name"] for m in quadra["members_in_order"]] == ["Kanika", "T", "M", "A"]
+    assert quadra["members_in_order"][0]["is_lead"] is True
+    assert not any(m["is_lead"] for m in quadra["members_in_order"][1:])
+    assert solo["leader_name"] == "Solo Person"
+    assert [m["name"] for m in solo["members_in_order"]] == ["Solo Person"]
 
 
 def test_invalid_xlsx_rejected():

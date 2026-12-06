@@ -73,7 +73,7 @@ jobs:
       - name: Architecture harness unit checks (offline)
         run: python scripts/architecture/test_harness_units.py
       - name: Lint (ruff check)
-        run: ruff check .
+        run: ruff check . --output-format github
       - name: Format check (ruff format)
         run: ruff format --check .
       - name: Security lint (bandit, medium+ severity)

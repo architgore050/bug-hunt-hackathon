@@ -21,6 +21,7 @@ import { isDoneStatus, recoverLevel } from '../../lib/api-levels'
 import type { LevelSummary } from '../../lib/api-levels'
 import {
   deriveResume,
+  enabledLevelNumbers,
   levelStatusLabel,
   useAnnouncementsQuery,
   useLevelsQuery,
@@ -143,7 +144,7 @@ export default function Dashboard() {
         <div className="grid-2" style={{ marginTop: 18 }}>
           <div className="stack">
             <LevelListCard levelsQ={levelsQ} progressQ={progressQ} />
-            <TeamCard />
+            <TeamCard levelsEnabled={levelsQ.data?.levels_enabled} />
           </div>
           <div className="stack">
             <PointsCard levelsQ={levelsQ} pointsQ={pointsQ} />
@@ -368,8 +369,10 @@ function LevelListCard({
 
 /* ---------- team ---------- */
 
-function TeamCard() {
+function TeamCard({ levelsEnabled }: { levelsEnabled?: Record<string, boolean> }) {
   const teamQ = useTeamQuery()
+  // Only the levels this event runs get a column (levels 3/4 default off).
+  const columns = enabledLevelNumbers(levelsEnabled)
   return (
     <Panel exhibit="EX-04" title="Team">
       {!teamQ.data && !teamQ.isError && <LoadingShell label="Loading team" />}
@@ -381,10 +384,9 @@ function TeamCard() {
             <thead>
               <tr>
                 <th scope="col">Member</th>
-                <th scope="col">L1</th>
-                <th scope="col">L2</th>
-                <th scope="col">L3</th>
-                <th scope="col">L4</th>
+                {columns.map((n) => (
+                  <th key={n} scope="col">{`L${n}`}</th>
+                ))}
               </tr>
             </thead>
             <tbody>
@@ -398,7 +400,7 @@ function TeamCard() {
                       </span>
                     )}
                   </td>
-                  {[1, 2, 3, 4].map((n) => (
+                  {columns.map((n) => (
                     <td key={n}>
                       <span className={m.levels[String(n)] === 'missed' ? 'mono' : 'mono small'}>{levelStatusLabel(m.levels[String(n)])}</span>
                     </td>
@@ -438,7 +440,7 @@ function PointsCard({
               sub={data.released ? 'Released evaluations' : 'Waiting on evaluation release'}
               tone="signal"
             />
-            <Stat label="Completed levels" value={String(completedLevels.length)} sub="of 4 levels" />
+            <Stat label="Completed levels" value={String(completedLevels.length)} sub={`of ${levelsQ.data?.levels.length ?? 2} levels`} />
           </StatGrid>
           {completedLevels.map((level) => {
             const result = pointsByLevel.get(level.level_no)

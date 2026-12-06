@@ -215,3 +215,50 @@ def test_admin_runtime_penalty_single_source_of_truth(seeded_db, client, staff_i
         oc.post("/v1/admin/copy-paste-penalty", json={"penalty_percent": 25, "reason": "test cleanup"}).status_code
         == 200
     )
+
+
+def test_levels_one_and_two_hard_block_the_opt_in(client):
+    """L1/L2 are not penalty levels: the endpoint refuses, and a stale row is
+    ignored by the scoring multiplier and by the participant status block."""
+    from app.copy_paste import hard_blocked_status
+    from flow_helpers import TEAM1, flow_client, go_live, lock_repo
+
+    go_live(client)
+    pc = flow_client(client, TEAM1[0])
+    lock_repo(pc).raise_for_status()
+    for level in (1, 2):
+        r = pc.post(f"/v1/levels/{level}/copy-paste-opt-in", json={})
+        assert r.status_code == 409, r.text
+        assert r.json()["error"]["code"] == "COPY_PASTE_NOT_OPTIONAL"
+        status = pc.get(f"/v1/levels/{level}/copy-paste").json()
+        assert status["copy_paste_blocked"] is True
+        assert status["copy_paste_opted_in"] is False
+
+    with app_session() as s:
+        stage = s.execute(text("SELECT id FROM app.stages WHERE kind='level' AND ordinal=1")).first()
+        team = s.execute(text("SELECT id FROM app.teams LIMIT 1")).first()
+        event = s.execute(text("SELECT id, tenant_id FROM app.events LIMIT 1")).first()
+        actor = s.execute(text("SELECT id FROM app.users LIMIT 1")).scalar_one()
+        s.execute(
+            text(
+                "INSERT INTO app.copy_paste_optins "
+                "(id, tenant_id, event_id, stage_id, team_id, accepted_by, accepted_at) "
+                "VALUES (CAST(:i AS uuid), CAST(:ten AS uuid), CAST(:e AS uuid), CAST(:st AS uuid), "
+                "CAST(:t AS uuid), CAST(:a AS uuid), now()) ON CONFLICT DO NOTHING"
+            ),
+            {
+                "i": str(uuid.uuid4()),
+                "ten": str(event[1]),
+                "e": str(event[0]),
+                "st": str(stage[0]),
+                "t": str(team[0]),
+                "a": str(actor),
+            },
+        )
+        # The stale opt-in row exists, yet a Level 1 award is never scaled.
+        assert score_multiplier(s, stage_id=str(stage[0]), team_id=str(team[0])) == 1.0
+        hard = hard_blocked_status(s, stage_id=str(stage[0]), team_id=str(team[0]))
+        assert hard["copy_paste_blocked"] is True
+        assert hard["copy_paste_opted_in"] is False
+        assert hard["copy_paste_applied_penalty_percent"] == 0.0
+        s.rollback()

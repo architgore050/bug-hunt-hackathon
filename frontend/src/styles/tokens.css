@@ -1,37 +1,102 @@
-/* Design tokens for "The Case File" sci-fi pinkish-black obsidian system.
-   Depth comes from crisp borders and tone steps only: no drop shadows,
-   no heavy blur glows, radius 3px max.
+/* Design tokens for Bug Hunt CTF (Fall Back).
 
-   Palette: deep pinkish-black obsidian canvas (#08060a), dark rose-plum
-   surfaces (#110c14 / #19111d), starlight rose-alabaster prose (#f4ecf2),
-   sleek rose-pink primary signal (#eb5293), ultraviolet (#9b6dff), and
-   restrained champagne-gold instrumentation accents (#d4ad54). */
+   Two themes, selected by the data-theme attribute on <html>:
+   dark (default) and classic-light. The dark palette is taken from the
+   feat/five-theme-system-ui-refresh branch. Secondary, on-signal, scrim and
+   flag tokens that branch does not define are derived from its palette.
+   Depth comes from tone steps and 1px hairlines. The only shadows are the
+   sidebar and topbar cast edges (--shadow-color), per FRONTEND_DOCTRINE.md. */
+
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --ink: #0c1115;
+  --panel: #141c22;
+  --panel-2: #1d2931;
+  --line: #506a76;
+  --line-strong: #607f8d;
+  --paper: #eaf0f3;
+  --muted: #a9bac4;
+  --signal: #8ccfe0;
+  --on-signal: #0c1115;
+  --secondary-1: #a9d4de;
+  --secondary-2: #6fafbe;
+  --secondary-3: #8caab7;
+  --secondary-4: #668896;
+  --secondary-5: #315f6e;
+  --ok: #8ac7a2;
+  --warn: #e4c27a;
+  --danger: #f08e8e;
+  --info: #8ccfe0;
+  --pink-deep: #315f6e;
+  --pink-deep-hover: #3e7788;
+  --scrim: rgb(20 28 34 / 92%);
+  --edge-light: rgb(255 255 255 / 6%);
+  --shadow-color: rgb(0 0 0 / 55%);
+  --flag-cloth: #1d2931;
+  --flag-trim: #8ccfe0;
+  --flag-fold-dark: #0c1115;
+  --flag-fold-light: #5e93a3;
+  --flag-emblem: #eaf0f3;
+}
+
+:root[data-theme='classic-light'] {
+  color-scheme: light;
+  --ink: #f4eee1;
+  --panel: #fbf8f1;
+  --panel-2: #eae2d0;
+  --line: #978768;
+  --line-strong: #857454;
+  --paper: #261e15;
+  --muted: #5a4e3c;
+  --signal: #7b2a32;
+  --on-signal: #fbf8f1;
+  --secondary-1: #eadfc0;
+  --secondary-2: #d2be86;
+  --secondary-3: #a98b3f;
+  --secondary-4: #7a5c16;
+  --secondary-5: #4f3b0c;
+  --ok: #2f6b3f;
+  --warn: #85580a;
+  --danger: #a12222;
+  --info: #2e5a7a;
+  --pink-deep: #7b2a32;
+  --pink-deep-hover: #5e1f25;
+  --scrim: rgb(251 248 241 / 92%);
+  --edge-light: rgb(255 255 255 / 85%);
+  --shadow-color: rgb(38 30 21 / 16%);
+  --flag-cloth: #7b2a32;
+  --flag-trim: #a98b3f;
+  --flag-fold-dark: #3d1419;
+  --flag-fold-light: #a98b3f;
+  --flag-emblem: #fbf8f1;
+}
+
+/* Shared tokens (theme independent). */
 :root {
-  --ink: #08060a;
-  --panel: #110c14;
-  --panel-2: #19111d;
-  --line: #322038;
-  --line-strong: #53335c;
-  --paper: #f4ecf2;
-  --muted: #b098ae;
+  --signal-dim: color-mix(in srgb, var(--signal) 80%, black);
+  --signal-soft: color-mix(in srgb, var(--signal) 11%, transparent);
+  --signal-soft-strong: color-mix(in srgb, var(--signal) 21%, transparent);
+  --pink: var(--signal);
+  --gold: var(--secondary-3);
+  --gold-dim: var(--secondary-4);
+  /* Legacy aliases kept until the styling pass removes their call sites. */
+  --purple: var(--secondary-3);
+  --purple-deep: var(--secondary-5);
 
-  --signal: #eb5293;
-  --signal-dim: #c73875;
-  --signal-soft: rgba(235, 82, 147, 0.11);
-  --signal-soft-strong: rgba(235, 82, 147, 0.21);
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 64px;
+  --space-8: 96px;
 
-  --pink: #eb5293;
-  --pink-deep: #9c1b52;
-  --pink-deep-hover: #b82262;
-  --purple: #9b6dff;
-  --purple-deep: #4e2b9e;
-  --gold: #d4ad54;
-  --gold-dim: #b38e3d;
-
-  --ok: #4ade9a;
-  --warn: #d4ad54;
-  --danger: #ff4d7d;
-  --info: #b18cff;
+  --text-body: 1rem;
+  --text-small: 0.875rem;
+  --text-mono: 0.8125rem;
+  --leading: 1.55;
 
   --font-display: 'Fraunces', Georgia, 'Times New Roman', serif;
   --font-ui: 'Archivo', system-ui, -apple-system, sans-serif;
