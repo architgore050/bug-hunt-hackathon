@@ -114,9 +114,7 @@ def leaderboard(
             # controls when participant score data can be read. The event
             # always_visible flag is the owner's explicit override: standings
             # stay open, verdicts and feedback do not.
-            if not always and (
-                stage["status"] not in ("released", "final") or stage["results_published_at"] is None
-            ):
+            if not always and (stage["status"] not in ("released", "final") or stage["results_published_at"] is None):
                 return {"visible": False, "message": "Results have not been released yet."}
         cfg = stage["config"] or {}
         mode = cfg.get("leaderboard_mode", "hidden")
