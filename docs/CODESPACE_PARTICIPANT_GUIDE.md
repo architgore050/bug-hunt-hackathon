@@ -4,6 +4,12 @@ Status: implementation guide for organizers and reviewers. Describes the optiona
 participant coding-agent Codespace shipped in this branch. It does not change the
 event AI policy (see the policy section).
 
+Deployment model update (2026-12-06): the owner direction is that the agent
+containers run locally on one organizer laptop for 35 students, not in cloud
+Codespaces. That deployment is implemented and measured in
+`docs/LOCAL_AGENT_POOL.md` (`scripts/agent_pool/`). This document remains the
+optional Codespace alternative for teams that want a browser workspace.
+
 ## 1. What shipped
 
 - `challenge-app/.devcontainer/` and `challenge-app-option-b/.devcontainer/`:

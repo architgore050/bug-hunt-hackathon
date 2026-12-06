@@ -31,9 +31,12 @@ An optional participant coding-agent Codespace is included for both Marina
 variants: `challenge-app/.devcontainer/` and
 `challenge-app-option-b/.devcontainer/` open a ready-to-use browser workspace
 with the open-source Google Gemini CLI, and each challenge tree ships a
-participant guide at `docs/CODESPACE.md`. Organizer details are in
-`docs/CODESPACE_PARTICIPANT_GUIDE.md`. The Codespace bakes in no secret; the
-student signs in with their own Google account.
+participant guide at `docs/CODESPACE.md`. The organizer-planned deployment is
+instead a local pool of 35 per-student containers on one laptop, implemented in
+`scripts/agent_pool/` and documented with measured memory, persistence and
+shared-IP risks in `docs/LOCAL_AGENT_POOL.md`; organizer details for the
+Codespace alternative are in `docs/CODESPACE_PARTICIPANT_GUIDE.md`. Neither
+bakes in a secret; each student signs in with their own Google account.
 
 ## Quick start (D0 local profile)
 
