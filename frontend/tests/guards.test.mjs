@@ -71,3 +71,41 @@ test('run route is reachable within the current level; the server gates entry', 
   // pointer L2 exec, /level/2/explain stays readable (no redirect)
   assert.equal(guardRedirect({ level_no: 2, node: 'exec' }, 2, 'explain'), null)
 })
+
+test('a closed level is locked out: guards send the participant to the leaderboard', async () => {
+  const { guardRedirect, levelWindowClosed, closedLevelNumbers } = await loadGuards()
+  const ended = { level_no: 1, status: 'ended', ends_at_effective: null, grace_seconds: 3 }
+  const active = { level_no: 2, status: 'active', ends_at_effective: '2026-12-06T10:00:00Z', grace_seconds: 3 }
+  assert.equal(levelWindowClosed(ended), true, 'a terminal stage status is closed')
+  assert.equal(levelWindowClosed(active), false)
+  assert.equal(
+    levelWindowClosed(active, Date.parse('2026-12-06T10:00:10Z')),
+    true,
+    'the effective end plus grace closes the window',
+  )
+  assert.deepEqual(closedLevelNumbers({ levels: [ended, active] }, Date.parse('2026-12-06T09:00:00Z')), [1])
+  // Even the pointer's own level is not re-enterable once it is closed.
+  assert.equal(guardRedirect({ level_no: 1, node: 'explain' }, 1, 'explain', [], [1]), '/app/leaderboard')
+  assert.equal(guardRedirect({ level_no: 2, node: 'explain' }, 1, 'explain', [1], [1]), '/app/leaderboard')
+})
+
+test('deriveNextStep advances past a closed pointer level without waiting for results', async () => {
+  const { deriveNextStep } = await loadGuards()
+  const levels = {
+    levels: [
+      { level_no: 1, status: 'ended', ends_at_effective: null, grace_seconds: 3, gate_allowed: true, gate_reason: '' },
+      { level_no: 2, status: 'armed', starts_at: '2026-12-06T11:00:00Z', ends_at_effective: '2026-12-06T11:40:00Z', grace_seconds: 3, gate_allowed: false, gate_reason: 'Waiting for 2 teammate(s) to finish level 1.' },
+    ],
+  }
+  // The pointer still sits on the closed level while the server sweep runs.
+  const next = deriveNextStep({ pointer: { level_no: 1, node: 'explain' } }, levels)
+  assert.equal(next.target, '/level/2/explain')
+  assert.equal(next.label, 'Open Level 2 explanation')
+  assert.ok(next.note.includes('Waiting for'), 'the team gate note is shown, but the explanation stays reachable')
+  // A live exec node resumes the workspace instead.
+  const resume = deriveNextStep({ pointer: { level_no: 2, node: 'exec' } }, levels)
+  assert.equal(resume.target, '/level/2/run')
+  // No pointer or a done pointer has no next step.
+  assert.equal(deriveNextStep({ pointer: { level_no: 4, node: 'done' } }, levels), null)
+  assert.equal(deriveNextStep(null, levels), null)
+})

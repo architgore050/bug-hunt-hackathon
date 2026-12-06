@@ -25,6 +25,16 @@ NODE_ORDER = {"explain": 0, "exec": 1, "done": 2}
 LEVEL_STATUSES = ("locked", "available", "in_progress", "submitted", "auto_submitted", "missed")
 DONE_STATUSES = ("submitted", "auto_submitted")
 
+# Explanation period: each level opens its explanation page this many minutes
+# before its execution window starts (owner intent: participants get a
+# guaranteed reading period between rounds). Configurable per level through
+# the stage config key ``explain_minutes``; the value is clamped so a typo can
+# never open an explanation days early.
+DEFAULT_EXPLAIN_MINUTES = 15
+MAX_EXPLAIN_MINUTES = 240
+# Terminal stage statuses: a level in one of these is closed for good.
+CLOSED_STAGE_STATUSES = ("ended", "evaluating", "released", "final")
+
 
 class FlowError(ApiError):
     """Raised for illegal progression attempts; uses the shared error envelope."""
@@ -313,6 +323,80 @@ def _effective_end(session: Session, stage: dict, user_id: str):
     return base + timedelta(seconds=int(adj or 0))
 
 
+def explain_minutes(stage: dict) -> int:
+    """The level's explanation lead time in minutes (stage config, default 15)."""
+    raw = (stage.get("config") or {}).get("explain_minutes", DEFAULT_EXPLAIN_MINUTES)
+    try:
+        minutes = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_EXPLAIN_MINUTES
+    return max(0, min(minutes, MAX_EXPLAIN_MINUTES))
+
+
+def explanation_opens_at(stage: dict):
+    """When the explanation page's guaranteed period starts (starts_at minus lead)."""
+    starts_at = stage.get("starts_at")
+    if starts_at is None:
+        return None
+    return starts_at - timedelta(minutes=explain_minutes(stage))
+
+
+def _window_closed(stage: dict, eff_end, now) -> bool:
+    if stage.get("status") in CLOSED_STAGE_STATUSES:
+        return True
+    if stage.get("status") == "paused":
+        # A paused level's clock is stopped: the deadline has not passed.
+        return False
+    if eff_end is None:
+        return False
+    return now > eff_end + timedelta(seconds=int(stage.get("grace_seconds") or 0))
+
+
+def level_closed(session: Session, stage: dict, user_id: str, now) -> bool:
+    """Whether this level is over for good (terminal status or window + grace).
+
+    The server clock and the participant's effective end decide. A paused
+    level is not closed: its clock is stopped until the organizers resume it.
+    """
+    return _window_closed(stage, _effective_end(session, stage, user_id), now)
+
+
+def _accepting_work(stage: dict, closed: bool, now) -> bool:
+    if closed:
+        return False
+    if stage.get("status") not in ("armed", "active"):
+        return False
+    starts_at = stage.get("starts_at")
+    return starts_at is None or now >= starts_at
+
+
+def level_accepting_work(session: Session, stage: dict, user_id: str, now) -> bool:
+    """Whether the level can accept work right now (open window, started).
+
+    Reading the explanation is intentionally wider than this: only the
+    execution workspace, drafts, uploads and submissions need the window.
+    """
+    return _accepting_work(stage, level_closed(session, stage, user_id, now), now)
+
+
+def level_window(session: Session, stage: dict, user_id: str, now) -> dict:
+    """Server-owned window facts for one level (explanation + execution).
+
+    ``starts_at`` is the execution start; the explanation period is the
+    ``explain_minutes`` before it. ``closed`` is the lockout flag: a closed
+    level cannot be re-entered. No client input participates.
+    """
+    eff_end = _effective_end(session, stage, user_id)
+    closed = _window_closed(stage, eff_end, now)
+    return {
+        "explain_minutes": explain_minutes(stage),
+        "explanation_opens_at": explanation_opens_at(stage),
+        "ends_at_effective": eff_end,
+        "closed": closed,
+        "accepting_work": _accepting_work(stage, closed, now),
+    }
+
+
 def compute_gate(
     session: Session,
     event_id: str,
@@ -493,9 +577,10 @@ def teammate_view(session: Session, event_id: str, team_id: str) -> list[dict]:
 # --- walk-in Level 1 head start (DEC-6) ---------------------------------------
 #
 # A team credited at the walk-in desk during Level 1 starts its members at
-# Level 2. Level 1 stays reachable until the member finishes it: the pointer is
-# never moved backwards, the earlier level is simply allowed as a revisit and
-# its submit does not advance the pointer.
+# Level 2. Level 1 stays reachable until the member finishes it OR Level 1
+# closes: the pointer is never moved backwards, the earlier level is simply
+# allowed as a revisit while its window is open, and its submit does not
+# advance the pointer. Once Level 1 has ended it is no longer revisitable.
 
 # Level 1 statuses that still accept work. 'missed' is excluded on purpose:
 # the missed-level recovery flow owns that state.
@@ -522,11 +607,13 @@ def move_walkin_member_to_level2(session: Session, event_id: str, user_id: str) 
     return changed
 
 
-def level1_revisit_allowed(session: Session, event_id: str, user_id: str, team_id: str | None, level_no: int) -> bool:
-    """Whether this member may still work on Level 1 while ahead of it.
+def level1_revisit_pending(session: Session, event_id: str, user_id: str, team_id: str | None, level_no: int) -> bool:
+    """Whether this member still has open Level 1 work behind the pointer.
 
-    Only a walk-in-credited team qualifies, only for Level 1, only while the
-    member is ahead of it, and only until Level 1 reaches a done status.
+    This is the deadline-promise predicate used by auto-submit: it must stay
+    true after the Level 1 window closes, because that is exactly when the
+    scan finishes the revisit. It says nothing about whether the participant
+    may still ENTER Level 1 (that is level1_revisit_allowed).
     """
     if int(level_no) != 1 or team_id is None:
         return False
@@ -536,6 +623,27 @@ def level1_revisit_allowed(session: Session, event_id: str, user_id: str, team_i
     if get_level_status(session, event_id, user_id, 1) not in LEVEL1_REVISIT_STATUSES:
         return False
     return walkin.credit_exists(session, event_id, str(team_id))
+
+
+def level1_revisit_allowed(
+    session: Session, event_id: str, user_id: str, team_id: str | None, level_no: int, now=None
+) -> bool:
+    """Whether this member may still work on Level 1 while ahead of it.
+
+    Only a walk-in-credited team qualifies, only for Level 1, only while the
+    member is ahead of it, only until Level 1 reaches a done status, and only
+    while Level 1 is not closed: a level that has ended is no longer
+    revisitable (the lockout rule). The auto-submit scan uses
+    level1_revisit_pending instead so the deadline promise survives closure.
+    """
+    if not level1_revisit_pending(session, event_id, user_id, team_id, level_no):
+        return False
+    stage = level_stage(session, event_id, 1)
+    if stage is None:
+        return False
+    if now is None:
+        now = session.execute(text("SELECT clock_timestamp()")).scalar_one()
+    return not level_closed(session, stage, user_id, now)
 
 
 def is_team_lead(session: Session, team_id: str, user_id: str) -> bool:

@@ -122,6 +122,30 @@ test('Leaderboard renders the podium with own-team marking and the dense ranking
     mockFetch([
       { match: '/v1/state', body: STATE },
       { match: '/v1/team', body: TEAM },
+      { match: '/v1/progress', body: { pointer: { level_no: 1, node: 'explain' }, levels: [], teammates: [], repo_option: null } },
+      {
+        match: '/v1/levels',
+        body: {
+          levels: [
+            {
+              level_no: 1,
+              name: 'Recon',
+              stage_id: STAGE_ID,
+              status: 'active',
+              starts_at: '2026-12-06T08:50:00Z',
+              ends_at: '2026-12-06T09:30:00Z',
+              ends_at_effective: '2026-12-06T09:30:00Z',
+              grace_seconds: 60,
+              max_points: 100,
+              gate_allowed: true,
+              gate_reason: '',
+              participant_status: 'in_progress',
+              revisitable: false,
+            },
+          ],
+          pointer: { level_no: 1, node: 'explain' },
+        },
+      },
       {
         match: `/v1/leaderboard/${STAGE_ID}`,
         body: {
@@ -145,11 +169,15 @@ test('Leaderboard renders the podium with own-team marking and the dense ranking
       queries: [
         { key: ['state'], path: '/v1/state' },
         { key: ['team'], path: '/v1/team' },
+        { key: ['progress'], path: '/v1/progress' },
+        { key: ['levels'], path: '/v1/levels' },
         { key: ['leaderboard', STAGE_ID, 0], path: `/v1/leaderboard/${STAGE_ID}` },
       ],
       routerPath: '/leaderboard',
     })
     const text = plainText(html)
+    assert.ok(html.includes('Next step'), 'the direct next-step panel renders')
+    assert.ok(hasText(text, 'Open Level 1 explanation'), 'the button opens the next explanation page')
     assert.ok(html.includes('podium'), 'the podium renders over the snapshot')
     assert.ok(hasText(text, 'RANK 1'), 'place cards carry readable rank text')
     assert.ok(html.includes('Team Delta'), 'the leading team renders from the snapshot')
