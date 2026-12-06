@@ -188,16 +188,18 @@ them.
 
 **Email policy for members without email.** Every member becomes a
 participant account, but `app.users.email` is non-null. Members with no known
-email get a **deterministic synthetic, non-deliverable address
-`member-<key>@import.invalid`** (`key` = registration number, else name
-slug; RFC 2606 reserved domain; no mail is sent). No password is set: a member
-signs in only after an administrator assigns a password
+email get a **deterministic VIT Bhopal college address
+`<member name>.<registration number>@vitbhopal.ac.in`** (lowercased,
+whitespace collapsed, characters invalid in an email local part replaced by
+dots; the registration number is the member's reg no from the sheet, and the
+member index is the fallback when the name or reg no is missing). No password
+is set: a member signs in only after an administrator assigns a password
 (`POST /v1/admin/users/{user_id}/password-reset`, step-up; deliver
 out-of-band, never by email/logs), or a passwordless participant who already
 belongs to a team claims an initial password on first sign-in. Members with a
 known email keep it. The `SYNTHETIC_EMAIL` / `MISSING_EMAIL` anomalies list
 exactly which accounts need follow-up. Set `require_all_members_have_email`
-to refuse instead of assigning synthetic addresses.
+to refuse instead of assigning derived addresses.
 
 **First login, password and team name.** Imported accounts have no password
 (`password_hash` NULL) and already belong to their team. On first sign-in the
@@ -214,7 +216,7 @@ non-leaders can never rename a team. Staff see each participant as `active`
 Setup roster, which has an invited-only filter.
 
 **Safe / idempotent re-run.** Teams are matched by rendered name within the
-event; participants by `(tenant, lower(email))` (synthetic addresses are
+event; participants by `(tenant, lower(email))` (derived addresses are
 deterministic); memberships `ON CONFLICT (team_id, user_id) DO NOTHING`.
 Re-running the **same file** against the same event creates nothing new and
 reports `teams_reused` / `already_in_team`; nothing is deleted or
