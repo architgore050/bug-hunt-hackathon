@@ -151,13 +151,26 @@ export default function LevelWorkspace() {
         // execution_enabled is a NEW /v1/config field (the practice-command
         // runner gate); runner_enabled is the legacy flag other pages read.
         // Optional here because the API adds it in parallel.
-        return await api<{ runner_enabled: boolean; execution_enabled?: boolean }>('/v1/config')
+        return await api<{
+          runner_enabled: boolean
+          execution_enabled?: boolean
+          execution_min_level?: number
+          execution_practice_enabled?: boolean
+          levels_enabled?: Record<string, boolean>
+        }>('/v1/config')
       } catch {
         return null
       }
     },
     staleTime: 60_000,
   })
+
+  // Per-event practice-runner policy from the server (/v1/config): the
+  // bounded terminal can run on Level 2 when the event enables it there.
+  // Level 1 never has one, whatever the config says.
+  const executionMinLevel = configQ.data?.execution_min_level ?? 3
+  const practiceEnabled = configQ.data?.execution_practice_enabled === true
+  const terminalAllowed = n >= 2 && n >= executionMinLevel && practiceEnabled
 
   /* ---------- workspace state ---------- */
   const [flags, setFlags] = useState<FlagDraft[]>([])
@@ -654,8 +667,8 @@ export default function LevelWorkspace() {
   // levels response never carries those fields). Renewal rides ~60% of the
   // lease TTL; a refused renewal re-issues; unmount/revocation clears it.
   const leaseCtl = useWorkspaceLease({
-    levelNo: ws && editable ? ws.level_no : null,
-    enabled: Boolean(ws) && editable,
+    levelNo: ws && (editable || terminalAllowed) ? ws.level_no : null,
+    enabled: Boolean(ws) && (editable || terminalAllowed),
   })
   const activeLease = leaseCtl.lease
   // MINOR 8: frozen derives from the SERVER workspace status. The levels
@@ -699,8 +712,9 @@ export default function LevelWorkspace() {
     workspaceId: syncWorkspaceId,
     levelNo: ws?.level_no ?? n,
     challengeVersionId: ws?.challenge_id ?? null,
-    disabled: !editable,
+    disabled: !(editable || terminalAllowed),
     executionEnabled,
+    minLevel: executionMinLevel,
     allowedCommands: ws?.allowed_commands ?? null,
   })
 
@@ -804,6 +818,18 @@ export default function LevelWorkspace() {
       },
     )
   } else {
+    if (terminalAllowed) {
+      railItems.push({
+        id: 'build',
+        label: 'Test suite terminal',
+        icon: TerminalCaretIcon,
+        active: bottomOpen && bottomTab === 'build',
+        onSelect: () => {
+          setBottomTab('build')
+          setBottomOpen(true)
+        },
+      })
+    }
     railItems.push({
       id: 'report',
       label: 'Bug report flags',
@@ -829,7 +855,12 @@ export default function LevelWorkspace() {
         { id: 'artifacts' as const, label: 'My artifacts' },
         { id: 'outbox' as const, label: 'Outbox' },
       ]
-    : [{ id: 'outbox' as const, label: 'Outbox' }]
+    : terminalAllowed
+      ? [
+          { id: 'build' as const, label: 'Test suite' },
+          { id: 'outbox' as const, label: 'Outbox' },
+        ]
+      : [{ id: 'outbox' as const, label: 'Outbox' }]
 
   const detailRows: Array<{ label: string; value: ReactNode }> = [
     { label: 'Option', value: ws?.repo_option ? `Option ${ws.repo_option.option_key}` : 'unassigned' },
@@ -1175,7 +1206,7 @@ export default function LevelWorkspace() {
             activeTab={bottomTab}
             onTab={(id) => setBottomTab(id as BottomTabId)}
           >
-            {editable && bottomTab === 'build' && (
+            {(editable || terminalAllowed) && bottomTab === 'build' && (
               /* v3.6 component 3: the bottom "Build and run" tab is the
                  terminal panel - a terminal-style front-end over the SAME
                  shipped execution flow CommandPanel drives (session ->
@@ -1190,11 +1221,12 @@ export default function LevelWorkspace() {
                  shipped CommandPanel renders (main's dropdown-first runner
                  surface) with the server-published allowlist. */
               configQ.data?.execution_enabled === true ? (
-                <TerminalPanel console={terminalConsole} disabled={!editable} />
+                <TerminalPanel console={terminalConsole} disabled={!(editable || terminalAllowed)} />
               ) : (
                 <CommandPanel
                   workspaceId={syncWorkspaceId}
                   levelNo={ws.level_no}
+                  minLevel={executionMinLevel}
                   challengeVersionId={ws.challenge_id}
                   allowedCommands={ws.allowed_commands ?? null}
                   disabled={false}

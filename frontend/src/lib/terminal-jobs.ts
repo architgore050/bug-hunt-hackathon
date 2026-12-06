@@ -223,10 +223,12 @@ export interface UseTerminalConsoleOptions {
   workspaceId: string | null
   levelNo: number
   challengeVersionId: string | null
-  /** Commands disabled entirely (read-only levels: disabled in UI and API). */
+  /** Commands disabled entirely (Level 1: disabled in UI and API). */
   disabled: boolean
   /** Execution availability from /v1/config; false stops all fetching. */
   executionEnabled: boolean | null
+  /** Lowest level the event lets use the runner (Level 1 never qualifies). */
+  minLevel?: number
   /** Server-published allowlist; null = fetch from the execution endpoint. */
   allowedCommands: WorkspaceCommandSpec[] | null
 }
@@ -239,7 +241,7 @@ export interface UseTerminalConsoleOptions {
  * jobs keep polling and their output keeps accumulating across tab switches.
  */
 export function useTerminalConsole(options: UseTerminalConsoleOptions): TerminalConsole {
-  const { workspaceId, levelNo, challengeVersionId, disabled, executionEnabled, allowedCommands } = options
+  const { workspaceId, levelNo, challengeVersionId, disabled, executionEnabled, minLevel = 3, allowedCommands } = options
 
   const [state, setState] = useState<TerminalConsoleState>({ lines: [], jobs: [] })
   const [history, setHistory] = useState<string[]>([])
@@ -266,7 +268,7 @@ export function useTerminalConsole(options: UseTerminalConsoleOptions): Terminal
     setState((current) => upsertJob(current, view))
   }, [])
 
-  const canUseRunner = workspaceId !== null && challengeVersionId !== null && levelNo >= 3 && !disabled && executionEnabled === true
+  const canUseRunner = workspaceId !== null && challengeVersionId !== null && levelNo >= minLevel && levelNo >= 2 && !disabled && executionEnabled === true
 
   /* ---------- allowlist load (loading / ready / error / empty) ---------- */
 
