@@ -160,6 +160,15 @@ functional tests are run by the organizers offline, not by a platform runner.
 
 ## 9. Conduct and scope
 
+**Copy/paste policy.** Copy/paste is blocked by default in every level. On an
+attempted copy/paste a dialog offers exactly two choices: accept a penalty
+that reduces that level's points by an organizer-set percent (a
+runtime-configurable single source of truth, default 25) and enable copy/paste
+for THIS level only, or decline and keep working blocked. The next level
+starts blocked again. The penalty is applied transparently to that level's
+score. Clipboard controls are a deterrence policy, not a security boundary.
+There is no platform-provided coding agent.
+
 1. Attack only the provided challenge application, on your own machine,
    inside the event window.
 2. Attacking the platform, the venue network, other teams, or any external

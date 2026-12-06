@@ -23,19 +23,32 @@ async function withPolicyModule(run) {
   }
 }
 
-test('level 3 allows every clipboard interaction and text drop', async () => {
+test('copy/paste blocked by default; only a server-recorded per-level opt-in enables copy/paste', async () => {
   await withPolicyModule((p) => {
-    const policy = p.resolveClipboardPolicy(3)
-    assert.equal(policy.level, 3)
-    assert.equal(policy.readOnly, false)
-    assert.equal(policy.copy, true)
-    assert.equal(policy.cut, true)
-    assert.equal(policy.paste, true)
-    assert.equal(policy.drop, true)
-    assert.equal(policy.suppressContextMenu, false)
-    for (const action of ['copy', 'cut', 'paste', 'drop']) {
-      assert.equal(p.policyDecision(policy, action), 'allowed')
-    }
+    // No platform-provided agent; nothing is allowed without a server opt-in.
+    const blocked = p.resolveClipboardPolicy(3)
+    assert.equal(blocked.level, 3)
+    assert.equal(blocked.readOnly, false)
+    assert.equal(blocked.copy, false)
+    assert.equal(blocked.cut, false)
+    assert.equal(blocked.paste, false)
+    assert.equal(blocked.drop, false)
+    assert.equal(blocked.copyPasteOptedIn, false)
+    assert.equal(blocked.suppressContextMenu, true)
+    assert.equal(blocked.copyPastePenaltyPercent, null, 'penalty is server-owned, never hardcoded')
+    // Accepting the per-level opt-in (server-owned) enables copy + paste only.
+    const opted = p.resolveClipboardPolicy(3, { copyPasteOptedIn: true, copyPastePenaltyPercent: 25 })
+    assert.equal(opted.copyPasteOptedIn, true)
+    assert.equal(opted.copy, true)
+    assert.equal(opted.paste, true)
+    assert.equal(opted.cut, false, 'cut stays blocked')
+    assert.equal(opted.drop, false, 'drop stays blocked')
+    assert.equal(opted.copyPastePenaltyPercent, 25, 'penalty percent comes from the server')
+    assert.equal(opted.suppressContextMenu, false)
+    assert.equal(p.policyDecision(opted, 'copy'), 'allowed')
+    assert.equal(p.policyDecision(opted, 'paste'), 'allowed')
+    assert.equal(p.policyDecision(opted, 'cut'), 'blocked-level-policy')
+    assert.equal(p.policyDecision(opted, 'drop'), 'blocked-level-policy')
   })
 })
 
@@ -141,8 +154,10 @@ test('MAJOR 5: the restrictive pre-server policy blocks everything and never wid
     assert.equal(restrictive.suppressContextMenu, true)
     assert.equal(p.policyDecision(restrictive, 'copy'), 'blocked-readonly-level')
     // The route level is never a policy input: resolveClipboardPolicy is only
-    // called with the server-owned level once the workspace response lands.
-    assert.equal(p.resolveClipboardPolicy(3).copy, true)
+    // called with server-owned state once the workspace response lands, and a
+    // client cannot widen copy/paste without a server-recorded opt-in.
+    assert.equal(p.resolveClipboardPolicy(3).copy, false)
     assert.equal(p.resolveClipboardPolicy(4).copy, false)
+    assert.equal(p.resolveClipboardPolicy(3, { copyPasteOptedIn: true, copyPastePenaltyPercent: 25 }).copy, true)
   })
 })

@@ -125,6 +125,23 @@ export interface WorkspaceResponse {
   /* frozen is deliberately absent: the levels router never sends it, and
      frozen derives from the workspace status on the lease record / GET
      /v1/workspaces descriptor instead (see useWorkspaceLease). */
+  /* Copy/paste policy (server-owned; no platform-provided coding agent).
+     Copy/paste blocked unless this team accepted the per-level opt-in;
+     penalty percent is a runtime-configurable single source of truth. */
+  copy_paste_blocked?: boolean
+  copy_paste_opted_in?: boolean
+  copy_paste_penalty_percent?: number
+  copy_paste_applied_penalty_percent?: number
+}
+
+export interface CopyPasteStatus {
+  level_no: number
+  stage_id: string
+  copy_paste_blocked: boolean
+  copy_paste_opted_in: boolean
+  copy_paste_penalty_percent: number
+  copy_paste_applied_penalty_percent: number
+  created?: boolean
 }
 
 export interface DraftResponse {
@@ -236,6 +253,8 @@ export interface TeamPointsLevel {
   score: number
   max_points: number | null
   evaluation_status: LevelEvaluationStatus
+  /** Server-owned copy/paste penalty applied to this level (0 = no opt-in). */
+  copy_paste_penalty_percent?: number
 }
 
 export interface TeamPointsResponse {
@@ -326,6 +345,16 @@ export function fetchLevelContent(level: number): Promise<LevelContentResponse> 
 
 export function fetchWorkspace(level: number): Promise<WorkspaceResponse> {
   return api<WorkspaceResponse>(`/v1/levels/${level}/workspace`)
+}
+
+/** Accept the per-level copy/paste opt-in (server-owned penalty; this level only). */
+export function acceptCopyPasteOptIn(level: number): Promise<CopyPasteStatus> {
+  return api<CopyPasteStatus>(`/v1/levels/${level}/copy-paste-opt-in`, { method: 'POST', body: {} })
+}
+
+/** Server-owned copy/paste state for one level. */
+export function fetchCopyPasteStatus(level: number): Promise<CopyPasteStatus> {
+  return api<CopyPasteStatus>(`/v1/levels/${level}/copy-paste`)
 }
 
 export function fetchLevelDraft(level: number): Promise<DraftResponse> {

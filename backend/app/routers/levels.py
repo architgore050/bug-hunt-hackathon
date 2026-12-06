@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from .. import artifact_lifecycle, flow, security, storage
+from .. import artifact_lifecycle, copy_paste, flow, security, storage
 from ..audit import audit_write
 from ..db import app_session, db_now, uuid7
 from ..deps import Principal, get_principal, rate_limit, require_rules_accepted
@@ -417,15 +417,16 @@ def level_workspace(level_no: int, p: Principal = Depends(get_principal)):
         )
         eff_end = flow._effective_end(s, stage, p.id)
         cfg = stage["config"] or {}
+        copy_paste_status_block = copy_paste.optin_status(s, stage_id=str(stage["id"]), team_id=str(member["team_id"]))
     return {
         "level_no": level_no,
         "stage_id": str(stage["id"]),
         "editable": level_no >= 3,
         "repo_option": {"option_key": choice["option_key"], "title": choice["title"]},
         "challenge_id": challenge_id,
-        # Level 3-only workspace materials (repair set, agent rules, handoff
-        # draft). Delivered here, behind the gate this endpoint just enforced;
-        # never through the explain read, which is ungated by design.
+        # Level 3-only workspace materials (repair set). No platform-provided
+        # coding agent exists. Delivered here, behind the gate this endpoint
+        # just enforced; never through the explain read, which is ungated.
         "workspace_brief_md": cfg.get("workspace_brief_md") if level_no >= 3 else None,
         # ADM-GAP-06D: the published structured side-quest (participant slice,
         # frozen into the stage config by the versioned editor's publish
@@ -449,7 +450,90 @@ def level_workspace(level_no: int, p: Principal = Depends(get_principal)):
             "max_flags": cfg.get("max_flags_per_level", 12),
             "max_locations": MAX_LOCATIONS if level_no == 2 else 1,
         },
+        # Copy/paste policy (server-owned; no platform-provided coding agent):
+        # blocked unless this team accepted the per-level opt-in penalty.
+        **copy_paste_status_block,
     }
+
+
+# --- copy/paste opt-in ---------------------------------------------------------
+#
+# No platform-provided coding agent exists. Copy/paste is blocked by default;
+# on an attempted copy/paste the participant sees a modal. Accepting applies a
+# runtime-configurable penalty (single source of truth: app.copy_paste_settings,
+# default 25; see backend/app/copy_paste.py) and enables copy/paste for THIS
+# level only. Declining keeps working blocked; the next level starts blocked
+# again. The server owns all truth: identity from the token, per-(stage, team)
+# record, penalty applied in scoring; a client cannot assert an opt-in.
+
+
+@router.post("/levels/{level_no}/copy-paste-opt-in")
+def copy_paste_opt_in(level_no: int, request: Request, p: Principal = Depends(get_principal)):
+    """Accept the copy/paste penalty and enable copy/paste for THIS level only.
+
+    Server-owned: the caller supplies no state; the opt-in is keyed per
+    (stage, team). Idempotent. The penalty percent is read at scoring time
+    from app.copy_paste_settings (not hardcoded) and reported back.
+    """
+    require_rules_accepted(p)
+    rate_limit(f"level_copy_paste_optin:{p.id}", limit=30, window_s=60)
+    if not 1 <= level_no <= flow.LEVEL_COUNT:
+        raise ApiError("NOT_FOUND")
+    with app_session() as s:
+        member = _member(s, p)
+        _require_live_event(member)
+        event_id = str(member["event_id"])
+        flow.init_participant_flow(s, event_id, p.id)
+        now = db_now(s)
+        flow.require_gate(s, event_id, p.id, str(member["team_id"]), level_no, now)
+        stage = _level_stage_for_event(s, event_id, level_no)
+        if _team_choice(s, str(member["team_id"])) is None:
+            raise ApiError("REPO_NOT_LOCKED")
+        created = copy_paste.opt_in(
+            s,
+            tenant_id=str(member["tenant_id"]),
+            event_id=event_id,
+            stage_id=str(stage["id"]),
+            team_id=str(member["team_id"]),
+            actor_id=p.id,
+        )
+        audit_write(
+            s,
+            actor_id=p.id,
+            actor_role=p.role,
+            action="copy_paste.opted_in",
+            entity_type="stage",
+            entity_id=str(stage["id"]),
+            request_id=request.state.request_id,
+            details={
+                "level": level_no,
+                "team_id": str(member["team_id"]),
+                "already_opted_in": not created,
+                "penalty_percent": copy_paste.penalty_percent(s),
+            },
+            event_scope=f"event:{event_id}",
+        )
+        status = copy_paste.optin_status(s, stage_id=str(stage["id"]), team_id=str(member["team_id"]))
+        status["created"] = created
+        status["level_no"] = level_no
+        status["stage_id"] = str(stage["id"])
+        return status
+
+
+@router.get("/levels/{level_no}/copy-paste")
+def copy_paste_status(level_no: int, p: Principal = Depends(get_principal)):
+    """Server-owned copy/paste state for THIS level (blocked vs opted-in + penalty %)."""
+    require_rules_accepted(p)
+    if not 1 <= level_no <= flow.LEVEL_COUNT:
+        raise ApiError("NOT_FOUND")
+    with app_session() as s:
+        member = _member(s, p)
+        _require_live_event(member)
+        stage = _level_stage_for_event(s, str(member["event_id"]), level_no)
+        status = copy_paste.optin_status(s, stage_id=str(stage["id"]), team_id=str(member["team_id"]))
+        status["level_no"] = level_no
+        status["stage_id"] = str(stage["id"])
+        return status
 
 
 # --- drafts --------------------------------------------------------------------
@@ -833,6 +917,17 @@ def team_score(p: Principal = Depends(get_principal)):
             .mappings()
             .all()
         }
+        # Copy/paste opt-in is per level and server-owned. Report it with the
+        # runtime penalty percent so the reduction already baked into the
+        # ledger is VISIBLE to the participant, never hidden.
+        opted_stage_ids = {
+            str(row[0])
+            for row in s.execute(
+                text("SELECT stage_id FROM app.copy_paste_optins WHERE team_id = CAST(:t AS uuid)"),
+                {"t": team_id},
+            ).all()
+        }
+        copy_paste_percent = copy_paste.penalty_percent(s)
     by_level: dict[int, dict] = {}
     total = 0.0
     for stage in stages:
@@ -858,6 +953,10 @@ def team_score(p: Principal = Depends(get_principal)):
             "max_points": _configured_max_points(stage["config"]),
             "evaluation_status": evaluation_status,
             "released": released,
+            # 0 when this team has no opt-in for this level; otherwise the
+            # server-owned percent currently in effect for it. The ledger note
+            # on each scaled award records the percent actually applied.
+            "copy_paste_penalty_percent": copy_paste_percent if str(stage["id"]) in opted_stage_ids else 0.0,
         }
     for r in rows:
         lvl = by_level[int(r["level_no"])]

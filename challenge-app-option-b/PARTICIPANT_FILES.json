@@ -2,9 +2,6 @@
   "generated_by": "scripts/build_marina_challenge.py",
   "files": [
     "README.md",
-    "agent/AGENT_RULES.md",
-    "agent/DRAFT_NOTES.md",
-    "agent/PROMPT_TEMPLATE.md",
     "config/__init__.py",
     "config/default.py",
     "config/env.py",

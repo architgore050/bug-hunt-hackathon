@@ -190,6 +190,7 @@ jobs:
               tests/test_staff_readiness.py
           - group: flow-and-workers
             tests: >-
+              tests/test_copy_paste_optin.py
               tests/test_flow_uploads.py tests/test_flow_gates.py
               tests/test_flow_submissions.py tests/test_flow_repo_lock.py
               tests/test_level_submission_flag_contract.py

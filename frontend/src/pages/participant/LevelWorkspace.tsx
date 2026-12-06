@@ -75,7 +75,10 @@ import { FlagPanel } from '../../components/workspace/FlagPanel'
 import type { FlagSelection } from '../../components/workspace/FlagPanel'
 import { CodeViewer } from '../../components/workspace/CodeViewer'
 import { WorkspaceEditor } from '../../components/workspace/editor/WorkspaceEditor'
-import { resolveClipboardPolicy, restrictiveClipboardPolicy } from '../../lib/workspace-sync/clipboard-policy'
+import { resolveClipboardPolicy, restrictiveClipboardPolicy, shouldOpenOptInModal } from '../../lib/workspace-sync/clipboard-policy'
+import type { ClipboardAction } from '../../lib/workspace-sync/clipboard-policy'
+import { ClipboardOptInModal } from '../../components/workspace/editor/ClipboardOptInModal'
+import { acceptCopyPasteOptIn } from '../../lib/api-levels'
 import type { LeaseSnapshot } from '../../lib/workspace-sync/clipboard-policy'
 import { reportMalpractice } from '../../lib/malpractice-reporter'
 import { useWorkspaceLease, workspaceFrozenFromView } from '../../lib/workspace-sync/useWorkspaceLease'
@@ -145,6 +148,12 @@ export default function LevelWorkspace() {
   const [activePath, setActivePath] = useState<string | null>(null)
   const [selection, setSelection] = useState<FlagSelection | null>(null)
   const [editedFiles, setEditedFiles] = useState<Record<string, string>>({})
+  const [roClipboardModal, setRoClipboardModal] = useState<{ open: boolean; action: string; level: number | null }>({
+    open: false,
+    action: 'copy',
+    level: null,
+  })
+  const [roClipboardBusy, setRoClipboardBusy] = useState(false)
   const [baseFiles, setBaseFiles] = useState<Record<string, string>>({})
   const [artifact, setArtifact] = useState<StagedArtifact | null>(null)
   const [artifactsTick, setArtifactsTick] = useState(0)
@@ -584,7 +593,17 @@ export default function LevelWorkspace() {
   // response (gate-validated level_no). Until that payload arrives the MOST
   // restrictive policy applies; a tampered route cannot widen it, and the
   // route level is never used as a policy input.
-  const policy = useMemo(() => (ws ? resolveClipboardPolicy(ws.level_no) : restrictiveClipboardPolicy()), [ws])
+  const policy = useMemo(
+    () =>
+      ws
+        ? resolveClipboardPolicy(ws.level_no, {
+            copyPasteOptedIn: ws.copy_paste_opted_in === true,
+            copyPastePenaltyPercent: typeof ws.copy_paste_penalty_percent === 'number' ? ws.copy_paste_penalty_percent : null,
+            readOnly: ws.editable === false,
+          })
+        : restrictiveClipboardPolicy(),
+    [ws],
+  )
 
   // Malpractice telemetry: a capture-phase keydown reports the devtools
   // shortcut (Ctrl+Shift+I) inside the workspace. Blocked copy/cut/paste and
@@ -981,6 +1000,12 @@ export default function LevelWorkspace() {
                     selection={selection}
                     onSelectionChange={setSelection}
                     clipboardPolicy={policy}
+                    onBlocked={(action: ClipboardAction) => {
+                      // Per-level copy/paste opt-in modal (server owns truth).
+                      if (shouldOpenOptInModal(policy, action)) {
+                        setRoClipboardModal({ open: true, action, level: ws.level_no })
+                      }
+                    }}
                   />
                 )}
                 {activePath && editable && (
@@ -991,6 +1016,11 @@ export default function LevelWorkspace() {
                      the bottom "Build and run" panel. */
                   <WorkspaceEditor
                     serverLevel={ws.level_no}
+                    copyPasteOptedIn={ws.copy_paste_opted_in === true}
+                    copyPastePenaltyPercent={
+                      typeof ws.copy_paste_penalty_percent === 'number' ? ws.copy_paste_penalty_percent : null
+                    }
+                    onCopyPasteOptedIn={() => void queryClient.invalidateQueries({ queryKey: ['level-workspace', n] })}
                     workspaceId={syncWorkspaceId}
                     revision={syncRevision}
                     stateHash={syncStateHash}
@@ -1010,6 +1040,28 @@ export default function LevelWorkspace() {
                       nowMs === null ? { status: 'failed', attempts: 1 } : { status: 'idle', attempts: 0 }
                     }
                     onRetryDeadline={() => window.location.reload()}
+                  />
+                )}
+                {!editable && (
+                  <ClipboardOptInModal
+                    open={roClipboardModal.open && roClipboardModal.level === ws.level_no}
+                    level={policy.level}
+                    action={roClipboardModal.action}
+                    penaltyPercent={policy.copyPastePenaltyPercent}
+                    busy={roClipboardBusy}
+                    onAccept={() => {
+                      setRoClipboardBusy(true)
+                      void acceptCopyPasteOptIn(ws.level_no)
+                        .then(() => {
+                          setRoClipboardModal({ open: false, action: 'copy', level: null })
+                          return queryClient.invalidateQueries({ queryKey: ['level-workspace', n] })
+                        })
+                        .catch(() => {
+                          // server refused: stay blocked, keep modal open
+                        })
+                        .finally(() => setRoClipboardBusy(false))
+                    }}
+                    onDecline={() => setRoClipboardModal({ open: false, action: 'copy', level: null })}
                   />
                 )}
               </div>

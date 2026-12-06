@@ -54,6 +54,9 @@ APP_API_NARROWED_TABLE_PRIVS = {
     "refresh_tokens": {"SELECT", "INSERT", "UPDATE"},
     "feature_flags": {"SELECT"},
     "schema_migrations": {"SELECT"},
+    # 0037: read the runtime penalty / append the per-level opt-in only.
+    "copy_paste_settings": {"SELECT"},
+    "copy_paste_optins": {"SELECT", "INSERT"},
 }
 
 

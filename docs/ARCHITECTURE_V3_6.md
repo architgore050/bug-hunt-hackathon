@@ -274,19 +274,25 @@ the flag gate (`_require_flag`), the worker skipping the scan, and the default
   challenge keymaps). `language.ts` is the fixed
   allowlist (`javascript`, `jsx`) loaded by direct dynamic import - no eager
   barrel, no CDN, no source maps.
-- `clipboard-policy.ts` derives the policy from the server-owned level
-  (`resolveClipboardPolicy`): Level 3 allows copy/cut/paste; Levels 1/2 (read-only)
-  and Level 4 (editable) suppress copy/cut/paste and text drop with distinct
-  decision codes (`blocked-readonly-level` vs `blocked-level-policy`).
-  `useClipboardPolicyDom.ts` intercepts the
+- `clipboard-policy.ts` derives the policy from server-owned state
+  (`resolveClipboardPolicy(serverLevel, serverState)`): there is no
+  platform-provided coding agent, and copy/paste is blocked in every level
+  unless the server records a per-level opt-in for this team. On an attempted
+  copy/paste the opt-in modal offers exactly two choices: accept the
+  server-owned penalty (runtime percent from `app.copy_paste_settings`,
+  default 25) and enable copy/paste for THIS level only, or decline and keep
+  working blocked; the next level starts blocked again. Cut and text drop
+  stay blocked even after opt-in; Levels 1/2 stay read-only. The client never
+  decides the opt-in or the percent: `WorkspaceEditor.tsx` POSTs
+  `/v1/levels/{n}/copy-paste-opt-in` and only enables on server confirmation.
+  `useClipboardPolicyDom.ts` intercepts only the blocked
   `copy|cut|paste|drop|dragenter|dragover` DOM events plus the context menu
-  (`contextmenu` is appended by `policyDomEvents` when the policy sets
-  `suppressContextMenu`, so the right-click clipboard menu is blocked
-  wholesale), `clipboard-extensions.ts` binds the keymap suppressions, and the
-  policy is re-checked on level/lease changes (`recheckClipboardPolicy`,
-  `leaseRecheckOutcome`) so a stale client cannot enable the clipboard by
-  mutating local state. `ClipboardDisclosure.tsx` renders the honest
-  deterrence notice (`CLIPBOARD_DISCLOSURE`).
+  when suppressed, `clipboard-extensions.ts` binds the keymap suppressions
+  and reports blocked attempts, and the policy is re-checked on level/lease
+  changes (`recheckClipboardPolicy`, `leaseRecheckOutcome`) so a stale client
+  cannot enable the clipboard by mutating local state.
+  `ClipboardDisclosure.tsx` renders the honest deterrence notice
+  (`CLIPBOARD_DISCLOSURE`) plus the per-level opt-in state and penalty.
 - The autosave engine (`autosave.ts`) debounces at
   `IDLE_DEBOUNCE_MS = 1500` with a `MAX_INTERVAL_MS = 5000` force interval and
   one change in flight; the normal-path admission limit

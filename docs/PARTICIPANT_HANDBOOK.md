@@ -61,11 +61,20 @@ Ten defects each span two or three files. Error messages and logs are your trail
 
 ### 3.3 Level 3: Repair and Side Quest
 
-Fix the ten repair tickets in your editable workspace. The workspace brief (repair set, agent rules, prompt template, handoff draft) is delivered when your team enters the Level 3 workspace. Verify every change against the documented behaviour before you submit. You submit a fix artifact (`.zip`, `.diff`, or `.patch`); the platform stores and inspects it, never executes it. The side quest pack is optional, is not part of this repository, and awards capped bonus points through the flag-code endpoint.
+Fix the ten repair tickets in your editable workspace. The workspace brief (repair set) is delivered when your team enters the Level 3 workspace. No platform-provided coding agent exists. Verify every change against the documented behaviour before you submit. You submit a fix artifact (`.zip`, `.diff`, or `.patch`); the platform stores and inspects it, never executes it. The side quest pack is optional, is not part of this repository, and awards capped bonus points through the flag-code endpoint.
 
 ### 3.4 Level 4: Tests and Documentation
 
 Your Level 3 repairs are frozen. Add a regression test for each repaired ticket under `test/regression/` and update the documentation so the repository tells the truth. A test that does not fail on the original defect does not count. You submit the test and documentation artifact the same way as Level 3.
+
+### 3.5 Copy/paste in the workspace
+
+There is no platform-provided coding agent. Copy and paste are blocked by default in every level workspace. When you try to copy or paste, a dialog offers exactly two choices:
+
+- Accept the penalty: copy/paste is enabled for THIS level only, and the organizer-set penalty percent is applied to this level's points. The percent is shown in the dialog and in your results breakdown; the seeded default is 25%.
+- Decline: keep working with copy/paste blocked.
+
+The next level starts blocked again. Cut and drag and drop stay blocked. Clipboard controls are a deterrence policy, not a security boundary: screenshots, OCR, developer tools, another device and manual retyping remain possible, and the competition rules still apply. If you believe the penalty was applied wrongly, raise a dispute after results are released.
 
 ## 4. Filing a report
 

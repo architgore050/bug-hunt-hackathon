@@ -3322,6 +3322,74 @@ def set_runtime_flag(name: str, enabled: bool, reason: str, actor_id: str) -> No
     feature_flags.invalidate_cache()
 
 
+# --- copy/paste penalty (single source of truth, runtime-configurable) --------
+#
+# Per-level copy/paste opt-in: no platform-provided coding agent; copy/paste
+# blocked by default; accepting the modal enables copy/paste for THIS level
+# only and reduces that level's points by this penalty percent. The value is
+# stored ONCE (app.copy_paste_settings, seeded default 25; backend/app/
+# copy_paste.py reads it at scoring time); NOT hardcoded; changes apply at
+# runtime. Admin + step-up; every change audited; server owns all truth.
+
+
+class CopyPastePenaltyIn(BaseModel):
+    penalty_percent: float = Field(ge=0, le=100)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+@router.get("/admin/copy-paste-penalty")
+def get_copy_paste_penalty(p: Principal = Depends(require_organizer)):
+    """Current copy/paste penalty percent + the source of truth."""
+    from .. import copy_paste
+
+    with app_session() as s:
+        return {
+            "penalty_percent": copy_paste.penalty_percent(s),
+            "default_penalty_percent": copy_paste.DEFAULT_PENALTY_PERCENT,
+            "min_penalty_percent": copy_paste.MIN_PENALTY_PERCENT,
+            "max_penalty_percent": copy_paste.MAX_PENALTY_PERCENT,
+            "source": f"{copy_paste.COPY_PASTE_SETTINGS_TABLE}.penalty_percent",
+        }
+
+
+@router.post("/admin/copy-paste-penalty")
+def set_copy_paste_penalty(body: CopyPastePenaltyIn, request: Request, p: Principal = Depends(admin_step_up_verified)):
+    """Set the runtime copy/paste penalty percent (admin + step-up, audited).
+
+    The write lives HERE (staff process, admin_api); the shared copy_paste
+    module is read-only for every other role. Single source of truth updated
+    in one transaction and read at scoring time, so a change applies to award
+    entries appended after it. Already-appended entries are never rewritten
+    (append-only ledger; each scaled entry's note records the applied percent).
+    """
+    from .. import copy_paste
+
+    value = round(float(body.penalty_percent), 2)
+    with app_session() as s:
+        previous = copy_paste.penalty_percent(s)
+        s.execute(
+            text(
+                f"INSERT INTO {copy_paste.COPY_PASTE_SETTINGS_TABLE} (id, penalty_percent, updated_at, updated_by) "  # nosec B608 - table name is a module constant, values are bound
+                "VALUES (TRUE, :v, now(), CAST(:a AS uuid)) "
+                "ON CONFLICT (id) DO UPDATE SET penalty_percent = EXCLUDED.penalty_percent, "
+                "updated_at = now(), updated_by = EXCLUDED.updated_by"
+            ),
+            {"v": value, "a": p.id},
+        )
+        audit_write(
+            s,
+            actor_id=p.id,
+            actor_role=p.role,
+            action="copy_paste.penalty_changed",
+            entity_type="copy_paste_settings",
+            entity_id="singleton",
+            request_id=request.state.request_id,
+            details={"previous_penalty_percent": previous, "penalty_percent": value, "reason": body.reason},
+            event_scope="global",
+        )
+    return {"ok": True, "penalty_percent": value, "previous_penalty_percent": previous}
+
+
 @router.post("/admin/ops/flags/{name}")
 def set_feature_flag(name: str, body: OpsFlagIn, request: Request, p: Principal = Depends(admin_step_up_verified)):
     """REM-036: flip one runtime feature flag (admin + step-up, audited)."""
